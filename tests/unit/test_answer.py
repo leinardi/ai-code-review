@@ -174,6 +174,16 @@ def test_text_never_exceeds_githubs_limit() -> None:
     assert len(render.notice(Meta(bundle.NOTHING, 0, 1, 0, many.excluded), is_command=False)) <= render.LONGEST
 
 
+def test_wrong_pins_stay_when_nothing_else_fits(monkeypatch: pytest.MonkeyPatch) -> None:
+    many = tuple(f"a/b@{number} # v1.0.0 in {'x' * 400}.yaml: the tag is another commit" for number in range(200))
+    meta = Meta(bundle.REVIEW, 10, 100, 1, wrong_pins=many, unknown_pins=many)
+    assert len(render.body(answer(), meta, REVIEWED, inline=True)) <= render.LONGEST
+    monkeypatch.setattr(render, "LONGEST", 10)
+    body = render.body(answer(), meta, REVIEWED, inline=True)
+    assert "Pinned to another commit than the version says" in body
+    assert "a/b@0 # v1.0.0" in body
+
+
 def test_the_worst_findings_stay_when_not_all_fit() -> None:
     made = answer(
         *(item(title=f"low {number}", severity="low", body="x" * 4000) for number in range(30)), item(title="the worst", severity="critical")

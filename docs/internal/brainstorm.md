@@ -1,7 +1,8 @@
 # AI code review action: brainstorm
 
-Status: brainstorm finished, with the main decisions recorded below. Reviews run in rounds, and
-approvals are opt-in, see [wiring.md](wiring.md). Last updated 2026-12-23.
+Status: brainstorm finished, with the main decisions recorded below. Reviews run in rounds,
+approvals are opt-in, and dependency updates come with their release notes, see
+[wiring.md](wiring.md). Last updated 2026-12-23.
 
 ## Goal
 

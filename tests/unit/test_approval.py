@@ -219,6 +219,28 @@ def test_check_turns_green_after_the_approval() -> None:
     assert "APPROVED" in first
 
 
+def test_wrong_pin_blocks_whatever_claude_says() -> None:
+    fake = github()
+    late = replace(CLEAN, verdict="request_changes", findings=(replace(BUG, severity="medium", is_late=True),))
+    for number, answer in enumerate((CLEAN, late)):
+        head = str(number) * 40
+        fake.pulls[7] = pull(head=head)
+        review(fake, answer, replace(META, wrong_pins=("a/b@1 # v1.0.0 in ci.yaml: the tag is another commit, 2",)))
+        assert fake.reviews[-1]["state"] == "CHANGES_REQUESTED"
+        assert "a/b@1 # v1.0.0 in ci.yaml" in fake.reviews[-1]["body"]
+        assert check(fake, head) == checks.RED
+    fake.pulls[7] = pull(head=C)
+    review(fake)
+    assert "Pinned to another commit" not in fake.reviews[-1]["body"]
+
+
+def test_pin_nobody_could_check_is_shown_but_does_not_block() -> None:
+    fake = github()
+    review(fake, CLEAN, replace(META, unknown_pins=("a/b@1 # v1.0.0 in ci.yaml: not checked",)))
+    assert "a/b@1 # v1.0.0 in ci.yaml: not checked" in fake.reviews[0]["body"]
+    assert states(fake) == ["APPROVED"]
+
+
 def test_comment_ends_an_older_verdict() -> None:
     fake = github()
     review(fake, WRONG)

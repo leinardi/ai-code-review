@@ -123,11 +123,14 @@ def numbered(answer: Answer, number: int) -> Answer:
 
 @dataclass(frozen=True)
 class Round:
-    """A review that goes into the ledger. is_complete: it knew everything the target branch gained."""
+    """A review that goes into the ledger. is_complete: it knew everything the target branch gained.
+    is_refused: a script has found something that must change.
+    """
 
     number: int
     reviewed: Identity
     is_complete: bool = True
+    is_refused: bool = False
 
 
 def after(current: Ledger | None, done: Round, answer: Answer, shown: list[Finding]) -> Ledger:
@@ -138,7 +141,7 @@ def after(current: Ledger | None, done: Round, answer: Answer, shown: list[Findi
     # Never the older version: the result is not about that one any more.
     checked = done.reviewed if done.is_complete else None
     new = Ledger(done.number, done.reviewed, "", tuple(entries), current.note if current else 0, checked)
-    return replace(new, result=verdict.of(answer, new.open))
+    return replace(new, result=verdict.of(answer, new.open, is_refused=done.is_refused))
 
 
 def _accounted(entry: Entry, account: Account | None) -> Entry:

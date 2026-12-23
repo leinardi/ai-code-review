@@ -35,12 +35,30 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from reviewer import bundle, checks, contract, diff, gate, leaks, ledger, notes, publish, reactions, rounds, session, staging, start, threads
+from reviewer import (
+    bundle,
+    checks,
+    contract,
+    dependencies,
+    diff,
+    gate,
+    leaks,
+    ledger,
+    notes,
+    publish,
+    reactions,
+    rounds,
+    session,
+    staging,
+    start,
+    threads,
+)
 from reviewer.bundle import Meta
 from reviewer.contract import Answer, InvalidAnswer
 from reviewer.diff import Change, Git
 from reviewer.github import GitHub, GitHubError
 from reviewer.identity import Identity
+from reviewer.ledger import Ledger
 from reviewer.start import Plan, Request
 
 FALLBACK_API = "https://api.github.com"
@@ -143,13 +161,16 @@ def _url() -> str:
     return f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
 
 
-def _compared(git: Git, before: Identity | None, reviewed: Identity) -> tuple[str | None, bool, bool]:
-    """The last version to compare with, whether something is new, and whether the target branch is."""
+def _compared(git: Git, before: Identity | None, reviewed: Identity, *, is_update: bool) -> tuple[str | None, bool, bool]:
+    """The last version to compare with, whether something is new, and whether the target branch is.
+
+    is_update: a bot updates dependencies, which can be all in lock files that are left out otherwise.
+    """
     last = rounds.last_version(git, _url(), os.environ["GH_TOKEN"], before, reviewed)
     if last is None or before is None:
         return None, False, False
     if not _is_approving():
-        return last, bool(diff.files(git, last, reviewed.head, _excluded())), False
+        return last, bool(diff.files(git, last, reviewed.head, () if is_update else _excluded())), False
     # An approval counts only for a look at the new state of the target branch too: that can break the
     # change. And it is given again only when nothing at all is new, not even an excluded file.
     has_new_base = before.merge_base != reviewed.merge_base
@@ -158,18 +179,42 @@ def _compared(git: Git, before: Identity | None, reviewed: Identity) -> tuple[st
     return last, bool(diff.files(git, last, reviewed.head)), has_new_base
 
 
-def run_bundle() -> int:
-    plan, work = _plan(), _work()
-    reviewed = _identity(plan)
+def _fetched(work: Path, reviewed: Identity) -> Git:
     work.mkdir(parents=True)
     git = Git(work / "objects.git")
     git.create()
-
     git.fetch(_url(), os.environ["GH_TOKEN"], reviewed.head, reviewed.merge_base)
+    return git
+
+
+def _write_earlier(data: Path, current: Ledger, found: list[threads.Thread], news: list[Change] | None) -> None:
+    wanted = {entry.id for entry in current.open}
+    answers = threads.replies(_api(), found, wanted) if wanted else {}
+    bundle.write_earlier(data, current, answers, news)
+
+
+def _has_new_pin(git: Git, plan: Plan, since: str) -> bool:
+    """Whether this round itself brings another version of an action, whoever it comes from."""
+    return bool(dependencies.pins(_news(git, plan, since) or []))
+
+
+def _write_prompt(data: Path, parts: set[str]) -> None:
+    template = (Path(__file__).resolve().parent.parent / "prompts/review.md").read_text(encoding="utf-8")
+    rules = bundle.guidance(Path.cwd(), os.environ["GUIDANCE_FILE"])
+    print(f"Review rules: {len(rules)} characters from {os.environ['GUIDANCE_FILE'] or 'no file'}")
+    _long_output("prompt", bundle.prompt(template, data, parts, rules, os.environ["EXTRA_PROMPT"]))
+
+
+def run_bundle() -> int:
+    plan, work, reviewed = _plan(), _work(), _identity(_plan())
+    git = _fetched(work, reviewed)
+
     api, repo, app, pr = _api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], _request().pr
     current = ledger.read(notes.load(api, repo, pr, app))
     before = current.last(approve=_is_approving()) if current else None
-    last, news, has_new_base = _compared(git, before, reviewed)
+    about = bundle.description(api, pr)
+    is_update = about["author is a bot"] and bool(dependencies.updates(about["commit messages"], []))
+    last, news, has_new_base = _compared(git, before, reviewed, is_update=is_update)
 
     scope = rounds.scope(plan, current, is_comparable=last is not None, has_news=news or has_new_base)
     print(f"Scope: {scope}{', with a new state of the target branch' if has_new_base else ''}, after round {current.round if current else 0}")
@@ -182,9 +227,12 @@ def run_bundle() -> int:
     still_open = current.open if current else []
     has_new_base = has_new_base and bool(since)
     # For check-answer. Outside the data folder, so Claude cannot read it.
-    state = {"since": since, "known": [entry.id for entry in still_open], "is_all_new": has_new_base}
+    state = {"since": since, "known": [entry.id for entry in still_open], "is_all_new": has_new_base or is_update or _has_new_pin(git, plan, since)}
     (work / "round.json").write_text(json.dumps(state), encoding="utf-8")
     meta, changes = _measured(git, plan, since)
+    if meta.status == bundle.NOTHING and is_update:
+        # The release notes are worth a look, also when only lock files change.
+        meta = replace(meta, status=bundle.REVIEW)
     tier = plan.options.tier or ("weak" if since else "strong")
     model = os.environ["LATE_MODEL"] if tier == "weak" else os.environ["MODEL"]
     meta = replace(meta, model=model, effort=plan.options.effort or os.environ["EFFORT"], since=seen if since else "")
@@ -196,23 +244,26 @@ def run_bundle() -> int:
     print(f"{meta.status}: {meta.count} files, {meta.size} changed lines, {len(meta.excluded)} files excluded")
     data = work / "data"
     if meta.status == bundle.REVIEW:
+        report = dependencies.look_up(api, about["commit messages"], changes)
+        print(f"Dependencies: {len(report.updates)} updates, {len(report.pins)} new pins, {len(report.wrong)} of them wrong")
+        meta = replace(meta, wrong_pins=report.wrong, unknown_pins=report.unknown)
         data.mkdir()
         staged = staging.stage(git, reviewed.head, data / "head")
         # The list goes with the whole diff, also when the review is only about what is new.
         left_out = bundle.excluded_files(git, reviewed.merge_base, reviewed.head, _excluded())
-        bundle.write(data, staged, changes, replace(meta, excluded=tuple(left_out)), bundle.description(api, pr))
+        bundle.write(data, staged, changes, replace(meta, excluded=tuple(left_out)), about)
+        parts = {bundle.INCREMENTAL_PART if since else bundle.FULL_PART}
+        if report:
+            dependencies.write(data / "dependencies", report)
+            parts.add(bundle.DEPENDENCIES_PART)
         if current:
-            wanted = {entry.id for entry in still_open}
-            answers = threads.replies(api, threads.of(api, repo, pr, app), wanted) if wanted else {}
-            bundle.write_earlier(data, current, answers, _news(git, plan, since))
-        parts = {bundle.INCREMENTAL_PART if since else bundle.FULL_PART, *([bundle.EARLIER_PART] if current else [])}
+            _write_earlier(data, current, threads.of(api, repo, pr, app), _news(git, plan, since))
+            parts.add(bundle.EARLIER_PART)
+
         if before and has_new_base:
             bundle.write_base(data, diff.read(git, before.merge_base, reviewed.merge_base, _excluded()))
             parts.add(bundle.BASE_PART)
-        template = (Path(__file__).resolve().parent.parent / "prompts/review.md").read_text(encoding="utf-8")
-        rules = bundle.guidance(Path.cwd(), os.environ["GUIDANCE_FILE"])
-        print(f"Review rules: {len(rules)} characters from {os.environ['GUIDANCE_FILE'] or 'no file'}")
-        _long_output("prompt", bundle.prompt(template, data, parts, rules, os.environ["EXTRA_PROMPT"]))
+        _write_prompt(data, parts)
     _output(status=meta.status, meta=meta.as_dict(), model=meta.model, effort=meta.effort, data_dir=str(data))
     return 0
 
@@ -224,7 +275,7 @@ def run_check_answer() -> int:
     state = json.loads((_work() / "round.json").read_text(encoding="utf-8"))
     _, changes = _measured(git, plan, state["since"])
     try:
-        # With a new state of the target branch, a problem in old code can be a new one.
+        # With a new state of the target branch or a new dependency, a problem in old code can be new.
         news = None if state["is_all_new"] else _news(git, plan, state["since"])
         answer = contract.parse(raw, changes, news, state["known"])
     except InvalidAnswer as error:

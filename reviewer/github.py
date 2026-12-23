@@ -24,6 +24,7 @@
 
 from __future__ import annotations
 
+import http.client
 import itertools
 import json
 import time
@@ -66,7 +67,7 @@ class Api(Protocol):
 
 
 class GitHub:
-    """Calls the API with one token. Paths are relative to the repository."""
+    """Calls the API with one token. Paths are relative to the repository, or start with a slash."""
 
     def __init__(self, token: str, repo: str, api_url: str = "https://api.github.com") -> None:
         self._token = token
@@ -97,7 +98,7 @@ class GitHub:
         return answer["data"]
 
     def _url(self, path: str) -> str:
-        return f"{self._api}/repos/{self._repo}/{path}"
+        return f"{self._api}{path}" if path.startswith("/") else f"{self._api}/repos/{self._repo}/{path}"
 
     def _call(self, method: str, url: str, body: dict[str, Any] | None, *, attempts: int) -> Any:
         for attempt in range(1, attempts):
@@ -120,7 +121,7 @@ class GitHub:
                 raw = response.read()
         except urllib.error.HTTPError as error:
             raise GitHubError(error.code, _message(error.read())) from None
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException) as error:
             raise GitHubError(0, type(error).__name__) from None
         return json.loads(raw) if raw else None
 
