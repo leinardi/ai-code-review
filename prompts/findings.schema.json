@@ -1,19 +1,98 @@
 {
   "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "summary",
+    "verdict",
+    "findings"
+  ],
   "properties": {
     "summary": {
       "type": "string"
     },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "approve",
+        "request_changes"
+      ]
+    },
     "findings": {
       "type": "array",
       "items": {
-        "type": "object"
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "line",
+          "start_line",
+          "side",
+          "severity",
+          "category",
+          "title",
+          "body",
+          "suggestion"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "line": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "start_line": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "RIGHT",
+              "LEFT"
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low",
+              "nit"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "correctness",
+              "security",
+              "contract",
+              "regression",
+              "tests",
+              "performance",
+              "maintainability",
+              "documentation"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "suggestion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
       }
     }
-  },
-  "required": [
-    "summary",
-    "findings"
-  ],
-  "additionalProperties": false
+  }
 }

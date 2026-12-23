@@ -33,9 +33,14 @@ inputs:
   max-turns:
     description: The turn limit.
     required: false
-    default: "60"
+    default: "120"
 
 outputs:
+  limit-resets:
+    description: >-
+      When the Claude plan has usage again, in seconds since 1970 (0 if unknown). Empty unless that
+      is why the review failed.
+    value: ${{ steps.explain.outputs.limit-resets }}
   answer:
     description: Claude's answer, as JSON that matches prompts/findings.schema.json.
     value: ${{ steps.claude.outputs.structured_output }}
@@ -114,6 +119,15 @@ runs:
         DATA_DIR: ${{ inputs.data-dir }}
         RUN: ${{ github.action_path }}/../run.py
       run: python3 -I "${RUN}" check-session
+
+    - name: Explain a failure
+      id: explain
+      if: failure() && steps.claude.outcome == 'failure'
+      shell: bash
+      env:
+        EXECUTION_FILE: ${{ runner.temp }}/claude-execution-output.json
+        RUN: ${{ github.action_path }}/../run.py
+      run: python3 -I "${RUN}" explain-failure
 
     # It holds everything Claude read.
     - name: Delete the transcript

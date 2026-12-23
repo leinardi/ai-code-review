@@ -46,6 +46,18 @@ def problems(messages: list[dict[str, Any]], data_dir: str) -> list[str]:
     return [problem for start in starts for problem in _differences(start, data_dir)]
 
 
+def limit_resets(messages: list[dict[str, Any]]) -> int | None:
+    """When the plan has usage again, if the session ended because it is used up.
+
+    Claude Code repeats a request after a short rate limit by itself, so only this one remains.
+    """
+    if not any(message.get("type") == "result" and message.get("api_error") == "usage_limit_reached" for message in messages):
+        return None
+    infos = [message.get("rate_limit_info") or {} for message in messages if message.get("type") == "rate_limit_event"]
+    times = [info["resetsAt"] for info in infos if info.get("status") == "rejected" and isinstance(info.get("resetsAt"), int)]
+    return times[-1] if times else 0
+
+
 def _differences(start: dict[str, Any], data_dir: str) -> list[str]:
     found = []
     if set(start.get("tools", [])) != TOOLS:

@@ -38,7 +38,7 @@ def jobs(name: str) -> dict[str, str]:
 
 def test_no_job_holds_both_secrets() -> None:
     found = {name: set(re.findall(r"secrets\.([a-z-]+)", text)) for name, text in jobs("review.yaml").items()}
-    assert found == {"gate": {"app-private-key"}, "review": set(), "publish": {"app-private-key"}}
+    assert found == {"gate": {"app-private-key"}, "review": {"claude-code-oauth-token"}, "publish": {"app-private-key"}}
 
 
 def test_the_whole_secrets_context_is_never_used() -> None:

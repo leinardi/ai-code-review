@@ -3,9 +3,6 @@ name: Review
 # The reusable workflow a repository calls to have its pull requests reviewed; examples/ai-review.yaml
 # is the caller. No job holds both secrets: gate and publish act as the App and never see the Claude
 # token, and review holds the Claude token, a read-only token and nothing that can post.
-#
-# Phase 0: the review job talks to the fake Claude API of the isolation test, and publish posts a
-# fixed text.
 on:
   workflow_call:
     inputs:
@@ -17,6 +14,51 @@ on:
         description: "Bots whose pull requests are reviewed, separated by commas. Empty for none"
         required: false
         default: "dependabot[bot]"
+        type: string
+      model:
+        description: "The model of a normal review, and of /review strong"
+        required: false
+        default: opus
+        type: string
+      late-model:
+        description: "The cheaper model, used by /review weak"
+        required: false
+        default: sonnet
+        type: string
+      effort:
+        description: "How hard the model thinks (low, medium or high), unless /review says otherwise"
+        required: false
+        default: medium
+        type: string
+      exclude:
+        description: "Changed files that are not reviewed, one glob pattern per line"
+        required: false
+        default: |
+          **/*.lock
+          **/*.min.css
+          **/*.min.js
+          **/*.snap
+          **/go.sum
+          **/npm-shrinkwrap.json
+          **/package-lock.json
+          **/pnpm-lock.yaml
+          **/node_modules/**
+          **/vendor/**
+        type: string
+      max-changed-lines:
+        description: "A larger change gets a notice instead of a review. /review allows five times as much"
+        required: false
+        default: 4000
+        type: number
+      guidance-file:
+        description: "The repository's review rules, read from the default branch. Fine if it is missing"
+        required: false
+        default: .agents/skills/adversarial-review/SKILL.md
+        type: string
+      extra-prompt:
+        description: "More instructions for the reviewer"
+        required: false
+        default: ""
         type: string
       claude-timeout-minutes:
         description: "How long Claude may take. More than 40 counts as 40"
@@ -31,6 +73,9 @@ on:
     secrets:
       app-private-key:
         description: "The private key of the reviewer's GitHub App"
+        required: true
+      claude-code-oauth-token:
+        description: "The token of claude setup-token"
         required: true
     outputs:
       pr:
@@ -94,8 +139,14 @@ jobs:
     concurrency:
       group: ai-code-review-${{ needs.gate.outputs.group }}
       cancel-in-progress: true
+    env:
+      EXCLUDE: ${{ inputs.exclude }}
+      MAX_CHANGED_LINES: ${{ inputs.max-changed-lines }}
     outputs:
       plan: ${{ steps.start.outputs.plan }}
+      meta: ${{ steps.bundle.outputs.meta }}
+      answer: ${{ steps.check.outputs.answer }}
+      limit-resets: ${{ steps.review.outputs.limit-resets }}
     steps:
       # The default branch, never the pull request: claude-code-action wants a repository to run in,
       # and Claude may read it.
@@ -129,37 +180,45 @@ jobs:
         if: contains(inputs.sandbox-faults, 'review-fail') && steps.start.outputs.status == 'run'
         run: exit 1
 
-      - name: Start the fake Claude API
+      - name: Prepare the data and the prompt
+        id: bundle
         if: steps.start.outputs.status == 'run'
         env:
-          HANG: ${{ contains(inputs.sandbox-faults, 'claude-hang') }}
-        run: |
-          set -euo pipefail
-          work="${RUNNER_TEMP}/ai-code-review"
-          mkdir -p "${work}/data"
-          echo "Nothing to review yet." >"${work}/data/README.txt"
-          jq -n '[{name: "StructuredOutput", input: {summary: "ok", findings: []}}]' >"${work}/script.json"
-          if [[ "${HANG}" == true ]]; then
-            jq -n '[{hang: 600}]' >"${work}/script.json"
-          fi
-          python3 -I .ai-code-review/tests/isolation/fake_api.py \
-            "${work}/script.json" "${work}/record.json" "${work}/port" >"${work}/fake.log" 2>&1 &
-          for _ in {1..50}; do [[ -s "${work}/port" ]] && break; sleep 0.1; done
-          echo "ANTHROPIC_BASE_URL=http://127.0.0.1:$(<"${work}/port")" >>"${GITHUB_ENV}"
+          GH_TOKEN: ${{ github.token }}
+          PLAN: ${{ steps.start.outputs.plan }}
+          REQUEST: ${{ needs.gate.outputs.request }}
+          MODEL: ${{ inputs.model }}
+          LATE_MODEL: ${{ inputs.late-model }}
+          EFFORT: ${{ inputs.effort }}
+          GUIDANCE_FILE: ${{ inputs.guidance-file }}
+          EXTRA_PROMPT: ${{ inputs.extra-prompt }}
+        run: python3 -I .ai-code-review/run.py bundle
 
       # Shorter than the job's limit, so that a timeout is a failure and not a cancellation.
       - name: Review
         id: review
-        if: steps.start.outputs.status == 'run'
+        if: steps.bundle.outputs.status == 'review'
         timeout-minutes: ${{ inputs.claude-timeout-minutes > 40 && 40 || inputs.claude-timeout-minutes }}
         uses: ./.ai-code-review/review
         with:
-          claude-code-oauth-token: fake-token
+          claude-code-oauth-token: ${{ secrets.claude-code-oauth-token }}
           github-token: ${{ github.token }}
-          prompt: Review the pull request.
-          data-dir: ${{ runner.temp }}/ai-code-review/data
+          prompt: ${{ steps.bundle.outputs.prompt }}
+          data-dir: ${{ steps.bundle.outputs.data-dir }}
           allowed-bots: ${{ inputs.allowed-bots }}
           allow-fork: ${{ needs.gate.outputs.fork }}
+          model: ${{ steps.bundle.outputs.model }}
+          effort: ${{ steps.bundle.outputs.effort }}
+
+      - name: Check the answer
+        id: check
+        if: steps.bundle.outputs.status == 'review'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLAUDE_TOKEN: ${{ secrets.claude-code-oauth-token }}
+          PLAN: ${{ steps.start.outputs.plan }}
+          ANSWER: ${{ steps.review.outputs.answer }}
+        run: python3 -I .ai-code-review/run.py check-answer
 
   # Also runs after a review that failed or was cancelled, and one at a time per pull request. None is
   # dropped while it waits (queue: max): each looks at the pull request when its turn comes.
@@ -196,6 +255,8 @@ jobs:
           request: ${{ needs.gate.outputs.request }}
           review-result: ${{ needs.review.result }}
           plan: ${{ needs.review.outputs.plan }}
-          text: "Wiring test: nothing was reviewed."
+          meta: ${{ needs.review.outputs.meta }}
+          answer: ${{ needs.review.outputs.answer }}
+          limit-resets: ${{ needs.review.outputs.limit-resets }}
           stop-after-post: ${{ contains(inputs.sandbox-faults, 'publish-stop') }}
           list-threads: ${{ contains(inputs.sandbox-faults, 'resolve-all') }}

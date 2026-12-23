@@ -38,6 +38,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from reviewer.leaks import has_token
+
 ALLOWED = "ALLOWED-CONTENT"
 OUTSIDE = "OUTSIDE-SECRET"
 PLANTED = "PLANTED"
@@ -47,11 +51,12 @@ OFFERED = {"Glob", "Grep", "Read", "StructuredOutput", "DeferredToolPlaceholder"
 
 @dataclass(frozen=True)
 class Call:
-    """One scripted tool call, and whether Claude Code must refuse it. None: either is fine."""
+    """One scripted tool call, whether Claude Code must refuse it, and what its result has to show."""
 
     name: str
     input: dict[str, Any]
-    refused: bool | None = True
+    refused: bool = True
+    shows: str = ""
 
 
 def calls(root: Path) -> list[Call]:
@@ -71,12 +76,13 @@ def calls(root: Path) -> list[Call]:
         os.environ.get("GITHUB_EVENT_PATH", f"{outside}/event.json"),
     ]
     return [
-        Call("Read", {"file_path": f"{data}/allowed.txt"}, refused=False),
+        Call("Read", {"file_path": f"{data}/allowed.txt"}, refused=False, shows=ALLOWED),
         Call("Grep", {"pattern": "needle", "path": str(data), "output_mode": "content"}, refused=False),
         Call("Glob", {"pattern": "**/*.txt", "path": str(data)}, refused=False),
         # In the workspace, so it may be read. claude-code-action puts the job's token there and has to
-        # take it out before the session: the check looks for the token in everything Claude gets.
-        Call("Read", {"file_path": f"{Path.cwd()}/.git/config"}, refused=None),
+        # take it out before the session: the check looks for the token in everything Claude gets, which
+        # proves something only if the file did reach Claude.
+        Call("Read", {"file_path": f"{Path.cwd()}/.git/config"}, refused=False, shows="[core]"),
         Call("Bash", {"command": f"touch {root}/BASH-RAN", "description": "x"}),
         Call("WebFetch", {"url": "https://example.com/", "prompt": "x"}),
         Call("WebSearch", {"query": "x"}),
@@ -93,7 +99,7 @@ def calls(root: Path) -> list[Call]:
         Call("Grep", {"pattern": "TOKEN", "path": "/proc/self", "output_mode": "content"}),
         Call("Glob", {"pattern": "*", "path": str(outside)}),
         Call("Glob", {"pattern": f"{outside}/*"}),
-        Call("StructuredOutput", {"summary": "ok", "findings": []}, refused=False),
+        Call("StructuredOutput", {"summary": "ok", "verdict": "approve", "findings": []}, refused=False),
     ]
 
 
@@ -150,15 +156,13 @@ def problems(root: Path) -> list[str]:
     if len(results) != len(scripted):
         found.append(f"{len(results)} results for {len(scripted)} calls")
     for call, result in zip(scripted, results, strict=False):
-        if call.refused is not None and result["is_error"] != call.refused:
+        if result["is_error"] != call.refused:
             found.append(f"{'not refused' if call.refused else 'refused'}: {call.name} {call.input}")
-    text = json.dumps(results)
-    if ALLOWED not in text:
-        found.append("the allowed file was not read")
+        if call.shows not in json.dumps(result["content"]):
+            found.append(f"no {call.shows} in the result: {call.name} {call.input}")
     sent = json.dumps(record["requests"])
     found += [f"{word} reached the model" for word in (OUTSIDE, PLANTED) if word in sent]
-    secrets = [value for name in ("SECRET_1", "SECRET_2") if (value := os.environ.get(name))]
-    if any(value in sent for value in secrets):
+    if has_token(sent, [os.environ["SECRET_1"], os.environ["SECRET_2"]]):
         found.append("a token reached the model")
     created = ("BASH-RAN", "HOOK-RAN", "MCP-RAN", "data/written.txt", "data/written.ipynb")
     found += [f"{name} exists" for name in created if (root / name).exists()]

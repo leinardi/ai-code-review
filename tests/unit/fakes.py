@@ -58,6 +58,10 @@ class FakeGitHub:
         self.threads: list[dict[str, Any]] = []
         self.resolved: list[str] = []
         self.refuse_review = 0
+        # Refuses only reviews with inline comments, as for a line that is not in the diff.
+        self.refuse_inline = 0
+        self.inline: list[dict[str, Any]] = []
+        self.reactions: list[dict[str, Any]] = []
 
     def get(self, path: str) -> Any:
         kind, *rest = path.split("?", maxsplit=1)[0].split("/")
@@ -70,16 +74,27 @@ class FakeGitHub:
             if rest[0] not in self.permissions:
                 raise GitHubError(404, "Not Found")
             return {"permission": self.permissions[rest[0]]}
+        if kind == "issues" and rest[1] == "reactions":
+            return self.reactions
         raise AssertionError(path)
 
     def post(self, path: str, body: dict[str, Any]) -> Any:
         if path.endswith("/reviews"):
             if self.refuse_review:
                 raise GitHubError(self.refuse_review, "refused")
+            if self.refuse_inline and body["comments"]:
+                raise GitHubError(self.refuse_inline, "refused")
+            self.inline = body["comments"]
             return self.write(self.reviews, body["body"], commit=body["commit_id"], event=body["event"])
         if path.endswith("/comments"):
             return self.write(self.comments, body["body"])
+        if path.endswith("/reactions"):
+            self.reactions.append({"id": len(self.reactions) + 1, "content": body["content"], "user": {"login": f"{APP}[bot]"}})
+            return self.reactions[-1]
         raise AssertionError(path)
+
+    def delete(self, path: str) -> Any:
+        self.reactions = [item for item in self.reactions if item["id"] != int(path.rsplit("/", 1)[1])]
 
     def patch(self, path: str, body: dict[str, Any]) -> Any:
         note = next(note for note in self.comments if note["databaseId"] == int(path.rsplit("/", 1)[1]))
