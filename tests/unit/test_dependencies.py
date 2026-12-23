@@ -269,6 +269,49 @@ def test_notes_are_written_once_and_never_too_long(tmp_path: Path) -> None:
     assert (tmp_path / "dependencies/updates.txt").read_text(encoding="utf-8").count("release notes in 001.txt, incomplete") == 2
 
 
+def test_packages_of_one_repository_have_their_own_notes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    fake = FakeGitHub()
+    fake.others["/repos/a/mono/releases"] = [release(f"@s/{name}@1.1.0", f"Notes of {name}.") for name in ("one", "two")]
+    asked: list[str] = []
+    get = fake.get
+
+    def count(path: str) -> Any:
+        asked.append(path)
+        return get(path)
+
+    monkeypatch.setattr(fake, "get", count)
+    link = "- [Release notes](https://github.com/a/mono/releases)\n"
+    message = "\n".join(f"Updates `@s/{name}` from 1.0.0 to 1.1.0\n{link}" for name in ("one", "two", "three"))
+    folder = tmp_path / "dependencies"
+    dependencies.write(folder, dependencies.look_up(fake, [message], []))
+    assert "Notes of one." in (folder / "001.txt").read_text(encoding="utf-8")
+    assert "Notes of two." in (folder / "002.txt").read_text(encoding="utf-8")
+    listed = (folder / "updates.txt").read_text(encoding="utf-8")
+    assert "@s/two: 1.0.0 to 1.1.0, a/mono, release notes in 002.txt" in listed
+    assert "@s/three: 1.0.0 to 1.1.0, a/mono, no release notes found" in listed
+    assert len(asked) == 1
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Bumps python from 3.12-slim to 3.13-slim.",
+        "Bumps python from 3.12-slim to 3.13-slim. **This update includes a security fix.**",
+        "Bumps [python](https://example.com) from 3.12-slim to 3.13-slim. This release includes the previously tagged commit.",
+        "Bumps `python` dependency set from 3.12-slim to 3.13-slim.",
+        "Bumps [python](https://example.com) in `/app` from 3.12-slim to 3.13-slim.",
+        "Updates `python` from 3.12-slim to 3.13-slim",
+    ],
+)
+def test_every_form_of_an_update(line: str) -> None:
+    assert dependencies.updates([f"chore: bump\n\n{line}\n"], []) == [Update("python", "3.12-slim", "3.13-slim")]
+
+
+def test_other_sentences_are_no_update() -> None:
+    message = "Updates docs from old to new\nBumps the cargo group with 2 updates in the / directory:\n"
+    assert dependencies.updates([message], []) == []
+
+
 def test_nothing_to_say_without_dependencies() -> None:
     assert not dependencies.look_up(FakeGitHub(), ["feat: add a page"], [Change("a.py", "modified", lines=["R1 +x"])])
 

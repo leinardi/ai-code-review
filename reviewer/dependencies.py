@@ -32,6 +32,7 @@ fail the review.
 from __future__ import annotations
 
 import base64
+import functools
 import http.client
 import itertools
 import re
@@ -40,13 +41,17 @@ import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from reviewer.diff import Change
 from reviewer.github import HTTP_NOT_FOUND, PAGE, Api, GitHubError, quote
 
+# The forms of Dependabot's message_builder.rb. A name without a link is only in the sentence of a single
+# update, and a security update has more text after the version.
 UPDATE = re.compile(
-    r"^(?:Updates|Bumps) (?:`([^`\n]+)`|\[([^\]\n]+)\]\([^)\n]*\)) from `?([^\s`]+)`? to `?([^\s`]+?)`?\.?(?: in \S+)?$", re.MULTILINE
+    r"^(?:Updates|Bumps) (?:`([^`\n]+)`|\[([^\]\n]+)\]\([^)\n]*\)|(?<=^Bumps )([^\s`\[]+))(?: dependency set| in \S+)?"
+    r" from `?([^\s`]+)`? to `?([^\s`]+?)`?\.?(?: in \S+|(?<=\.) .*)?$",
+    re.MULTILINE,
 )
 LINK = re.compile(r"^- \[[A-Z][a-z ]+\]\(https://github\.com/([\w-]+/[\w.-]+)/", re.MULTILINE | re.ASCII)
 CHANGELOG = re.compile(r"^- \[Changelog\]\(https://github\.com/([\w-]+/[\w.-]+)/blob/([^/\s)]+)/([^\s)]+)\)", re.MULTILINE | re.ASCII)
@@ -72,6 +77,19 @@ CUT = "(cut here, the rest is missing)"
 UNREAD = "(there are too many releases to read them all, so older ones are missing)"
 # Whatever goes wrong with an answer of GitHub.
 ERRORS = (GitHubError, LookupError, TypeError, ValueError, AttributeError, http.client.HTTPException)
+
+
+class Reader(Protocol):
+    """The one thing the release notes need of the API."""
+
+    def get(self, path: str) -> Any: ...
+
+
+class _Once:
+    """Asks the same question once: the packages of one repository share its releases."""
+
+    def __init__(self, api: Reader) -> None:
+        self.get = functools.cache(api.get)
 
 
 @dataclass(frozen=True)
@@ -128,8 +146,8 @@ def updates(messages: list[str], pins: list[Pin]) -> list[Update]:
             block = message[match.end() : end]
             link, log = LINK.search(block), CHANGELOG.search(block)
             where = (log[1], log[2], log[3]) if log else None
-            name = match[1] or match[2]
-            found[name, match[3], match[4]] = Update(name, match[3], match[4], _repo(link[1]) if link else "", where)
+            name = match[1] or match[2] or match[3]
+            found[name, match[4], match[5]] = Update(name, match[4], match[5], _repo(link[1]) if link else "", where)
     known = {update.source for update in found.values()}
     for pin in pins:
         update = Update(pin.action, pin.old, pin.version, pin.repo)
@@ -244,7 +262,7 @@ def _is_between(version: str, old: str, new: str) -> bool:
     return is_after and is_up_to and (not is_prerelease or number[: len(last)] == last)
 
 
-def notes(api: Api, update: Update) -> str:
+def notes(api: Reader, update: Update) -> str:
     """The notes of every release after the old version, up to the new one. Empty when there are none."""
     if not update.repo or not _number(update.old) or not _number(update.new):
         return ""
@@ -255,7 +273,7 @@ def notes(api: Api, update: Update) -> str:
     return "\n\n".join(texts if is_complete else [*texts, UNREAD])
 
 
-def _releases(api: Api, update: Update) -> tuple[list[dict[str, Any]], bool]:
+def _releases(api: Reader, update: Update) -> tuple[list[dict[str, Any]], bool]:
     """The releases between the versions, and whether all of them were read. The newest come first."""
     found: list[dict[str, Any]] = []
     for page in itertools.count(1):
@@ -292,7 +310,7 @@ def _version(item: dict[str, Any]) -> str:
     return match[2] if match else ""
 
 
-def _from_changelog(api: Api, update: Update) -> str:
+def _from_changelog(api: Reader, update: Update) -> str:
     """The part of the changelog above the old version, from the new one on."""
     if update.changelog is None or not _repo(update.changelog[0]):
         return ""
@@ -319,13 +337,13 @@ def _heading(lines: list[str], version: str) -> int | None:
 
 @dataclass(frozen=True)
 class Report:
-    """Everything that was found out. texts has the release notes by (repository, old, new), empty when
-    there are none, and nothing when they could not be read.
+    """Everything that was found out. texts has the release notes of an update, empty when there
+    are none, and nothing when they could not be read.
     """
 
     updates: list[Update]
     pins: list[Checked]
-    texts: dict[tuple[str, str, str], str]
+    texts: dict[Update, str]
 
     def __bool__(self) -> bool:
         return bool(self.updates or self.pins)
@@ -348,23 +366,28 @@ def look_up(api: Api, messages: list[str], changes: list[Change]) -> Report:
     found = pins(changes)
     checked = check(api, found, is_late)
     named = updates(messages, found)
-    texts: dict[tuple[str, str, str], str] = {}
+    texts: dict[Update, str] = {}
+    # Packages of one repository can have the same notes, which then count once, or each their own.
+    cut: dict[tuple[tuple[str, str, str], str], str] = {}
     left = LONGEST_TOTAL
     tried: set[tuple[str, str, str]] = set()
+    once = _Once(api)
     for update in named:
-        if update.source in tried or not update.repo:
+        if not update.repo:
             continue
-        if is_late() or left <= 0 or len(tried) >= MOST_REPOS:
+        if is_late() or left <= 0 or len(tried | {update.source}) > MOST_REPOS:
             break
         tried.add(update.source)
         try:
-            text = notes(api, update)
+            text = notes(once, update)
         except ERRORS as error:
             print(f"::warning::No release notes for a dependency: {type(error).__name__}")
             continue
-        texts[update.source] = _cut(text, min(LONGEST, left))
-        left -= len(texts[update.source])
-
+        key = (update.source, text)
+        if key not in cut:
+            cut[key] = _cut(text, min(LONGEST, left))
+            left -= len(cut[key])
+        texts[update] = cut[key]
     return Report(named, checked, texts)
 
 
@@ -372,22 +395,27 @@ def _cut(text: str, longest: int) -> str:
     return text if len(text) <= longest else f"{text[:longest]}\n\n{CUT}"
 
 
-def _where(update: Update, report: Report, files: dict[tuple[str, str, str], str]) -> str:
+def _where(update: Update, report: Report, files: dict[Update, str]) -> str:
     """Never says that there are no notes when nobody has looked, or that they are all there when some are not."""
-    if update.source in files:
-        is_part = report.texts[update.source].endswith((CUT, UNREAD))
-        return f"release notes in {files[update.source]}{', incomplete' if is_part else ''}"
-    return "no release notes found" if update.source in report.texts or not update.repo else "release notes not looked up"
+    if update in files:
+        is_part = report.texts[update].endswith((CUT, UNREAD))
+        return f"release notes in {files[update]}{', incomplete' if is_part else ''}"
+    return "no release notes found" if update in report.texts or not update.repo else "release notes not looked up"
 
 
 def write(folder: Path, report: Report) -> None:
-    """updates.txt lists everything, and each file next to it has the notes of one update."""
+    """updates.txt lists everything, and each file next to it has the notes of one update, or of several with the same."""
     folder.mkdir()
-    files: dict[tuple[str, str, str], str] = {}
-    for source, text in report.texts.items():
-        if text:
-            files[source] = f"{len(files) + 1:03}.txt"
-            (folder / files[source]).write_text(f"{source[0]}, {source[1]} to {source[2]}\n\n{text}\n", encoding="utf-8")
+    names: dict[tuple[tuple[str, str, str], str], str] = {}
+    files: dict[Update, str] = {}
+    for update, text in report.texts.items():
+        if not text:
+            continue
+        key = (update.source, text)
+        if key not in names:
+            names[key] = f"{len(names) + 1:03}.txt"
+            (folder / names[key]).write_text(f"{update.repo}, {update.old} to {update.new}\n\n{text}\n", encoding="utf-8")
+        files[update] = names[key]
     lines = ["# Updated dependencies", ""]
     for update in report.updates:
         where = _where(update, report, files)
