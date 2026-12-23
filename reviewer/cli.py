@@ -146,11 +146,12 @@ def run_check_answer() -> int:
     except InvalidAnswer as error:
         print(f"::error::Claude's answer cannot be used: {error}")
         return 1
-    text = json.dumps(answer.as_dict(), ensure_ascii=False)
-    if any(leaks.has_token(version, (os.environ["CLAUDE_TOKEN"], os.environ["GH_TOKEN"])) for version in (raw, text)):
+    # As Claude wrote it, and as it is after sorting and cutting.
+    found = [*leaks.texts(json.loads(raw)), *leaks.texts(answer.as_dict())]
+    if leaks.has_token("\n".join(found), (os.environ["CLAUDE_TOKEN"], os.environ["GH_TOKEN"])):
         print("::error::Claude's answer contains one of the job's tokens, so it is discarded.")
         return 1
-    if leaks.has_credential(text):
+    if any(leaks.has_credential(text) for text in found):
         print("::error::Claude's answer contains what looks like a credential, so it is discarded.")
         return 1
     print(f"{len(answer.findings)} findings, {sum(finding.is_inline for finding in answer.findings)} on lines of the diff")

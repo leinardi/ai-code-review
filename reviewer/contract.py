@@ -105,13 +105,19 @@ def _line(data: dict[str, Any], name: str) -> int:
     return value
 
 
-def _path(value: str) -> str:
-    """The repository path. Claude sees the staged one and may write it either way."""
+def _path(value: str, changes: dict[str, Change]) -> str:
+    """The repository path. Claude sees the staged one and may write it either way.
+
+    A repository can have a folder head/ or a file *.inert of its own, so a changed file's exact path
+    comes first.
+    """
     path = value.replace("\n", " ").removeprefix("./").lstrip("/")
-    return staging.original(path.removeprefix("head/"))
+    inside = path.removeprefix("head/")
+    forms = (path, inside, staging.original(path), staging.original(inside))
+    return next((form for form in forms if form in changes), forms[-1])
 
 
-def _finding(data: Any) -> Finding:
+def _finding(data: Any, changes: dict[str, Change]) -> Finding:
     if not isinstance(data, dict):
         raise InvalidAnswer("a finding is not an object")
     suggestion = data.get("suggestion")
@@ -121,7 +127,7 @@ def _finding(data: Any) -> Finding:
         # A cut one would delete code.
         suggestion = None
     return Finding(
-        path=_path(_string(data, "path", LONGEST_PATH)),
+        path=_path(_string(data, "path", LONGEST_PATH), changes),
         line=_line(data, "line"),
         start_line=_line(data, "start_line"),
         side=_choice(data, "side", (RIGHT, LEFT)),
@@ -155,7 +161,7 @@ def parse(raw: str, changes: list[Change]) -> Answer:
     if not isinstance(data, dict) or not isinstance(data.get("findings"), list):
         raise InvalidAnswer("no list of findings")
     by_path = {change.path: change for change in changes}
-    findings = sorted((_placed(_finding(item), by_path) for item in data["findings"]), key=lambda item: SEVERITIES.index(item.severity))
+    findings = sorted((_placed(_finding(item, by_path), by_path) for item in data["findings"]), key=lambda item: SEVERITIES.index(item.severity))
     return Answer(
         summary=_string(data, "summary", LONGEST_TEXT),
         verdict=_choice(data, "verdict", (APPROVE, REQUEST_CHANGES)),

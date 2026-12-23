@@ -28,6 +28,7 @@ import base64
 import re
 import urllib.parse
 from collections.abc import Iterable
+from typing import Any
 
 # What the well-known credentials look like. A review never has to quote one.
 SHAPES = re.compile(
@@ -50,11 +51,26 @@ def _forms(token: str) -> set[str]:
     return found
 
 
+def texts(value: Any) -> list[str]:
+    """Every text in a JSON value. In its serialised form, a line break is no line break."""
+    if isinstance(value, str):
+        return [value]
+    items = [*value, *value.values()] if isinstance(value, dict) else value if isinstance(value, list | tuple) else []
+    return [text for item in items for text in texts(item)]
+
+
+def _visible(text: str) -> str:
+    """Without the characters that text.py drops: they must not hide what comes out in the end."""
+    return "".join(char for char in text if char.isprintable() or char.isspace())
+
+
 def has_token(text: str, tokens: Iterable[str]) -> bool:
     """Whether one of the tokens is in the text. Spaces and line breaks do not hide it."""
-    dense = re.sub(r"\s+", "", text)
+    dense = re.sub(r"\s+", "", _visible(text))
     return any(form in dense for token in tokens if len(token) >= SHORTEST for form in _forms(token))
 
 
 def has_credential(text: str) -> bool:
-    return bool(SHAPES.search(text))
+    """Whether something in the text looks like a credential, also when a line break splits it."""
+    seen = _visible(text)
+    return bool(SHAPES.search(seen) or SHAPES.search(re.sub(r"\s*\n\s*", "", seen)))

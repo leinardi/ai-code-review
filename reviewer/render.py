@@ -35,6 +35,7 @@ from reviewer.identity import Identity
 MOST_NITS = 5
 # GitHub takes 65536 characters.
 LONGEST = 60_000
+LONGEST_LIST = 10_000
 ICONS = {"critical": "🛑", "high": "🔴", "medium": "🟠", "low": "🟡", "nit": "⚪"}
 
 
@@ -76,17 +77,24 @@ def body(answer: Answer, meta: Meta, reviewed: Identity, *, inline: bool) -> str
     found = shown(answer)
     apart = [finding for finding in found if not (inline and finding.is_inline)]
     head = f"### Review of {text.code(reviewed.head[:7])} against {text.code(reviewed.base)}"
-    parts = [head, text.clean(answer.summary), _result(answer)]
-    if apart:
-        title = "#### Outside the diff" if inline else "#### Findings"
-        parts += [title, *(f"{_place(finding)}\n\n{_finding(finding)}" for finding in apart)]
-    parts.append(_scope(meta))
-    if found:
-        parts.append(_for_agents(found))
-    whole = "\n\n".join(parts)
-    if len(whole) > LONGEST and found:
-        whole = "\n\n".join(parts[:-1])
-    return whole if len(whole) <= LONGEST else f"{text.clean(answer.summary)}\n\n{_result(answer)}\n\nToo long to show here in full."
+    start = [head, text.clean(answer.summary), _result(answer)]
+    title = "#### Outside the diff" if inline else "#### Findings"
+    whole = "\n\n".join([*start, *_apart(title, apart, len(apart)), _scope(meta), *([_for_agents(found)] if found else [])])
+    # The prompt repeats the findings, so it goes first, and then the least severe findings.
+    count = len(apart)
+    while len(whole) > LONGEST and count >= 0:
+        whole = "\n\n".join([*start, *_apart(title, apart, count), _scope(meta)])
+        count -= 1
+    return whole
+
+
+def _apart(title: str, findings: list[Finding], count: int) -> list[str]:
+    """The first findings, which are the most severe ones, and how many are missing."""
+    if not findings:
+        return []
+    missing = len(findings) - count
+    more = [f"{missing} less severe findings do not fit here."] if missing else []
+    return [title, *(f"{_place(finding)}\n\n{_finding(finding)}" for finding in findings[:count]), *more]
 
 
 def _result(answer: Answer) -> str:
@@ -106,6 +114,8 @@ def _scope(meta: Meta) -> str:
 
 def _excluded(meta: Meta) -> str:
     names = "\n".join(f"- {text.code(path)}" for path in meta.excluded)
+    if len(names) > LONGEST_LIST:
+        names = names[:LONGEST_LIST].rpartition("\n")[0] + "\n- ..."
     return f"<details>\n<summary>Not reviewed, excluded by configuration ({len(meta.excluded)})</summary>\n\n{names}\n\n</details>"
 
 

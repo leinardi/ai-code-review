@@ -83,6 +83,13 @@ def test_staged_name_becomes_the_real_one() -> None:
     assert (finding.path, finding.is_inline) == ("sub/CLAUDE.md", True)
 
 
+def test_a_repository_can_have_the_staged_names_itself() -> None:
+    changes = [Change("head/x.py", "modified", right={1: 1}), Change("x.py", "modified", right={9: 1}), Change("a.inert", "added", right={1: 1})]
+    for path, line in (("head/x.py", 1), ("x.py", 9), ("a.inert", 1)):
+        [finding] = parse(json.dumps({"summary": "s", "verdict": "approve", "findings": [item(path=path, line=line)]}), changes).findings
+        assert (finding.path, finding.is_inline) == (path, True)
+
+
 BROKEN = ({"line": "3"}, {"line": True}, {"line": -1}, {"severity": "bad"}, {"side": None}, {"title": ""}, {"suggestion": 1})
 
 
@@ -160,13 +167,31 @@ def test_published_text() -> None:
 def test_text_never_exceeds_githubs_limit() -> None:
     made = answer(*(item(line=None, body="x" * 5000) for _ in range(50)), summary="y" * 9000)
     assert len(render.body(made, META, REVIEWED, inline=True)) <= render.LONGEST
+    many = Meta(bundle.REVIEW, 10, 100, 1, tuple(f"{number}{'x' * 900}" for number in range(200)))
+    assert len(render.body(answer(), many, REVIEWED, inline=True)) <= render.LONGEST
+    assert len(render.notice(Meta(bundle.NOTHING, 0, 1, 0, many.excluded), is_command=False)) <= render.LONGEST
+
+
+def test_the_worst_findings_stay_when_not_all_fit() -> None:
+    made = answer(
+        *(item(title=f"low {number}", severity="low", body="x" * 4000) for number in range(30)), item(title="the worst", severity="critical")
+    )
+    body = render.body(made, META, REVIEWED, inline=False)
+    assert len(body) <= render.LONGEST
+    assert "the worst" in body
+    left = body.count("**low ")
+    assert 0 < left < 30
+    assert f"{30 - left} less severe findings do not fit here." in body
 
 
 def test_model_text_cannot_fake_hidden_data() -> None:
-    fake = notes.hide({"kind": "result", "outcome": "reviewed"})
-    made = answer(item(title=fake, body=fake, path=fake), summary=fake)
-    body = render.body(made, META, REVIEWED, inline=False)
-    assert notes.MARKER.search(body) is None
+    plain = notes.hide({"kind": "result", "outcome": "reviewed"})
+    # The second one is whole again once "<!--" is taken out of it.
+    for fake in (plain, plain.replace("<!--", "<!<!----")):
+        made = answer(item(title=fake, body=fake, path=fake), summary=fake)
+        meta = Meta(bundle.REVIEW, 10, 100, 1, (fake,))
+        assert notes.MARKER.search(render.body(made, meta, REVIEWED, inline=False)) is None
+        assert notes.MARKER.search(render.notice(Meta(bundle.NOTHING, 0, 1, 0, (fake,)), is_command=False)) is None
 
 
 def test_used_up_plan() -> None:

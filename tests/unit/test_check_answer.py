@@ -1,0 +1,82 @@
+# MIT License
+#
+# Copyright (c) 2026 Roberto Leinardi
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+#
+"""The last step before an answer leaves the job that knows the tokens."""
+
+from __future__ import annotations
+
+import base64
+import json
+from pathlib import Path
+
+import pytest
+
+from reviewer import bundle, cli
+from reviewer.bundle import Meta
+from reviewer.diff import Change
+
+CLAUDE = "claude-token-0123456789"
+JOB = "job-token-9876543210"
+GOOGLE = "AIza" + "b" * 35
+
+
+@pytest.fixture
+def output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "output"
+    path.touch()
+    for name, value in {"CLAUDE_TOKEN": CLAUDE, "GH_TOKEN": JOB, "GITHUB_OUTPUT": str(path), "RUNNER_TEMP": str(tmp_path)}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(cli, "_plan", lambda: None)
+    monkeypatch.setattr(cli, "_measured", lambda git, plan: (Meta(bundle.REVIEW, 1, 1), [Change("a.py", "modified", right={1: 1})]))
+    return path
+
+
+def check(monkeypatch: pytest.MonkeyPatch, **changes: str) -> int:
+    finding = {"path": "a.py", "line": 1, "start_line": None, "side": "RIGHT", "severity": "low", "category": "security", "title": "T", "body": "B"}
+    answer = {"summary": "S", "verdict": "approve", "findings": [{**finding, "suggestion": None, **changes}]}
+    monkeypatch.setenv("ANSWER", json.dumps(answer))
+    return cli.run_check_answer()
+
+
+def test_ordinary_answer_leaves(output: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert check(monkeypatch, body="Line one.\n\nLine two.") == 0
+    assert output.read_text(encoding="utf-8").startswith("answer=")
+
+
+@pytest.mark.parametrize("name", ["path", "title", "body", "suggestion"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        CLAUDE,
+        JOB,
+        f"{CLAUDE[:9]}\n{CLAUDE[9:]}",
+        "\n".join(CLAUDE),
+        "\N{ZERO WIDTH SPACE}".join(CLAUDE),
+        "\n".join(base64.b64encode(CLAUDE.encode()).decode()),
+        GOOGLE,
+        f"{GOOGLE[:9]}\n    {GOOGLE[9:]}",
+        "\N{ZERO WIDTH SPACE}".join(GOOGLE),
+    ],
+)
+def test_secret_does_not(output: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str) -> None:
+    assert check(monkeypatch, **{name: f"see {text} here"}) == 1
+    assert output.read_text(encoding="utf-8") == ""

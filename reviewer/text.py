@@ -96,7 +96,8 @@ def clean_controls(text: str) -> str:
 
 def code(text: str) -> str:
     """Inline code, such as a path."""
-    return f"`{' '.join(clean_controls(text).replace('`', '').replace('<!--', '').split())}`"
+    # Taking "<!--" out could join its neighbours to a new one. A space cannot.
+    return f"`{' '.join(clean_controls(text).replace('`', '').replace('<!', '< !').split())}`"
 
 
 def block(text: str, kind: str = "") -> str:
