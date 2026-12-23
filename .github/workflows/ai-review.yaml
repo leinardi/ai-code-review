@@ -5,7 +5,7 @@ name: AI review
 # gh-leinardi-iac has the Actions policy that allows pull_request_target for this file.
 on:
   pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review, edited]
+    types: [opened, reopened, synchronize, ready_for_review, edited, closed]
   issue_comment:
     types: [created]
 
@@ -22,9 +22,11 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: leinardi/ai-code-review/.github/workflows/review.yaml@2fe74bbb6dfe4affa3a0b9634f0695660e429dfe # v0.2.0
+    uses: leinardi/ai-code-review/.github/workflows/review.yaml@5499193d396a34b58a42b6acfa7fe6913a7852bc # v0.3.0
     with:
       app-client-id: ${{ vars.REVIEW_APP_CLIENT_ID }}
+      # gh-leinardi-iac requires the check this reports, so switching it off here blocks every merge.
+      approve: true
     secrets:
       app-private-key: ${{ secrets.REVIEW_APP_PRIVATE_KEY }}
       claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -36,7 +38,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: leinardi/ai-code-review/.github/workflows/resolve.yaml@2fe74bbb6dfe4affa3a0b9634f0695660e429dfe # v0.2.0
+    uses: leinardi/ai-code-review/.github/workflows/resolve.yaml@5499193d396a34b58a42b6acfa7fe6913a7852bc # v0.3.0
     with:
       pr: ${{ needs.review.outputs.pr }}
       app-slug: ${{ needs.review.outputs.app-slug }}
