@@ -77,10 +77,14 @@ anything. Its approval is therefore something to see, and the check is what coun
 
 What to expect:
 
-- The check is green only after a finished review without blocking findings, with the approval in
-  place. A failed review, a change over the size limit, and one with nothing but excluded files
-  leave it red. Then only `/review`, or a person who may bypass the rules, gets the pull request
-  merged.
+- The check is green only after a finished review without blocking findings, and after the approval
+  where one is given. A failed review or a change over the size limit leaves it red until a
+  `/review` succeeds. With nothing but excluded files there is nothing to review, so it stays red, and
+  only a person who may bypass the rules can merge.
+- It can be green without an approval, when the review is only a comment. It then still says that the
+  commit was reviewed, but without the up-to-date rule that commit may lack the newest code of the
+  target branch. Never require the check without that rule.
+
 - Pull requests of bots and from forks get the check, but never an approval or a formal request for
   changes.
 - GitHub ties a check to a commit. While two open pull requests have the same head and target, it is

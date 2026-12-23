@@ -88,7 +88,8 @@ All of this is only there with `approve` on.
 - **The approval is given again without Claude** only for the same base branch, the same merge base
   and an identical diff, excluded files included: an amended message, or a retarget and back.
 - **Outdated approvals:** GitHub keeps one after a retarget, and when the diff stays the same. The gate
-  dismisses it on the event, if it is not for the pull request as it is now.
+  dismisses it on the event, if it is not for the pull request as it is now. It also takes back a
+  green check that a commit or target still has from before, unless the last review was about it.
 - **Two pull requests with the same head and target** share the check, which is then red. When one is
   closed, retargeted or pushed to, the gate names the one that is left, and `reconcile` settles it in
   that one's publish group: from its own ledger and approval, or with a new review. For that the App

@@ -117,6 +117,21 @@ def unreviewed(api: Api, app: str, pr: int) -> None:
         report(api, app, code, (RED, "Not reviewed", f"See #{pr} for the reason."))
 
 
+def _reset(api: Api, repo: str, app: str, pr: int, now: Identity) -> None:
+    """Takes back a green check from before, when a pull request returns to an older commit or target.
+
+    What a review has found since then can hold there too. The check is read before the ledger, because
+    publish writes them the other way round.
+    """
+    code = (now.head, now.base)
+    run = _own(api, app, code)
+    if run is None or run["conclusion"] != GREEN:
+        return
+    current = ledger.read(notes.load(api, repo, pr, app))
+    if current is None or current.checked != now or current.result == verdict.CHANGES:
+        report(api, app, code, WAITING)
+
+
 def after_event(api: Api, repo: str, app: str, event: dict[str, Any]) -> int:
     """What a changed pull request means for the check and the approvals.
 
@@ -130,7 +145,8 @@ def after_event(api: Api, repo: str, app: str, event: dict[str, Any]) -> int:
     if action != "closed" and (old or action in ("opened", "reopened")):
         # As it is now: the event can be an old one, and must not take a newer approval away.
         now = identity.of(api, api.get(f"pulls/{pull['number']}"))
-        is_shared(api, app, now.head, now.base)
+        if not is_shared(api, app, now.head, now.base):
+            _reset(api, repo, app, pull["number"], now)
         approval.dismiss_outdated(api, repo, pull["number"], app, now)
     left = [number for number in sharing(api, *old) if number != pull["number"]] if old and old[0] else []
     return left[0] if len(left) == 1 else 0

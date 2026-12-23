@@ -245,6 +245,40 @@ def test_retarget_takes_the_approval_away_and_the_way_back_returns_it() -> None:
     assert begin(fake).status == start.SKIP
 
 
+@pytest.mark.parametrize("way", ["retarget", "push"])
+def test_way_back_to_reviewed_code_does_not_find_a_green_check(way: str) -> None:
+    fake = github()
+    review(fake)
+    away = pull(base="dev") if way == "retarget" else pull(head=B)
+    there: dict[str, Any] = {"changes": {"base": {"ref": {"from": "main"}}}} if way == "retarget" else {"before": A}
+    back: dict[str, Any] = {"changes": {"base": {"ref": {"from": "dev"}}}} if way == "retarget" else {"before": B}
+    action = "edited" if way == "retarget" else "synchronize"
+    fake.pulls[7] = away
+    event(fake, action, **there)
+    review(fake, WRONG)
+    fake.pulls[7] = pull()
+    event(fake, action, **back)
+    # The bug can be there too, and the new review has not looked yet.
+    assert check(fake) == checks.RED
+    assert begin(fake).status == start.RUN
+
+
+def test_green_check_of_a_closed_pull_request_does_not_count_for_a_new_one() -> None:
+    fake = github()
+    review(fake)
+    fake.pulls = {7: pull(state="closed"), 8: pull(8)}
+    fake.comments, fake.reviews = [], []
+    event(fake, "opened", 8)
+    assert check(fake) == checks.RED
+
+
+def test_reopened_pull_request_keeps_its_green_check() -> None:
+    fake = github()
+    review(fake)
+    event(fake, "reopened")
+    assert (states(fake), check(fake)) == (["APPROVED"], checks.GREEN)
+
+
 def test_new_state_of_the_target_branch_ends_the_approval_and_needs_a_review() -> None:
     fake = github()
     review(fake)
