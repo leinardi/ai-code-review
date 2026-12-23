@@ -4,8 +4,8 @@
 
 A GitHub Action that reviews pull requests with Claude, built on
 [`anthropics/claude-code-action`](https://github.com/anthropics/claude-code-action), for public and
-private repositories. **Only the wiring exists yet**: the review job talks to a fake Claude API and
-publishes a fixed text. [docs/internal/](docs/internal/) holds the requirements and decisions
+private repositories. So far every review is full and posted as a comment: no incremental rounds and
+no approvals yet. [docs/internal/](docs/internal/) holds the requirements and decisions
 ([brainstorm.md](docs/internal/brainstorm.md)), how the jobs work together
 ([wiring.md](docs/internal/wiring.md)) and the GitHub App's setup
 ([github-app.md](docs/internal/github-app.md)). Experiments run in
@@ -39,7 +39,7 @@ Makefile.
 | `.github/workflows/review.yaml`, `resolve.yaml` | the reusable workflows callers use; `examples/ai-review.yaml` is the caller |
 | `gate/`, `review/`, `publish/`, `resolve/` | thin composite actions, one per job, each with a README |
 | `run.py`, `reviewer/` | the scripts behind them: standard library only, Python 3.12 or later, run with `python3 -I` |
-| `prompts/` | the schema of Claude's answer |
+| `prompts/` | the reviewer's instructions and the schema of its answer |
 | `tests/unit/` | pytest, with a fake GitHub in `fakes.py` |
 | `tests/isolation/` | the fake Claude API and the check behind `isolation-test` |
 | `.github/workflows/ci.yaml` | `pre-commit-all`, `conventional-commits`, `unit-tests`, `isolation-test` and the `ci-result` aggregator; the reviewdog jobs on pull requests |

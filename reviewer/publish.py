@@ -29,10 +29,13 @@ where a result that is already posted, and a pull request that has moved on, are
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
-from reviewer import identity, notes, records
+from reviewer import bundle, identity, notes, reactions, records, render, verdict
 from reviewer import start as start_job
+from reviewer.bundle import Meta
+from reviewer.contract import Answer
 from reviewer.github import HTTP_UNPROCESSABLE, Api, GitHubError
 from reviewer.identity import Identity
 from reviewer.notes import Note
@@ -48,12 +51,30 @@ class Stopped(Exception):
 
 @dataclass(frozen=True)
 class Job:
-    """The review job as the publish job sees it. plan is None when it ended before making one."""
+    """The review job as the publish job sees it. What it did not get to is None.
+
+    limit_resets is when the Claude plan has usage again, if that is why it failed.
+    """
 
     result: str
     plan: Plan | None
-    text: str
+    meta: Meta | None
+    answer: Answer | None
     run_url: str
+    limit_resets: int | None = None
+
+
+@dataclass(frozen=True)
+class Result:
+    """A finished review: what Claude found in which code."""
+
+    answer: Answer
+    meta: Meta
+    reviewed: Identity
+    command: int
+
+    def body(self, *, inline: bool) -> str:
+        return render.body(self.answer, self.meta, self.reviewed, inline=inline)
 
 
 @dataclass(frozen=True)
@@ -77,14 +98,28 @@ def publish(context: Context, job: Job) -> bool:
         # GitHub gives no reason for a cancellation. A command stays open for the next run.
         return True
     found = _tidied(context)
-    if job.result != "success" or job.plan is None:
-        _failed(context, job, found)
-        return False
-    if job.plan.status == start_job.RUN:
-        _reviewed(context, job, job.plan, found)
-    elif job.plan.status == start_job.MOVED:
-        _moved(context, job.plan.command, found)
-    return True
+    is_done, reaction = _post(context, job, found)
+    reactions.finish(context.api, context.pr, context.app, reaction)
+    return is_done
+
+
+def _post(context: Context, job: Job, found: list[Note]) -> tuple[bool, str]:
+    """Whether the review job did its work, and the reaction to its result."""
+    plan, meta = job.plan, job.meta
+    if job.result == "success" and plan is not None:
+        if plan.status == start_job.MOVED:
+            _moved(context, plan.command, found)
+        if plan.status != start_job.RUN:
+            return True, reactions.KEEP
+        if meta is not None and plan.identity is not None:
+            if meta.status != bundle.REVIEW:
+                _not_reviewable(context, plan, meta, found)
+                return True, reactions.NOTHING
+            if job.answer is not None:
+                is_current = _reviewed(context, Result(job.answer, meta, plan.identity, plan.command), found)
+                return True, verdict.REACTIONS[verdict.of(job.answer)] if is_current else reactions.KEEP
+    _failed(context, job, found)
+    return False, reactions.NOTHING
 
 
 def _notes(context: Context) -> list[Note]:
@@ -133,7 +168,11 @@ def _failed(context: Context, job: Job, found: list[Note]) -> None:
     command = job.plan.command if job.plan else context.request.command
     if command in records.served(found):
         return
-    text = f"**Not reviewed**: the review failed ([log]({job.run_url})). Comment `/review` to try again."
+    reason = f"the review failed ([log]({job.run_url})). Comment `/review` to try again."
+    if job.limit_resets is not None:
+        until = f" until {datetime.fromtimestamp(job.limit_resets, UTC):%d %B, %H:%M} UTC" if job.limit_resets else ""
+        reason = f"the Claude plan has no usage left{until}. Comment `/review` after that."
+    text = f"**Not reviewed**: {reason}"
     url = _comment(context, text, _data(FAILED, command, job.plan.identity if job.plan else None))
     _finish(context, found, command, url)
 
@@ -152,30 +191,50 @@ def _moved(context: Context, command: int, found: list[Note]) -> None:
     _finish(context, found, command, _comment(context, text, _data(FAILED, command)))
 
 
-def _reviewed(context: Context, job: Job, plan: Plan, found: list[Note]) -> None:
-    reviewed = plan.identity
-    if reviewed is None:
-        raise ValueError("a review without an identity")
-    is_posted = plan.command in records.served(found) if plan.command else start_job.is_reviewed(found, reviewed)
-    if is_posted:
+def _not_reviewable(context: Context, plan: Plan, meta: Meta, found: list[Note]) -> None:
+    """Says so once: automatic runs do not repeat it on every push."""
+    is_said = any(note.data.get("outcome") == meta.status for note in found if note.kind == notes.RESULT)
+    if plan.command in records.served(found) or (is_said and not plan.command):
         return
+    text = render.notice(meta, is_command=bool(plan.command))
+    _finish(context, found, plan.command, _comment(context, text, _data(meta.status, plan.command, plan.identity)))
+
+
+def _reviewed(context: Context, result: Result, found: list[Note]) -> bool:
+    """Whether the review is now on the pull request's current code."""
+    reviewed, command = result.reviewed, result.command
+    is_posted = command in records.served(found) if command else start_job.is_reviewed(found, reviewed)
+    if is_posted:
+        return False
     pull = context.api.get(f"pulls/{context.pr}")
-    url = _review(context, job.text, plan, reviewed) if identity.of(context.api, pull) == reviewed else None
+    url = _review(context, result) if identity.of(context.api, pull) == reviewed else None
+    is_current = url is not None
     if url is None:
-        again = _ask_again(context, plan.command, found)
+        again = _ask_again(context, command, found)
         text = f"Review of commit `{reviewed.head}` against `{reviewed.base}`. The pull request has changed since.{again}"
-        url = _comment(context, f"{text}\n\n{job.text}", _data(OUTDATED, plan.command, reviewed))
-    _finish(context, found, plan.command, url)
+        url = _comment(context, f"{text}\n\n{result.body(inline=False)}", _data(OUTDATED, command, reviewed))
+    _finish(context, found, command, url)
+    return is_current
 
 
-def _review(context: Context, text: str, plan: Plan, reviewed: Identity) -> str | None:
-    """Posts a review on the commit that was reviewed. None if GitHub no longer takes that commit."""
-    body = f"{text}\n\n{notes.hide(_data(start_job.REVIEWED, plan.command, reviewed))}"
-    try:
+def _review(context: Context, result: Result) -> str | None:
+    """Posts a review on the commit that was reviewed. None if GitHub no longer takes that commit.
+
+    GitHub refuses the whole review for one comment on a line it does not know, so the second try
+    has every finding in its text.
+    """
+    hidden = notes.hide(_data(start_job.REVIEWED, result.command, result.reviewed))
+    comments = render.comments(result.answer)
+    for inline in (True, False) if comments else (False,):
+        body = f"{result.body(inline=inline)}\n\n{hidden}"
         # Without commit_id GitHub attaches a review to the newest commit.
-        answer = context.api.post(f"pulls/{context.pr}/reviews", {"commit_id": reviewed.head, "event": "COMMENT", "body": body})
-    except GitHubError as error:
-        if error.status == HTTP_UNPROCESSABLE:
-            return None
-        raise
-    return str(answer["html_url"])
+        review = {"commit_id": result.reviewed.head, "event": "COMMENT", "body": body, "comments": comments if inline else []}
+        try:
+            posted = context.api.post(f"pulls/{context.pr}/reviews", review)
+        except GitHubError as error:
+            if error.status != HTTP_UNPROCESSABLE:
+                raise
+            print(f"::warning::GitHub refused the review {'with' if inline else 'without'} inline comments: {error}")
+        else:
+            return str(posted["html_url"])
+    return None

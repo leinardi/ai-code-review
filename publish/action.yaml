@@ -18,8 +18,14 @@ inputs:
   plan:
     description: The review job's plan, as JSON. Empty if it ended before making one.
     required: true
-  text:
-    description: The text of the review.
+  meta:
+    description: What was reviewed, as JSON. Empty if the review job ended before that.
+    required: true
+  answer:
+    description: The checked answer, as JSON. Empty if there is none.
+    required: true
+  limit-resets:
+    description: When the Claude plan has usage again, if that is why the review failed.
     required: true
   stop-after-post:
     description: Ends the run between posting and closing the command's record. For sandbox tests.
@@ -56,7 +62,9 @@ runs:
         REQUEST: ${{ inputs.request }}
         REVIEW_RESULT: ${{ inputs.review-result }}
         PLAN: ${{ inputs.plan }}
-        REVIEW_TEXT: ${{ inputs.text }}
+        META: ${{ inputs.meta }}
+        ANSWER: ${{ inputs.answer }}
+        LIMIT_RESETS: ${{ inputs.limit-resets }}
         STOP_AFTER_POST: ${{ inputs.stop-after-post }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         RUN: ${{ github.action_path }}/../run.py

@@ -38,7 +38,7 @@ def jobs(name: str) -> dict[str, str]:
 
 def test_no_job_holds_both_secrets() -> None:
     found = {name: set(re.findall(r"secrets\.([a-z-]+)", text)) for name, text in jobs("review.yaml").items()}
-    assert found == {"gate": {"app-private-key"}, "review": set(), "publish": {"app-private-key"}}
+    assert found == {"gate": {"app-private-key"}, "review": {"claude-code-oauth-token"}, "publish": {"app-private-key"}}
 
 
 def test_the_whole_secrets_context_is_never_used() -> None:
@@ -49,3 +49,12 @@ def test_the_whole_secrets_context_is_never_used() -> None:
 def test_review_can_write_nothing() -> None:
     assert ": write" not in jobs("review.yaml")["review"]
     assert "secrets." not in jobs("resolve.yaml")["resolve"]
+
+
+def test_the_unchecked_answer_is_never_a_variable() -> None:
+    """The log shows a step's variables and inputs, before the check for secrets could stop them."""
+    root = Path(__file__).resolve().parents[2]
+    files = [*(root / ".github/workflows").glob("*.yaml"), *root.glob("*/action.yaml")]
+    assert len(files) > 5
+    for path in files:
+        assert "structured_output" not in path.read_text(encoding="utf-8"), path

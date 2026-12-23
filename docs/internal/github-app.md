@@ -67,7 +67,7 @@ gh variable set REVIEW_APP_CLIENT_ID --repo leinardi/ai-code-review-sandbox --bo
 gh secret set REVIEW_APP_PRIVATE_KEY --repo leinardi/ai-code-review-sandbox < /path/to/key.pem
 ```
 
-The Actions secrets are enough, also for Dependabot pull requests. The Claude token is not needed for
-the sandbox tests.
+The Actions secrets are enough, also for Dependabot pull requests. The Claude token, from
+`claude setup-token`, goes into the secret `CLAUDE_CODE_OAUTH_TOKEN` in the same way.
 
 Then move the `.pem` file to your password manager and delete the download.

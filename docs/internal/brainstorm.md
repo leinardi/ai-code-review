@@ -1,7 +1,7 @@
 # AI code review action: brainstorm
 
-Status: brainstorm finished, with the main decisions recorded below. The wiring exists, see
-[wiring.md](wiring.md); nothing is reviewed yet. Last updated 2026-12-23.
+Status: brainstorm finished, with the main decisions recorded below. Reviews are full and posted as
+comments so far, see [wiring.md](wiring.md); rounds and approvals come next. Last updated 2026-12-23.
 
 ## Goal
 

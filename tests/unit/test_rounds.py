@@ -29,13 +29,18 @@ from typing import Any
 import pytest
 
 from fakes import APP, FORK, REPO, FakeGitHub, pull
-from reviewer import notes, publish, records, start
+from reviewer import bundle, notes, publish, reactions, records, start
+from reviewer.bundle import Meta
 from reviewer.command import Options
+from reviewer.contract import Answer, Finding
 from reviewer.start import Plan, Request
 
 A, B = "a" * 40, "b" * 40
 PUSH = Request("auto", "synchronize", 7, 0, "")
 STRONG = Options("full", "strong", "high")
+META = Meta(bundle.REVIEW, 10, 100, 2, ("go.sum",), "opus", "medium")
+FINDING = Finding("a.py", 3, 0, "RIGHT", "high", "correctness", "Title", "Body", None, is_inline=True)
+ANSWER = Answer("Summary.", "approve", (FINDING,))
 
 
 def command(number: int, target: str = "") -> Request:
@@ -53,8 +58,13 @@ def begin(github: FakeGitHub, request: Request = PUSH) -> Plan:
 
 
 def end(github: FakeGitHub, plan: Plan | None, request: Request = PUSH, result: str = "success", **more: Any) -> bool:
+    given: dict[str, Any] = {"meta": META, "answer": ANSWER, "limit_resets": None} | {
+        key: more.pop(key) for key in list(more) if key != "stop_after_post"
+    }
+    if result != "success":
+        given["answer"] = None
     context = publish.Context(github, REPO, APP, request, **more)
-    return publish.publish(context, publish.Job(result, plan, "text", "https://run.test"))
+    return publish.publish(context, publish.Job(result, plan, run_url="https://run.test", **given))
 
 
 def is_open(github: FakeGitHub, number: int) -> bool:
@@ -93,6 +103,83 @@ def test_changed_identity_is_reviewed_again_and_never_attached(change: str) -> N
     assert len(github.reviews) == 1
     assert f"Review of commit `{A}`" in github.comments[-1]["body"]
     assert begin(github).status == start.RUN
+
+
+def test_inline_comments_github_refuses_go_into_the_text() -> None:
+    github = FakeGitHub(pull())
+    end(github, begin(github))
+    assert [(item["path"], item["line"]) for item in github.inline] == [("a.py", 3)]
+    assert "a.py:3`" not in github.reviews[0]["body"]
+    github = FakeGitHub(pull())
+    github.refuse_inline = 422
+    end(github, begin(github))
+    assert github.inline == []
+    assert "a.py:3`" in github.reviews[0]["body"]
+    assert github.comments == []
+
+
+def test_size_notice_is_said_once_but_always_answers_a_command() -> None:
+    github = FakeGitHub(pull(head=A))
+    large = Meta(bundle.TOO_LARGE, 5000, 4000, 9)
+    assert end(github, begin(github), meta=large, answer=None)
+    github.pulls[7] = pull(head=B)
+    plan = begin(github)
+    assert plan.status == start.RUN
+    end(github, plan, meta=large, answer=None)
+    assert len(github.comments) == 1
+    assert "Comment `/review`" in github.comments[0]["body"]
+    request = ask(github, 50)
+    end(github, begin(github, request), request, meta=large, answer=None)
+    assert not is_open(github, 50)
+    assert "Split the pull request" in github.comments[-1]["body"]
+    assert github.reviews == []
+
+
+def test_missing_answer_is_a_failure() -> None:
+    github = FakeGitHub(pull())
+    assert not end(github, begin(github), answer=None)
+    assert not end(github, begin(github), meta=None)
+    assert github.reviews == []
+
+
+def test_used_up_plan_is_explained() -> None:
+    github = FakeGitHub(pull())
+    end(github, begin(github), result="failure", limit_resets=1798058298)
+    assert "no usage left until 23 December, 20:38 UTC" in github.comments[0]["body"]
+
+
+def test_reaction_shows_the_newest_result() -> None:
+    github = FakeGitHub(pull(head=A))
+    github.reactions.append({"id": 99, "content": "heart", "user": {"login": "owner"}})
+
+    def own() -> list[str]:
+        return [item["content"] for item in github.reactions if item["id"] != 99]
+
+    reactions.start(github, 7)
+    end(github, begin(github))
+    assert own() == ["-1"]
+    github.pulls[7] = pull(head=B)
+    reactions.start(github, 7)
+    end(github, begin(github), result="cancelled")
+    assert own() == ["-1", "eyes"]
+    end(github, begin(github), answer=Answer("Fine.", "approve", ()))
+    assert own() == ["+1"]
+    assert len(github.reactions) == 2
+
+
+def test_no_reaction_for_older_code() -> None:
+    github = FakeGitHub(pull(head=A))
+    clean = Answer("Fine.", "approve", ())
+    end(github, begin(github), answer=clean)
+    assert [item["content"] for item in github.reactions] == ["+1"]
+    # The review of B ends after a push to C: it says nothing about C.
+    github.pulls[7] = pull(head=B)
+    plan = begin(github)
+    github.pulls[7] = pull(head="c" * 40)
+    end(github, plan)
+    assert [item["content"] for item in github.reactions] == ["+1"]
+    end(github, begin(github), result="failure")
+    assert github.reactions == []
 
 
 def test_commit_github_refuses_becomes_a_comment() -> None:

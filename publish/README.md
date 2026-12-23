@@ -5,6 +5,8 @@ whether another run already posted this result and whether the pull request has 
 
 - A review goes on exactly the commit that was reviewed. If the head, the base branch or the merge
   base changed meanwhile, the result becomes a plain comment that names the reviewed commit.
+- The text comes from Claude, so mentions, HTML and hidden data in it are made harmless first. Lines
+  GitHub does not accept a comment on go to the summary.
 - A failed or timed-out review becomes a "Not reviewed" comment, and the run fails.
 - After a cancellation nothing is posted, and a `/review` stays open for the next run.
 

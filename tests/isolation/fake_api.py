@@ -28,8 +28,7 @@ credential or usage is involved. Listens on 127.0.0.1 only.
 
     fake_api.py SCRIPT.json RECORD.json PORT_FILE
 
-SCRIPT.json is a list of {"name": tool, "input": {...}}; {"hang": seconds} answers nothing for that
-long instead. RECORD.json is rewritten on every request.
+SCRIPT.json is a list of {"name": tool, "input": {...}}. RECORD.json is rewritten on every request.
 """
 
 from __future__ import annotations
@@ -37,7 +36,6 @@ from __future__ import annotations
 import json
 import sys
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -71,8 +69,6 @@ class Script:
             if step >= len(self.calls):
                 return [{"type": "text", "text": "done"}]
             call = self.calls[step]
-        if "hang" in call:
-            time.sleep(call["hang"])
         return [{"type": "tool_use", "id": f"{CALL_ID}{step}", **call}]
 
     def note(self, line: str) -> None:

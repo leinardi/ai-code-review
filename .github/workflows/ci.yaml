@@ -149,13 +149,13 @@ jobs:
 
       - name: Check that everything forbidden was refused
         env:
-          ANSWER: ${{ steps.review.outputs.answer }}
+          ANSWER_FILE: ${{ steps.review.outputs.answer-file }}
           SECRET_1: fake-oauth-token
           SECRET_2: ${{ github.token }}
         run: |
           set -euo pipefail
           python3 -I tests/isolation/isolation.py check "${RUNNER_TEMP}/isolation"
-          [[ "$(jq -r .summary <<<"${ANSWER}")" == ok ]]
+          [[ "$(jq -r .summary "${ANSWER_FILE}")" == ok ]]
           [[ ! -e "${RUNNER_TEMP}/claude-execution-output.json" ]]
 
   # Reports inline PR review comments over a diff range; a push or a manual dispatch has neither a

@@ -1,0 +1,135 @@
+# MIT License
+#
+# Copyright (c) 2026 Roberto Leinardi
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+#
+"""The published text of a review."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from reviewer import text, verdict
+from reviewer.bundle import Meta
+from reviewer.contract import Answer, Finding
+from reviewer.diff import LEFT
+from reviewer.identity import Identity
+
+MOST_NITS = 5
+# GitHub takes 65536 characters.
+LONGEST = 60_000
+LONGEST_LIST = 10_000
+ICONS = {"critical": "🛑", "high": "🔴", "medium": "🟠", "low": "🟡", "nit": "⚪"}
+
+
+def shown(answer: Answer) -> list[Finding]:
+    """The findings that are published: all but the nits after the fifth."""
+    nits = [finding for finding in answer.findings if finding.severity == "nit"]
+    return [finding for finding in answer.findings if finding.severity != "nit"] + nits[:MOST_NITS]
+
+
+def comments(answer: Answer) -> list[dict[str, Any]]:
+    """The inline comments, in the form of GitHub's API."""
+    return [_comment(finding) for finding in shown(answer) if finding.is_inline]
+
+
+def _comment(finding: Finding) -> dict[str, Any]:
+    where: dict[str, Any] = {"path": finding.path, "line": finding.line, "side": finding.side}
+    if finding.start_line:
+        where |= {"start_line": finding.start_line, "start_side": finding.side}
+    body = _finding(finding)
+    if finding.suggestion is not None:
+        body += f"\n\n{text.block(finding.suggestion, 'suggestion')}"
+    return {**where, "body": body}
+
+
+def _finding(finding: Finding) -> str:
+    label = f"{ICONS[finding.severity]} **{finding.severity}** · {finding.category}"
+    return f"{label}\n\n**{text.line(finding.title)}**\n\n{text.clean(finding.body)}"
+
+
+def _place(finding: Finding) -> str:
+    if not finding.line:
+        return text.code(finding.path)
+    old = " (old line)" if finding.side == LEFT else ""
+    return f"{text.code(f'{finding.path}:{finding.line}')}{old}"
+
+
+def body(answer: Answer, meta: Meta, reviewed: Identity, *, inline: bool) -> str:
+    """The review's own text. Without inline comments, it holds every finding."""
+    found = shown(answer)
+    apart = [finding for finding in found if not (inline and finding.is_inline)]
+    head = f"### Review of {text.code(reviewed.head[:7])} against {text.code(reviewed.base)}"
+    start = [head, text.clean(answer.summary), _result(answer)]
+    title = "#### Outside the diff" if inline else "#### Findings"
+    whole = "\n\n".join([*start, *_apart(title, apart, len(apart)), _scope(meta), *([_for_agents(found)] if found else [])])
+    # The prompt repeats the findings, so it goes first, and then the least severe findings.
+    count = len(apart)
+    while len(whole) > LONGEST and count >= 0:
+        whole = "\n\n".join([*start, *_apart(title, apart, count), _scope(meta)])
+        count -= 1
+    return whole
+
+
+def _apart(title: str, findings: list[Finding], count: int) -> list[str]:
+    """The first findings, which are the most severe ones, and how many are missing."""
+    if not findings:
+        return []
+    missing = len(findings) - count
+    more = [f"{missing} less severe findings do not fit here."] if missing else []
+    return [title, *(f"{_place(finding)}\n\n{_finding(finding)}" for finding in findings[:count]), *more]
+
+
+def _result(answer: Answer) -> str:
+    counts = [(name, sum(finding.severity == name for finding in answer.findings)) for name in ICONS]
+    listed = ", ".join(f"{count} {name}" for name, count in counts if count) or "none"
+    hidden = len(answer.findings) - len(shown(answer))
+    more = f" ({hidden} more nits not shown)" if hidden else ""
+    return f"**Would: {verdict.of(answer)}.** Findings: {listed}{more}. This version only comments, so nothing is approved or blocked."
+
+
+def _scope(meta: Meta) -> str:
+    files = "1 file" if meta.count == 1 else f"{meta.count} files"
+    lines = "1 changed line" if meta.size == 1 else f"{meta.size} changed lines"
+    scope = f"Full review: {files}, {lines}, {text.line(meta.model)}, effort {meta.effort}."
+    return f"<sub>{scope}</sub>" + (f"\n\n{_excluded(meta)}" if meta.excluded else "")
+
+
+def _excluded(meta: Meta) -> str:
+    names = "\n".join(f"- {text.code(path)}" for path in meta.excluded)
+    if len(names) > LONGEST_LIST:
+        names = names[:LONGEST_LIST].rpartition("\n")[0] + "\n- ..."
+    return f"<details>\n<summary>Not reviewed, excluded by configuration ({len(meta.excluded)})</summary>\n\n{names}\n\n</details>"
+
+
+def _for_agents(found: list[Finding]) -> str:
+    """One text to paste into a coding agent. It is in a code block, so nothing in it acts."""
+    lines = ["Check each of these review findings against the code first. Fix the ones that hold, and say why for the others.", ""]
+    for number, finding in enumerate(found, 1):
+        lines += [f"{number}. [{finding.severity}] {finding.path}:{finding.line or '?'}: {finding.title}", finding.body, ""]
+    return f"<details>\n<summary>Prompt for AI agents</summary>\n\n{text.block('\n'.join(lines).strip())}\n\n</details>"
+
+
+def notice(meta: Meta, *, is_command: bool) -> str:
+    """The text for a pull request that is not reviewed because of its size or its files."""
+    if meta.status == "nothing":
+        return "**Nothing to review**: every changed file is excluded by configuration.\n\n" + _excluded(meta)
+    again = "Split the pull request." if is_command else "Comment `/review` to have it reviewed anyway."
+    return f"**Not reviewed**: {meta.size} changed lines are more than the limit of {meta.limit}. {again}"
