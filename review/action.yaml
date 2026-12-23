@@ -41,9 +41,11 @@ outputs:
       When the Claude plan has usage again, in seconds since 1970 (0 if unknown). Empty unless that
       is why the review failed.
     value: ${{ steps.explain.outputs.limit-resets }}
-  answer:
-    description: Claude's answer, as JSON that matches prompts/findings.schema.json.
-    value: ${{ steps.claude.outputs.structured_output }}
+  answer-file:
+    description: >-
+      The file with Claude's answer, as JSON that matches prompts/findings.schema.json. Nobody has
+      checked it for secrets yet, so never put its content in a variable: the log shows those.
+    value: ${{ steps.session.outputs.answer-file }}
 
 runs:
   using: composite
@@ -113,6 +115,7 @@ runs:
         display_report: "false"
 
     - name: Check the session
+      id: session
       shell: bash
       env:
         EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}

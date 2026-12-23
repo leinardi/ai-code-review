@@ -30,7 +30,7 @@ from typing import Any
 
 import pytest
 
-from reviewer import bundle, notes, render, verdict
+from reviewer import bundle, notes, render, session, verdict
 from reviewer.bundle import Meta
 from reviewer.contract import CATEGORIES, SEVERITIES, Answer, InvalidAnswer, parse
 from reviewer.diff import Change
@@ -192,6 +192,13 @@ def test_model_text_cannot_fake_hidden_data() -> None:
         meta = Meta(bundle.REVIEW, 10, 100, 1, (fake,))
         assert notes.MARKER.search(render.body(made, meta, REVIEWED, inline=False)) is None
         assert notes.MARKER.search(render.notice(Meta(bundle.NOTHING, 0, 1, 0, (fake,)), is_command=False)) is None
+
+
+def test_answer_in_the_transcript() -> None:
+    given = {"summary": "s"}
+    assert session.answer([{"type": "assistant"}, {"type": "result", "structured_output": given}]) == given
+    assert session.answer([{"type": "result"}]) is None
+    assert session.answer([]) is None
 
 
 def test_used_up_plan() -> None:

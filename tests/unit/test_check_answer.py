@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -53,7 +54,9 @@ def output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def check(monkeypatch: pytest.MonkeyPatch, **changes: str) -> int:
     finding = {"path": "a.py", "line": 1, "start_line": None, "side": "RIGHT", "severity": "low", "category": "security", "title": "T", "body": "B"}
     answer = {"summary": "S", "verdict": "approve", "findings": [{**finding, "suggestion": None, **changes}]}
-    monkeypatch.setenv("ANSWER", json.dumps(answer))
+    path = Path(os.environ["RUNNER_TEMP"]) / "answer.json"
+    path.write_text(json.dumps(answer), encoding="utf-8")
+    monkeypatch.setenv("ANSWER_FILE", str(path))
     return cli.run_check_answer()
 
 

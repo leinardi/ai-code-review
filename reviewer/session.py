@@ -46,6 +46,12 @@ def problems(messages: list[dict[str, Any]], data_dir: str) -> list[str]:
     return [problem for start in starts for problem in _differences(start, data_dir)]
 
 
+def answer(messages: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """What Claude returned for --json-schema, or None."""
+    found = [message.get("structured_output") for message in messages if message.get("type") == "result"]
+    return found[-1] if found and isinstance(found[-1], dict) else None
+
+
 def limit_resets(messages: list[dict[str, Any]]) -> int | None:
     """When the plan has usage again, if the session ended because it is used up.
 

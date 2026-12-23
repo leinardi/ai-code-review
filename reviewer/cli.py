@@ -139,7 +139,7 @@ def run_bundle() -> int:
 
 def run_check_answer() -> int:
     """The last step that knows the tokens: nothing leaves the job with one of them in it."""
-    raw = os.environ["ANSWER"]
+    raw = Path(os.environ["ANSWER_FILE"]).read_text(encoding="utf-8")
     _, changes = _measured(Git(_work() / "objects.git"), _plan())
     try:
         answer = contract.parse(raw, changes)
@@ -173,7 +173,17 @@ def run_check_session() -> int:
     problems = session.problems(messages, os.environ["DATA_DIR"])
     for problem in problems:
         print(f"::error::Claude Code did not start as expected, so its result is discarded: {problem}")
-    return 1 if problems else 0
+    if problems:
+        return 1
+    answer = session.answer(messages)
+    if answer is None:
+        print("::error::Claude returned no answer.")
+        return 1
+    # A file, because the log shows every variable of a step, and nobody has checked this text yet.
+    path = Path(os.environ["RUNNER_TEMP"]) / "claude-answer.json"
+    path.write_text(json.dumps(answer), encoding="utf-8")
+    _output(answer_file=str(path))
+    return 0
 
 
 def run_publish() -> int:

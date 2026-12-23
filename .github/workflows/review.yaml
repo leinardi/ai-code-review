@@ -217,7 +217,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CLAUDE_TOKEN: ${{ secrets.claude-code-oauth-token }}
           PLAN: ${{ steps.start.outputs.plan }}
-          ANSWER: ${{ steps.review.outputs.answer }}
+          ANSWER_FILE: ${{ steps.review.outputs.answer-file }}
         run: python3 -I .ai-code-review/run.py check-answer
 
   # Also runs after a review that failed or was cancelled, and one at a time per pull request. None is
