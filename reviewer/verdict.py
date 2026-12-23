@@ -24,17 +24,29 @@
 
 from __future__ import annotations
 
-from reviewer.contract import REQUEST_CHANGES, Answer
+from collections.abc import Sequence
+
+from reviewer.contract import REQUEST_CHANGES, Answer, Finding
 
 BLOCKING = ("critical", "high", "medium")
+# For a new finding in code that an earlier round has already seen. Without this, a pull request
+# could go on for ever.
+LATE_BLOCKING = ("critical", "high")
 CLEAN = "approve"
 NITS = "approve with remarks"
 CHANGES = "request changes"
 REACTIONS = {CLEAN: "+1", NITS: "confused", CHANGES: "-1"}
 
 
-def of(answer: Answer) -> str:
-    """The stricter of the findings and Claude's own verdict, which alone cannot approve anything."""
-    if answer.verdict == REQUEST_CHANGES or any(finding.severity in BLOCKING for finding in answer.findings):
+def is_blocking(finding: Finding) -> bool:
+    return finding.severity in (LATE_BLOCKING if finding.is_late else BLOCKING)
+
+
+def of(answer: Answer, still_open: Sequence[bool] = ()) -> str:
+    """The stricter of the findings and Claude's own verdict, which alone cannot approve anything.
+
+    still_open has one value per open finding of an earlier round: whether it asks for a change.
+    """
+    if answer.verdict == REQUEST_CHANGES or any(still_open) or any(is_blocking(finding) for finding in answer.findings):
         return CHANGES
-    return NITS if answer.findings else CLEAN
+    return NITS if answer.findings or still_open else CLEAN

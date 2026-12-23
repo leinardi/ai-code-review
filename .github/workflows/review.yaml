@@ -16,12 +16,12 @@ on:
         default: "dependabot[bot]"
         type: string
       model:
-        description: "The model of a normal review, and of /review strong"
+        description: "The model of a full review, and of /review strong"
         required: false
         default: opus
         type: string
       late-model:
-        description: "The cheaper model, used by /review weak"
+        description: "The model of the later rounds, which look at what is new, and of /review weak"
         required: false
         default: sonnet
         type: string
@@ -185,6 +185,7 @@ jobs:
         if: steps.start.outputs.status == 'run'
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_SLUG: ${{ needs.gate.outputs.app-slug }}
           PLAN: ${{ steps.start.outputs.plan }}
           REQUEST: ${{ needs.gate.outputs.request }}
           MODEL: ${{ inputs.model }}
@@ -259,4 +260,3 @@ jobs:
           answer: ${{ needs.review.outputs.answer }}
           limit-resets: ${{ needs.review.outputs.limit-resets }}
           stop-after-post: ${{ contains(inputs.sandbox-faults, 'publish-stop') }}
-          list-threads: ${{ contains(inputs.sandbox-faults, 'resolve-all') }}

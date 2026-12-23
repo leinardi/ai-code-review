@@ -31,7 +31,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from reviewer import gate, identity, notes, records
+from reviewer import gate, identity, ledger, notes, records
 from reviewer.command import Options
 from reviewer.github import Api
 from reviewer.identity import Identity
@@ -76,9 +76,18 @@ class Plan:
 
 
 def is_reviewed(found: list[Note], wanted: Identity) -> bool:
-    """Whether a review of exactly this code is there. A comment about an outdated one is not."""
-    results = [note.data for note in found if note.kind == notes.RESULT and note.data.get("outcome") == REVIEWED]
-    return any(Identity.read(data) == wanted for data in results)
+    """Whether exactly this code needs no other review. A comment about an outdated one is none.
+
+    The ledger also has the versions in which a round found nothing new.
+    """
+    current = ledger.read(found)
+    if current and current.reviewed == wanted:
+        return True
+    return any(is_result_for(note, wanted) for note in found)
+
+
+def is_result_for(note: Note, wanted: Identity) -> bool:
+    return note.kind == notes.RESULT and note.data.get("outcome") == REVIEWED and Identity.read(note.data) == wanted
 
 
 def plan(api: Api, repo: str, app: str, request: Request) -> Plan:

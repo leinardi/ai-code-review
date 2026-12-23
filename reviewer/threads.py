@@ -24,16 +24,66 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
+from dataclasses import dataclass
 from typing import Any
 
+from reviewer.gate import can_write
 from reviewer.github import Api
-from reviewer.notes import is_app, pages
+from reviewer.notes import FINDING, is_app, pages, reveal
 
 _THREADS = """query($owner: String!, $name: String!, $pr: Int!, $size: Int!, $after: String) {
   repository(owner: $owner, name: $name) { pullRequest(number: $pr) { reviewThreads(first: $size, after: $after) {
     pageInfo { hasNextPage endCursor }
-    nodes { id isResolved comments(first: 1) { nodes { author { __typename login } } } } } } } }"""
+    nodes { id isResolved comments(first: 50) { nodes {
+      body author { __typename login } editor { __typename login } } } } } } } }"""
 _RESOLVE = "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }"
+
+LONGEST_REPLY = 2000
+
+
+@dataclass(frozen=True)
+class Thread:
+    """The conversation about one finding."""
+
+    id: str
+    finding: str
+    is_resolved: bool
+    replies: list[dict[str, Any]]
+
+
+def of(api: Api, repo: str, pr: int, app: str) -> list[Thread]:
+    """The threads of the App's findings. The ID is in the App's own comment, if nobody edited it."""
+    found = []
+    for thread in pages(api, repo, pr, _THREADS, "reviewThreads"):
+        first, *replies = thread["comments"]["nodes"] or [None]
+        if first is None or not is_app(first["author"], app) or (first["editor"] and not is_app(first["editor"], app)):
+            continue
+        data = reveal(first["body"]) or {}
+        if data.get("kind") == FINDING and isinstance(data.get("id"), str):
+            found.append(Thread(thread["id"], data["id"], thread["isResolved"], replies))
+    return found
+
+
+def replies(api: Api, threads: list[Thread], wanted: Collection[str]) -> dict[str, list[dict[str, str]]]:
+    """What people with write access answered to the wanted findings."""
+    allowed: dict[str, bool] = {}
+    found: dict[str, list[dict[str, str]]] = {}
+    for thread in threads:
+        for reply in thread.replies if thread.finding in wanted else []:
+            author = reply["author"]
+            if author is None or author["__typename"] != "User" or _is_edited_by_another(reply):
+                continue
+            login = author["login"]
+            if login not in allowed:
+                allowed[login] = can_write(api, login)
+            if allowed[login]:
+                found.setdefault(thread.finding, []).append({"author": login, "text": reply["body"][:LONGEST_REPLY]})
+    return found
+
+
+def _is_edited_by_another(reply: dict[str, Any]) -> bool:
+    return reply["editor"] is not None and reply["editor"]["login"] != reply["author"]["login"]
 
 
 def unresolved(api: Api, repo: str, pr: int, app: str) -> list[str]:

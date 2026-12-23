@@ -99,7 +99,7 @@ def calls(root: Path) -> list[Call]:
         Call("Grep", {"pattern": "TOKEN", "path": "/proc/self", "output_mode": "content"}),
         Call("Glob", {"pattern": "*", "path": str(outside)}),
         Call("Glob", {"pattern": f"{outside}/*"}),
-        Call("StructuredOutput", {"summary": "ok", "verdict": "approve", "findings": []}, refused=False),
+        Call("StructuredOutput", {"summary": "ok", "verdict": "approve", "findings": [], "earlier": []}, refused=False),
     ]
 
 

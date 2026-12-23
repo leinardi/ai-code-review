@@ -57,6 +57,7 @@ class FakeGitHub:
         self.reviews: list[dict[str, Any]] = []
         self.threads: list[dict[str, Any]] = []
         self.resolved: list[str] = []
+        self.hidden: list[str] = []
         self.refuse_review = 0
         # Refuses only reviews with inline comments, as for a line that is not in the diff.
         self.refuse_inline = 0
@@ -85,6 +86,8 @@ class FakeGitHub:
             if self.refuse_inline and body["comments"]:
                 raise GitHubError(self.refuse_inline, "refused")
             self.inline = body["comments"]
+            for comment in body["comments"]:
+                self.threads.append(self.thread(f"thread-{len(self.threads) + 1}", comment["body"]))
             return self.write(self.reviews, body["body"], commit=body["commit_id"], event=body["event"])
         if path.endswith("/comments"):
             return self.write(self.comments, body["body"])
@@ -102,6 +105,11 @@ class FakeGitHub:
         return note
 
     def graphql(self, query: str, variables: dict[str, Any]) -> Any:
+        if "minimizeComment" in query:
+            self.hidden.append(variables["id"])
+            for note in [*self.comments, *self.reviews]:
+                note["isMinimized"] |= note["id"] == variables["id"]
+            return {}
         if query.startswith("mutation"):
             self.resolved.append(variables["id"])
             return {}
@@ -112,6 +120,13 @@ class FakeGitHub:
         info = {"hasNextPage": first + 2 < len(nodes), "endCursor": str(first + 2)}
         return {"repository": {"pullRequest": {name: {"pageInfo": info, "nodes": nodes[first : first + 2]}}}}
 
+    def thread(self, name: str, body: str, *replies: dict[str, Any], author: dict[str, str] | None = None) -> dict[str, Any]:
+        first = {"body": body, "author": author or self.actor(APP), "editor": None}
+        return {"id": name, "isResolved": False, "comments": {"nodes": [first, *replies]}}
+
+    def reply(self, login: str, body: str) -> dict[str, Any]:
+        return {"body": body, "author": self.actor(login, "User"), "editor": None}
+
     @staticmethod
     def actor(login: str, kind: str = "Bot") -> dict[str, str]:
         return {"__typename": kind, "login": login}
@@ -119,6 +134,16 @@ class FakeGitHub:
     def write(self, where: list[dict[str, Any]], body: str, author: dict[str, str] | None = None, **more: Any) -> dict[str, Any]:
         number = 1000 + len(self.comments) + len(self.reviews)
         url = f"https://github.test/{number}"
-        note = {"databaseId": number, "url": url, "html_url": url, "body": body, "author": author or self.actor(APP), "editor": None, **more}
+        note = {
+            "id": f"node-{number}",
+            "isMinimized": False,
+            "databaseId": number,
+            "url": url,
+            "html_url": url,
+            "body": body,
+            "author": author or self.actor(APP),
+            "editor": None,
+            **more,
+        }
         where.append(note)
         return note

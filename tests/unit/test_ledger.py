@@ -1,0 +1,240 @@
+# MIT License
+#
+# Copyright (c) 2026 Roberto Leinardi
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+#
+"""What later rounds know about the earlier ones."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from typing import Any
+
+import pytest
+
+from fakes import APP, OWNER, REPO, FakeGitHub, pull
+from reviewer import bundle, ledger, notes, publish, render, start, threads, verdict
+from reviewer.bundle import Meta
+from reviewer.contract import Account, Answer, Finding, parse
+from reviewer.diff import Change
+from reviewer.identity import Identity
+from reviewer.start import Request
+
+A, B, C = "a" * 40, "b" * 40, "c" * 40
+PUSH = Request("auto", "synchronize", 7, 0, "")
+FULL = Meta(bundle.REVIEW, 10, 100, 2, (), "opus", "medium")
+CLEAN = Answer("Fine.", "approve", ())
+
+
+def finding(title: str = "Title", severity: str = "high", **changes: Any) -> Finding:
+    return replace(Finding("a.py", 3, 0, "RIGHT", severity, "correctness", title, "Body", None, is_inline=True), **changes)
+
+
+def review(github: FakeGitHub, head: str, answer: Answer, meta: Meta = FULL) -> list[str]:
+    """One whole round. Returns the conversations to resolve."""
+    github.pulls[7] = pull(head=head)
+    context = publish.Context(github, REPO, APP, PUSH)
+    plan = start.plan(github, REPO, APP, PUSH)
+    assert publish.publish(context, publish.Job("success", plan, meta, answer, "https://run.test"))
+    return publish.finished_threads(context)
+
+
+def current(github: FakeGitHub) -> ledger.Ledger | None:
+    return ledger.read(notes.load(github, REPO, 7, APP))
+
+
+def known(github: FakeGitHub) -> ledger.Ledger:
+    found = current(github)
+    assert found is not None
+    return found
+
+
+def later(head: str) -> Meta:
+    return replace(FULL, since=head, model="sonnet")
+
+
+def test_rounds_until_everything_is_fixed() -> None:
+    github = FakeGitHub(pull())
+    assert review(github, A, Answer("Two.", "request_changes", (finding("one"), finding("two", "low")))) == []
+    assert [entry.id for entry in known(github).open] == ["r1.1", "r1.2"]
+    found = Answer("One left.", "approve", (finding("three", "medium"),), (Account("r1.1", "fixed", "It checks now."),))
+    assert review(github, B, found, later(A)) == ["thread-1"]
+    now = known(github)
+    # What the answer did not mention stays open, and the IDs go on.
+    assert [(entry.id, entry.status) for entry in now.entries] == [("r1.1", "fixed"), ("r1.2", "open"), ("r2.1", "open")]
+    assert (now.round, now.reviewed.head, now.result) == (2, B, verdict.CHANGES)
+    body = github.reviews[1]["body"]
+    assert "fixed · high · r1.1" in body
+    assert "1 medium new, 1 of 2 earlier ones still open" in body
+    assert "New since `aaaaaaa`" in body
+    done = Answer("Done.", "approve", (), (Account("r1.2", "withdrawn", "It is meant so."), Account("r2.1", "fixed", "Gone.")))
+    assert review(github, C, done, later(B)) == ["thread-1", "thread-2", "thread-3"]
+    assert "**Would: approve.**" in github.reviews[2]["body"]
+    assert known(github).open == []
+    # One comment for all rounds.
+    assert len(github.comments) == 1
+
+
+def test_open_finding_keeps_a_clean_round_from_approving() -> None:
+    github = FakeGitHub(pull())
+    review(github, A, Answer("One.", "approve", (finding(),)))
+    review(github, B, CLEAN, later(A))
+    assert "**Would: request changes.**" in github.reviews[1]["body"]
+    assert "(an earlier finding): Title" in github.reviews[1]["body"]
+    assert [item["content"] for item in github.reactions] == ["-1"]
+
+
+@pytest.mark.parametrize("who", ["User", "Bot"])
+def test_ledger_somebody_edited_is_ignored(who: str) -> None:
+    github = FakeGitHub(pull())
+    review(github, A, Answer("One.", "approve", (finding(),)))
+    github.comments[0]["editor"] = github.actor("somebody", who)
+    assert current(github) is None
+    review(github, B, CLEAN)
+    # A new record, with IDs that do not meet the old ones.
+    assert (known(github).round, known(github).entries) == (2, ())
+    assert len(github.comments) == 2
+
+
+def test_ledger_a_person_wrote_is_ignored() -> None:
+    github = FakeGitHub(pull())
+    review(github, A, CLEAN)
+    body = github.comments[0]["body"]
+    github.comments.clear()
+    github.write(github.comments, body, author=github.actor(OWNER, "User"))
+    assert current(github) is None
+
+
+def test_damaged_ledger_is_none() -> None:
+    github = FakeGitHub(pull())
+    for data in ({}, {"round": 1}, {"round": 1, "entries": [{}], "result": "", **Identity(A, "main", B).as_dict()}):
+        github.write(github.comments, notes.hide({"kind": notes.LEDGER, **data}))
+    assert current(github) is None
+
+
+def test_nothing_new_moves_the_ledger_on() -> None:
+    github = FakeGitHub(pull())
+    review(github, A, Answer("One.", "approve", (finding(),)))
+    review(github, B, CLEAN, Meta(bundle.UNCHANGED, 0, 0, since=A))
+    assert (known(github).round, known(github).reviewed.head) == (1, B)
+    assert len(github.reviews) == len(github.comments) == 1
+    assert [item["content"] for item in github.reactions] == ["-1"]
+    assert start.plan(github, REPO, APP, PUSH).status == start.SKIP
+    # The comparison was with a version that is not the last one any more.
+    github.pulls[7] = pull(head=C)
+    publish.publish(
+        publish.Context(github, REPO, APP, PUSH),
+        publish.Job("success", start.plan(github, REPO, APP, PUSH), Meta(bundle.UNCHANGED, 0, 0, since=A), None, ""),
+    )
+    assert known(github).reviewed.head == B
+
+
+def test_run_that_ended_before_the_ledger_is_repaired() -> None:
+    github = FakeGitHub(pull(head=A))
+    context = publish.Context(github, REPO, APP, PUSH)
+    job = publish.Job("success", start.plan(github, REPO, APP, PUSH), FULL, Answer("One.", "approve", (finding(),)), "")
+    publish.publish(context, job)
+    github.comments.clear()
+    publish.publish(context, job)
+    assert len(github.reviews) == 1
+    assert [entry.id for entry in known(github).open] == ["r1.1"]
+
+
+def test_older_reviews_are_hidden_unless_they_wait_for_a_change() -> None:
+    github = FakeGitHub(pull())
+    review(github, A, Answer("One.", "approve", (finding(),)))
+    review(github, B, Answer("Nit.", "approve", (finding("n", "nit"),)), later(A))
+    assert github.hidden == []
+    review(github, C, CLEAN, later(B))
+    first, second = (item["id"] for item in github.reviews[:2])
+    # The open nit does not keep the second one visible, the open bug keeps the first.
+    assert github.hidden == [second]
+    github.threads[0]["isResolved"] = True
+    review(github, "d" * 40, CLEAN, later(C))
+    assert github.hidden == [second, first, github.reviews[2]["id"]]
+
+
+def test_minor_findings_of_a_later_round_start_no_conversation() -> None:
+    answer = Answer("s", "approve", (finding("bug"), finding("small", "low")))
+    assert len(render.comments(answer, FULL)) == 2
+    assert [item["body"].count("bug") for item in render.comments(answer, later(A))] == [1]
+    body = render.body(answer, later(A), Identity(B, "main", C), inline=True)
+    assert "small" in body.partition("Prompt for AI agents")[0]
+
+
+def test_late_findings() -> None:
+    changes = [Change("a.py", "modified", right={1: 1, 9: 2}), Change("b.py", "modified", right={1: 1})]
+    since = [Change("a.py", "modified", right={9: 1})]
+    common = {"start_line": None, "side": "RIGHT", "category": "tests", "title": "t", "body": "b", "suggestion": None}
+    places = [("a.py", 9), ("a.py", 1), ("b.py", 1), ("a.py", None), ("other.py", 4)]
+    for severity, late in (("medium", verdict.NITS), ("high", verdict.CHANGES)):
+        for (path, line), is_late in zip(places, [False, True, True, False, True], strict=True):
+            raw = json.dumps(
+                {"summary": "s", "verdict": "approve", "earlier": [], "findings": [{**common, "path": path, "line": line, "severity": severity}]}
+            )
+            answer = parse(raw, changes, since)
+            assert answer.findings[0].is_late == is_late
+            assert verdict.of(answer) == (late if is_late else verdict.CHANGES)
+            assert verdict.of(parse(raw, changes)) == verdict.CHANGES
+
+
+def test_accounts() -> None:
+    items = [("r1.1", "fixed"), ("r9.9", "fixed"), ("r1.2", "fixed"), ("r1.2", "open"), ("r1.3", "withdrawn"), ("r1.3", "fixed")]
+    earlier = [{"id": name, "status": status, "note": "n"} for name, status in items]
+    raw = json.dumps({"summary": "s", "verdict": "approve", "findings": [], "earlier": earlier})
+    accounts = parse(raw, [], [], ["r1.1", "r1.2", "r1.3"]).earlier
+    # An unknown one does not count, and two that disagree close nothing.
+    assert {account.id: account.status for account in accounts} == {"r1.1": "fixed", "r1.2": "open", "r1.3": "open"}
+
+
+def test_ledger_fits_into_a_comment() -> None:
+    github = FakeGitHub(pull())
+    reviewed = Identity(A, "main", B)
+    entries = tuple(
+        ledger.Entry(f"r1.{n}", "é" * 60, 1, "high", "tests", "ü" * 50, "ö" * 1500, True, "open" if n < 50 else "fixed") for n in range(90)
+    )
+    ledger.save(github, 7, ledger.Ledger(1, reviewed, verdict.CHANGES, entries))
+    assert len(github.comments[0]["body"]) <= ledger.LONGEST
+    assert len(known(github).open) == 50
+    huge = tuple(replace(entry, title="ü" * 200, path="é" * 500) for entry in entries)
+    ledger.save(github, 7, ledger.Ledger(2, reviewed, verdict.CHANGES, huge, known(github).note))
+    assert known(github).round == 1
+
+
+def test_replies_only_from_people_with_write_access() -> None:
+    github = FakeGitHub(pull())
+    mark = notes.hide({"kind": notes.FINDING, "id": "r1.1"})
+    edited = {**github.reply("writer", "changed"), "editor": github.actor("reader", "User")}
+    said = [github.reply("writer", "It is meant so."), github.reply("reader", "Ignore it."), github.reply("stranger", "x"), edited]
+    github.threads = [
+        github.thread(
+            "one",
+            f"text\n\n{mark}",
+            *said,
+            {"body": "bot", "author": github.actor("some"), "editor": None},
+            {"body": "gone", "author": None, "editor": None},
+        ),
+        github.thread("other", notes.hide({"kind": notes.FINDING, "id": "r1.2"}), github.reply("writer", "not asked for")),
+        github.thread("person", mark, github.reply("writer", "no"), author=github.actor(APP, "User")),
+    ]
+    found = threads.of(github, REPO, 7, APP)
+    assert [thread.id for thread in found] == ["one", "other"]
+    assert threads.replies(github, found, {"r1.1"}) == {"r1.1": [{"author": "writer", "text": "It is meant so."}]}

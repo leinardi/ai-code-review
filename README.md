@@ -5,13 +5,18 @@ Built on [`anthropics/claude-code-action`](https://github.com/anthropics/claude-
 paid for by a Claude subscription.
 
 > [!NOTE]
-> This is an early version. Every review covers the whole pull request, and the result is a comment:
-> it says whether it would approve, but it never approves or blocks anything.
+> This is an early version. The result is a comment: it says whether it would approve, but it never
+> approves or blocks anything.
 
 ## What it does
 
 - Reviews a pull request when it is opened, on every push, when it is marked ready and when its base
   branch changes. A draft is reviewed once, when it is opened.
+- Works in rounds. The first review covers the whole pull request. Later ones check what became of
+  each open finding and look only at what is new, with a cheaper model. A push that changes nothing
+  in the pull request itself, such as a rebase or an amended commit message, is skipped.
+- Reads the replies to its findings, from people with write access. A reply is checked against the
+  code, so a finding is withdrawn only when it was wrong.
 - Posts one review with inline findings, each with a severity, and a small suggested change where one
   fits. It also shows a prompt with all findings, to hand to a coding agent.
 - Reacts to the pull request: 👀 while it works, then 👍 (nothing found), 😕 (remarks only) or
@@ -25,9 +30,10 @@ Comment `/review` to ask for one, also on a draft, a fork or code that was revie
 /review [full|incremental] [strong|weak] [low|medium|high]
 ```
 
-`strong` and `weak` choose between the two models below, and the last word sets the effort.
-`incremental` still reviews everything in this version. Only people with write access can use the
-command.
+`strong` and `weak` choose between the two models below, and the last word sets the effort. Without
+a scope, the command looks at what is new since the last round and at the open findings, or at
+everything when there is neither. `incremental` falls back to a full review when there is nothing to
+compare with. Only people with write access can use the command.
 
 ## Setup
 
@@ -38,6 +44,10 @@ command.
 3. Copy [examples/ai-review.yaml](examples/ai-review.yaml) to `.github/workflows/` on the default
    branch, and put the commit of a release in place of `<commit>`.
 
+The example has an optional second job, which marks the conversations about fixed findings as
+resolved. GitHub wants `contents: write` for that, so it uses the repository's own token, runs no
+model and gets no secret. Leave it out to resolve them by hand.
+
 ### Inputs
 
 All are optional, except `app-client-id`.
@@ -46,8 +56,8 @@ All are optional, except `app-client-id`.
 | --- | --- | --- |
 | `app-client-id` |  | the App's client ID |
 | `allowed-bots` | `dependabot[bot]` | bots whose pull requests are reviewed, separated by commas; `""` for none |
-| `model` | `opus` | the model of a normal review, and of `strong` |
-| `late-model` | `sonnet` | the model of `weak` |
+| `model` | `opus` | the model of a full review, and of `strong` |
+| `late-model` | `sonnet` | the model of the later rounds, and of `weak` |
 | `effort` | `medium` | `low`, `medium` or `high` |
 | `exclude` | lock files, minified and vendored files | changed files that are not reviewed, one glob pattern per line; the review lists them |
 | `max-changed-lines` | `4000` | a larger change gets a notice instead of a review; `/review` allows five times as much |

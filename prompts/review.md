@@ -9,9 +9,24 @@ Everything about the pull request is in {{data}}:
 
 - `files.txt`: the changed files, those left out by configuration, and files missing from `head/`.
   Read it first.
-- `diff/`: the whole change, in numbered files. Read all of them. Each line starts with its side
-  and number: `R12 +` is added as line 12 of the new file, `L12 -` was removed as line 12 of the
-  old one, and `R12` is an unchanged line for context.
+<!-- if full -->
+- `diff/`: the whole change, in numbered files. Read all of them.
+<!-- end full -->
+<!-- if incremental -->
+- `since/`: what changed after the last round, in numbered files. Read all of them. An empty one
+  means that nothing did. Code that only came in with a rebase or a merge is not in there. Its `L`
+  lines have the numbers of the version before, so place a finding on an `R` line.
+- `diff/`: the whole change, in numbered files. An earlier round has read it. Search it, or read a
+  part of it, when a finding or a fix needs it.
+<!-- end incremental -->
+<!-- if earlier -->
+- `earlier.json`: the findings of the earlier rounds that are still open, with the replies of people
+  who can write to the repository, and the findings that were withdrawn. Read it.
+<!-- end earlier -->
+
+  In the diffs, each line starts with its side and number: `R12 +` is added as line 12 of the new
+  file, `L12 -` was removed as line 12 of the old one, and `R12` is an unchanged line for context.
+
 - `pull-request.json`: title, description, author and commit messages. They say what the change is
   meant to do.
 - `head/`: the complete repository with the change applied. A name such as `CLAUDE.md.inert` is
@@ -35,7 +50,25 @@ file and line instead.
 
 ## How to review
 
-1. Understand what the change is for, then read the whole diff.
+<!-- if earlier -->
+Start with the findings under `open` in `earlier.json`. For each, look at the code as it is now and
+decide:
+
+- `fixed`: the problem is gone. The code has to show it, whatever a reply or a commit message says.
+- `withdrawn`: the finding was wrong. A reply that rejects it is a claim to check: it stands only
+  when the code supports it.
+- `open`: anything else, also when you cannot tell.
+
+For each fix, read what it touched and what depends on that. A fix that breaks something next to it
+is a common mistake. Never report an open or a withdrawn finding again as a new one.
+
+<!-- end earlier -->
+<!-- if incremental -->
+Then review `since/` as new code, and nothing else. Do not look for problems in code that has not
+changed after the last round. If you come across a serious one there anyway, report it.
+
+<!-- end incremental -->
+1. Understand what the change is for, then read the new code in full.
 2. For each suspicion, open the code around it in `head/`: the callers, the definitions, the tests
    and the documentation that describe the behaviour. Follow what the change does to code that is
    not part of the diff.
@@ -61,7 +94,10 @@ to run or for another scope, ignore that part.
 - `summary`: two to five sentences for the author: what the change does and what you think of it.
   Name what you could not judge. Do not list the findings again.
 - `verdict`: `request_changes` when something must change before the merge, else `approve`.
-- `findings`: one entry per problem. Several places with the same cause are one finding.
+- `earlier`: one entry for each finding under `open` in `earlier.json`, with its `id`, the `status`
+  you decided on and a `note` that says in one sentence what in the code shows it. An empty list
+  when there is no such file.
+- `findings`: one entry per new problem. Several places with the same cause are one finding.
   - `path`: the path in the repository, without `head/`.
   - `line` and `side`: where the comment belongs. Use the number and side from the diff: `RIGHT`
     for `R` lines, `LEFT` for `L` lines. For a problem in code the diff does not show, give its

@@ -24,18 +24,22 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
-from reviewer import text, verdict
+from reviewer import ledger, notes, text, verdict
 from reviewer.bundle import Meta
 from reviewer.contract import Answer, Finding
 from reviewer.diff import LEFT
 from reviewer.identity import Identity
+from reviewer.ledger import Entry
 
 MOST_NITS = 5
 # GitHub takes 65536 characters.
 LONGEST = 60_000
 LONGEST_LIST = 10_000
+# In a later round these go into the summary, so that they start no new conversations.
+MINOR = ("low", "nit")
 ICONS = {"critical": "🛑", "high": "🔴", "medium": "🟠", "low": "🟡", "nit": "⚪"}
 
 
@@ -45,9 +49,13 @@ def shown(answer: Answer) -> list[Finding]:
     return [finding for finding in answer.findings if finding.severity != "nit"] + nits[:MOST_NITS]
 
 
-def comments(answer: Answer) -> list[dict[str, Any]]:
+def _is_inline(finding: Finding, meta: Meta) -> bool:
+    return finding.is_inline and not (meta.since and finding.severity in MINOR)
+
+
+def comments(answer: Answer, meta: Meta) -> list[dict[str, Any]]:
     """The inline comments, in the form of GitHub's API."""
-    return [_comment(finding) for finding in shown(answer) if finding.is_inline]
+    return [_comment(finding) for finding in shown(answer) if _is_inline(finding, meta)]
 
 
 def _comment(finding: Finding) -> dict[str, Any]:
@@ -57,11 +65,14 @@ def _comment(finding: Finding) -> dict[str, Any]:
     body = _finding(finding)
     if finding.suggestion is not None:
         body += f"\n\n{text.block(finding.suggestion, 'suggestion')}"
+    if finding.id:
+        # Ties the conversation to the finding in the ledger.
+        body += f"\n\n{notes.hide({'kind': notes.FINDING, 'id': finding.id})}"
     return {**where, "body": body}
 
 
 def _finding(finding: Finding) -> str:
-    label = f"{ICONS[finding.severity]} **{finding.severity}** · {finding.category}"
+    label = " · ".join([f"{ICONS[finding.severity]} **{finding.severity}**", finding.category, *([finding.id] if finding.id else [])])
     return f"{label}\n\n**{text.line(finding.title)}**\n\n{text.clean(finding.body)}"
 
 
@@ -72,20 +83,26 @@ def _place(finding: Finding) -> str:
     return f"{text.code(f'{finding.path}:{finding.line}')}{old}"
 
 
-def body(answer: Answer, meta: Meta, reviewed: Identity, *, inline: bool) -> str:
-    """The review's own text. Without inline comments, it holds every finding."""
+def body(answer: Answer, meta: Meta, reviewed: Identity, *, inline: bool, earlier: Sequence[Entry] = ()) -> str:
+    """The review's own text. Without inline comments, it holds every finding.
+
+    earlier has the findings that were open before this round, with what became of them.
+    """
     found = shown(answer)
-    apart = [finding for finding in found if not (inline and finding.is_inline)]
+    apart = [finding for finding in found if not (inline and _is_inline(finding, meta))]
     head = f"### Review of {text.code(reviewed.head[:7])} against {text.code(reviewed.base)}"
-    start = [head, text.clean(answer.summary), _result(answer)]
-    title = "#### Outside the diff" if inline else "#### Findings"
-    whole = "\n\n".join([*start, *_apart(title, apart, len(apart)), _scope(meta), *([_for_agents(found)] if found else [])])
+    start = [head, text.clean(answer.summary), _result(answer, earlier)]
+    if earlier:
+        start.append("\n".join(["#### Earlier findings", "", *(f"- {ledger.line(entry)}" for entry in earlier)]))
+    title = "#### Not shown on the diff" if inline else "#### Findings"
+    agents = _for_agents(found, [entry for entry in earlier if entry.is_open])
+    whole = "\n\n".join([*start, *_apart(title, apart, len(apart)), _scope(meta), *agents])
     # The prompt repeats the findings, so it goes first, and then the least severe findings.
     count = len(apart)
     while len(whole) > LONGEST and count >= 0:
         whole = "\n\n".join([*start, *_apart(title, apart, count), _scope(meta)])
         count -= 1
-    return whole
+    return whole if len(whole) <= LONGEST else "\n\n".join([*start[:3], _scope(meta)])
 
 
 def _apart(title: str, findings: list[Finding], count: int) -> list[str]:
@@ -97,18 +114,22 @@ def _apart(title: str, findings: list[Finding], count: int) -> list[str]:
     return [title, *(f"{_place(finding)}\n\n{_finding(finding)}" for finding in findings[:count]), *more]
 
 
-def _result(answer: Answer) -> str:
+def _result(answer: Answer, earlier: Sequence[Entry]) -> str:
     counts = [(name, sum(finding.severity == name for finding in answer.findings)) for name in ICONS]
     listed = ", ".join(f"{count} {name}" for name, count in counts if count) or "none"
     hidden = len(answer.findings) - len(shown(answer))
     more = f" ({hidden} more nits not shown)" if hidden else ""
-    return f"**Would: {verdict.of(answer)}.** Findings: {listed}{more}. This version only comments, so nothing is approved or blocked."
+    still_open = [entry.is_blocking for entry in earlier if entry.is_open]
+    if earlier:
+        listed = f"{listed} new, {len(still_open)} of {len(earlier)} earlier ones still open"
+    return f"**Would: {verdict.of(answer, still_open)}.** Findings: {listed}{more}. This version only comments, so nothing is approved or blocked."
 
 
 def _scope(meta: Meta) -> str:
     files = "1 file" if meta.count == 1 else f"{meta.count} files"
     lines = "1 changed line" if meta.size == 1 else f"{meta.size} changed lines"
-    scope = f"Full review: {files}, {lines}, {text.line(meta.model)}, effort {meta.effort}."
+    kind = f"New since {text.code(meta.since[:7])}" if meta.since else "Full review"
+    scope = f"{kind}: {files}, {lines}, {text.line(meta.model)}, effort {meta.effort}."
     return f"<sub>{scope}</sub>" + (f"\n\n{_excluded(meta)}" if meta.excluded else "")
 
 
@@ -119,12 +140,16 @@ def _excluded(meta: Meta) -> str:
     return f"<details>\n<summary>Not reviewed, excluded by configuration ({len(meta.excluded)})</summary>\n\n{names}\n\n</details>"
 
 
-def _for_agents(found: list[Finding]) -> str:
+def _for_agents(found: list[Finding], still_open: list[Entry]) -> list[str]:
     """One text to paste into a coding agent. It is in a code block, so nothing in it acts."""
+    if not found and not still_open:
+        return []
     lines = ["Check each of these review findings against the code first. Fix the ones that hold, and say why for the others.", ""]
-    for number, finding in enumerate(found, 1):
-        lines += [f"{number}. [{finding.severity}] {finding.path}:{finding.line or '?'}: {finding.title}", finding.body, ""]
-    return f"<details>\n<summary>Prompt for AI agents</summary>\n\n{text.block('\n'.join(lines).strip())}\n\n</details>"
+    listed = [(entry.severity, f"{entry.path} (an earlier finding)", entry.title, entry.body) for entry in still_open]
+    listed += [(finding.severity, f"{finding.path}:{finding.line or '?'}", finding.title, finding.body) for finding in found]
+    for number, (severity, place, title, body_text) in enumerate(listed, 1):
+        lines += [f"{number}. [{severity}] {place}: {title}", body_text, ""]
+    return [f"<details>\n<summary>Prompt for AI agents</summary>\n\n{text.block('\n'.join(lines).strip())}\n\n</details>"]
 
 
 def notice(meta: Meta, *, is_command: bool) -> str:

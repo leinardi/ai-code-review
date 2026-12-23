@@ -4,8 +4,8 @@
 
 A GitHub Action that reviews pull requests with Claude, built on
 [`anthropics/claude-code-action`](https://github.com/anthropics/claude-code-action), for public and
-private repositories. So far every review is full and posted as a comment: no incremental rounds and
-no approvals yet. [docs/internal/](docs/internal/) holds the requirements and decisions
+private repositories. It reviews in rounds, and posts every result as a comment: no approvals yet.
+[docs/internal/](docs/internal/) holds the requirements and decisions
 ([brainstorm.md](docs/internal/brainstorm.md)), how the jobs work together
 ([wiring.md](docs/internal/wiring.md)) and the GitHub App's setup
 ([github-app.md](docs/internal/github-app.md)). Experiments run in
