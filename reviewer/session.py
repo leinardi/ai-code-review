@@ -1,0 +1,62 @@
+# MIT License
+#
+# Copyright (c) 2026 Roberto Leinardi
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+#
+"""Checks what a Claude Code session said it was allowed to do.
+
+The flags in review/action.yaml are the isolation, and the isolation test proves them. This is the
+second look: a session that started with anything else has its result thrown away.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+# StructuredOutput is how Claude Code returns the answer to --json-schema.
+TOOLS = frozenset({"Glob", "Grep", "Read", "StructuredOutput"})
+# Built into Claude Code. They cannot run without the Agent tool, which is not offered.
+AGENTS = frozenset({"claude", "Explore", "general-purpose", "Plan", "statusline-setup"})
+MODE = "dontAsk"
+EMPTY = ("mcp_servers", "skills", "slash_commands")
+
+
+def problems(messages: list[dict[str, Any]], data_dir: str) -> list[str]:
+    """Every difference between the session and the expected one; empty when there is none."""
+    starts = [message for message in messages if message.get("type") == "system" and message.get("subtype") == "init"]
+    if not starts:
+        return ["the session never said what it was started with"]
+    return [problem for start in starts for problem in _differences(start, data_dir)]
+
+
+def _differences(start: dict[str, Any], data_dir: str) -> list[str]:
+    found = []
+    if set(start.get("tools", [])) != TOOLS:
+        found.append(f"tools: {start.get('tools')}")
+    if start.get("permissionMode") != MODE:
+        found.append(f"permission mode: {start.get('permissionMode')}")
+    if start.get("additional_directories") != [data_dir]:
+        found.append(f"additional directories: {start.get('additional_directories')}")
+    found += [f"{name}: {start.get(name)}" for name in EMPTY if start.get(name) != []]
+    if extra := set(start.get("agents", [])) - AGENTS:
+        found.append(f"agents: {sorted(extra)}")
+    if plugins := [plugin for plugin in start.get("plugins", []) if plugin.get("path") != "builtin"]:
+        found.append(f"plugins: {plugins}")
+    return found

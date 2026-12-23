@@ -1,0 +1,120 @@
+name: Review
+description: >-
+  Runs Claude Code on a folder of inert files, with tools that only read, and returns its answer as
+  JSON. It can neither run a command nor post anything.
+
+inputs:
+  claude-code-oauth-token:
+    description: The Claude Code OAuth token.
+    required: true
+  github-token:
+    description: A read-only token. claude-code-action needs one for its own access checks.
+    required: true
+  prompt:
+    description: The instructions. Content of a pull request belongs in the data folder instead.
+    required: true
+  data-dir:
+    description: The absolute path of the only folder Claude may read besides the workspace.
+    required: true
+  allowed-bots:
+    description: The gate's list, for claude-code-action's own check.
+    required: true
+  allow-fork:
+    description: Whether the gate authorised a review of a fork (true or false).
+    required: true
+  model:
+    description: The model.
+    required: false
+    default: opus
+  effort:
+    description: The effort level.
+    required: false
+    default: medium
+  max-turns:
+    description: The turn limit.
+    required: false
+    default: "60"
+
+outputs:
+  answer:
+    description: Claude's answer, as JSON that matches prompts/findings.schema.json.
+    value: ${{ steps.claude.outputs.structured_output }}
+
+runs:
+  using: composite
+  steps:
+    # claude-code-action prints everything Claude reads when this is on.
+    - name: Refuse debug logging
+      shell: bash
+      run: |
+        if [[ "${RUNNER_DEBUG:-}" == 1 || "${ACTIONS_STEP_DEBUG:-}" == true ]]; then
+          echo "::error::Claude does not start with debug logging on: the log would show the code it reads."
+          exit 1
+        fi
+
+    # The flags are the isolation, and tests/isolation proves them against this file:
+    #   --restricted         file tools stay in the workspace and the data folder; no project settings
+    #   --tools              nothing that runs, writes or fetches
+    #   --permission-mode    whatever is not allowed is refused, without asking
+    #   --setting-sources    must not be empty: the action would then load every source
+    - name: Prepare the arguments
+      id: arguments
+      shell: bash
+      env:
+        SCHEMA: ${{ github.action_path }}/../prompts/findings.schema.json
+        DATA_DIR: ${{ inputs.data-dir }}
+        MODEL: ${{ inputs.model }}
+        EFFORT: ${{ inputs.effort }}
+        MAX_TURNS: ${{ inputs.max-turns }}
+      run: |
+        set -euo pipefail
+        for value in "${DATA_DIR}" "${MODEL}" "${EFFORT}" "${MAX_TURNS}"; do
+          [[ "${value}" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::Unexpected character in an input."; exit 1; }
+        done
+        schema="$(jq -c . "${SCHEMA}")"
+        [[ "${schema}" != *"'"* ]] || { echo "::error::The schema must not contain a single quote."; exit 1; }
+        {
+          echo "arguments<<END_OF_ARGUMENTS"
+          echo "--restricted"
+          echo "--tools Read,Grep,Glob"
+          echo "--permission-mode dontAsk"
+          echo "--strict-mcp-config"
+          echo "--disable-slash-commands"
+          echo "--setting-sources user"
+          echo "--add-dir ${DATA_DIR}"
+          echo "--model ${MODEL}"
+          echo "--effort ${EFFORT}"
+          echo "--max-turns ${MAX_TURNS}"
+          echo "--json-schema '${schema}'"
+          echo "END_OF_ARGUMENTS"
+        } >>"${GITHUB_OUTPUT}"
+
+    # The pin also fixes the Claude Code version, so a bump has to pass the isolation test again.
+    - name: Run Claude
+      id: claude
+      uses: anthropics/claude-code-action@d5bb3f4e60fb9de377ffdd760488cd5aaa44232a # v1
+      env:
+        ACTIONS_STEP_DEBUG: "false"
+      with:
+        claude_code_oauth_token: ${{ inputs.claude-code-oauth-token }}
+        github_token: ${{ inputs.github-token }}
+        prompt: ${{ inputs.prompt }}
+        claude_args: ${{ steps.arguments.outputs.arguments }}
+        allowed_bots: ${{ inputs.allowed-bots }}
+        allow_fork_prs: ${{ inputs.allow-fork }}
+        show_full_output: "false"
+        display_report: "false"
+
+    - name: Check the session
+      shell: bash
+      env:
+        EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        DATA_DIR: ${{ inputs.data-dir }}
+        RUN: ${{ github.action_path }}/../run.py
+      run: python3 -I "${RUN}" check-session
+
+    # It holds everything Claude read.
+    - name: Delete the transcript
+      if: always()
+      shell: bash
+      run: rm -f -- "${RUNNER_TEMP:?}/claude-execution-output.json"

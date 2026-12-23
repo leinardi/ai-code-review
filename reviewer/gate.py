@@ -1,0 +1,160 @@
+# MIT License
+#
+# Copyright (c) 2026 Roberto Leinardi
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+#
+"""Decides whether an event starts a review.
+
+This job alone authorises: it runs before anything enters the shared concurrency group, so nobody can
+cancel a running review without being allowed to start one.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from reviewer import command, notes, records
+from reviewer.github import HTTP_NOT_FOUND, Api, GitHubError, quote
+from reviewer.identity import is_fork
+
+AUTO = "auto"
+COMMAND = "command"
+PULL_EVENTS = ("pull_request_target", "pull_request")
+ACTIONS = ("opened", "reopened", "synchronize", "ready_for_review", "edited")
+
+
+@dataclass(frozen=True)
+class Settings:
+    """What the caller configured. app is the App's name, without [bot]."""
+
+    repo: str
+    app: str
+    allowed_bots: frozenset[str]
+
+
+@dataclass(frozen=True)
+class Decision:
+    """run is false when nothing happens; reason says why, for the log."""
+
+    run: bool
+    reason: str
+    trigger: str = ""
+    action: str = ""
+    pr: int = 0
+    command: int = 0
+    target: str = ""
+
+    @property
+    def group(self) -> str:
+        """The review job's concurrency group: one per pull request, and per commit on a fork."""
+        return f"{self.pr}-{self.target}" if self.target else str(self.pr)
+
+
+def bot_names(text: str) -> frozenset[str]:
+    """Names from a comma-separated list, compared as claude-code-action compares them."""
+    return frozenset(name for part in text.split(",") if (name := _bot_name(part)))
+
+
+def _bot_name(login: str) -> str:
+    return login.strip().lower().removesuffix("[bot]")
+
+
+def _refusal(api: Api, settings: Settings, account: dict[str, Any]) -> str | None:
+    """Why this account may not start an automatic review, or None if it may."""
+    login = account["login"]
+    if account["type"] != "Bot":
+        return None if can_write(api, login) else "an account without write access"
+    name = _bot_name(login)
+    if name == settings.app.lower():
+        return "the reviewer's own App"
+    return None if name in settings.allowed_bots else "a bot that is not in allowed-bots"
+
+
+def can_write(api: Api, login: str) -> bool:
+    """Asks GitHub: author_association does not prove write access."""
+    try:
+        answer = api.get(f"collaborators/{quote(login)}/permission")
+    except GitHubError as error:
+        if error.status == HTTP_NOT_FOUND:
+            return False
+        raise
+    return answer["permission"] in ("admin", "write")
+
+
+def decide(api: Api, settings: Settings, event_name: str, event: dict[str, Any]) -> Decision:
+    if event_name in PULL_EVENTS:
+        reason = _automatic(api, settings, event)
+        if reason:
+            return Decision(False, reason)
+        return Decision(True, "authorised", AUTO, event["action"], event["pull_request"]["number"])
+    if event_name == "issue_comment":
+        return _command(api, settings, event)
+    return Decision(False, f"event {event_name} starts no review")
+
+
+def _automatic(api: Api, settings: Settings, event: dict[str, Any]) -> str | None:
+    """Why the event starts no review, or None if it does."""
+    action, pull = event["action"], event["pull_request"]
+    rules = (
+        (action not in ACTIONS, f"action {action} starts no review"),
+        (action == "edited" and "base" not in event.get("changes", {}), "of all edits, only a new base branch starts a review"),
+        (pull["state"] != "open", "the pull request is not open"),
+        (is_fork(pull), "a pull request from a fork needs /review"),
+        (pull["draft"] and action != "opened", "a draft is reviewed when it is opened, marked ready, or on /review"),
+    )
+    for applies, reason in rules:
+        if applies:
+            return reason
+    # A person can update an allowed bot's pull request, and anyone can open one from a branch that
+    # is already in the repository. So the author counts if it is a bot, and the sender always.
+    if pull["user"]["type"] == "Bot" and (refusal := _refusal(api, settings, pull["user"])):
+        return f"the author is {refusal}"
+    if refusal := _refusal(api, settings, event["sender"]):
+        return f"the event comes from {refusal}"
+    return None
+
+
+def _command(api: Api, settings: Settings, event: dict[str, Any]) -> Decision:
+    comment, issue = event["comment"], event["issue"]
+    if event["action"] != "created" or "pull_request" not in issue:
+        return Decision(False, "not a new comment on a pull request")
+    problem = ""
+    options = None
+    try:
+        options = command.parse(comment["body"])
+    except command.InvalidCommand as error:
+        problem = str(error)
+    if options is None and not problem:
+        return Decision(False, "the comment is not a command")
+    # Before anything is answered, so that nobody else can make the App write comments.
+    if comment["user"]["type"] != "User" or not can_write(api, comment["user"]["login"]):
+        return Decision(False, "/review comes from an account without write access")
+    pr = issue["number"]
+    pull = api.get(f"pulls/{pr}")
+    if pull["state"] != "open":
+        return Decision(False, "the pull request is not open")
+    if options is None:
+        text = f"`/review` was not understood: {problem}. Usage: {command.USAGE}"
+        api.post(f"issues/{pr}/comments", {"body": f"{text}\n\n{notes.hide({'kind': notes.USAGE})}"})
+        return Decision(False, f"invalid command: {problem}")
+    target = pull["head"]["sha"] if is_fork(pull) else None
+    records.write(api, pr, notes.load(api, settings.repo, pr, settings.app), records.Command(comment["id"], options, target))
+    return Decision(True, "authorised", COMMAND, event["action"], pr, comment["id"], target or "")
