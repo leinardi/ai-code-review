@@ -89,10 +89,12 @@ runs:
           echo "END_OF_ARGUMENTS"
         } >>"${GITHUB_OUTPUT}"
 
-    # The pin also fixes the Claude Code version, so a bump has to pass the isolation test again.
+    # The pin also fixes the Claude Code version, so a bump has to pass the isolation test again. Not
+    # a release: since v1.0.298, claude-code-action keeps the job's token out of .git/config, which
+    # Claude can read. Go back to releases with the first one that has these commits.
     - name: Run Claude
       id: claude
-      uses: anthropics/claude-code-action@d5bb3f4e60fb9de377ffdd760488cd5aaa44232a # v1
+      uses: anthropics/claude-code-action@d5bb3f4e60fb9de377ffdd760488cd5aaa44232a # 23 commits after v1.0.298
       env:
         ACTIONS_STEP_DEBUG: "false"
       with:

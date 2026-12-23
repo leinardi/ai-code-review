@@ -156,5 +156,6 @@ def _command(api: Api, settings: Settings, event: dict[str, Any]) -> Decision:
         api.post(f"issues/{pr}/comments", {"body": f"{text}\n\n{notes.hide({'kind': notes.USAGE})}"})
         return Decision(False, f"invalid command: {problem}")
     target = pull["head"]["sha"] if is_fork(pull) else None
-    records.write(api, pr, notes.load(api, settings.repo, pr, settings.app), records.Command(comment["id"], options, target))
-    return Decision(True, "authorised", COMMAND, event["action"], pr, comment["id"], target or "")
+    found = notes.load(api, settings.repo, pr, settings.app)
+    recorded = records.write(api, pr, found, records.Command(comment["id"], options, target))
+    return Decision(True, "authorised", COMMAND, event["action"], pr, recorded.id, recorded.target or "")

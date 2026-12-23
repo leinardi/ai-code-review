@@ -19,7 +19,7 @@ on:
         default: "dependabot[bot]"
         type: string
       claude-timeout-minutes:
-        description: "How long Claude may take, at most 40"
+        description: "How long Claude may take. More than 40 counts as 40"
         required: false
         default: 20
         type: number
@@ -151,7 +151,7 @@ jobs:
       - name: Review
         id: review
         if: steps.start.outputs.status == 'run'
-        timeout-minutes: ${{ inputs.claude-timeout-minutes }}
+        timeout-minutes: ${{ inputs.claude-timeout-minutes > 40 && 40 || inputs.claude-timeout-minutes }}
         uses: ./.ai-code-review/review
         with:
           claude-code-oauth-token: fake-token

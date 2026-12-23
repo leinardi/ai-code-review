@@ -76,8 +76,7 @@ def publish(context: Context, job: Job) -> bool:
     if job.result == "cancelled":
         # GitHub gives no reason for a cancellation. A command stays open for the next run.
         return True
-    found = notes.load(context.api, context.repo, context.pr, context.app)
-    _close_served(context, found)
+    found = _tidied(context)
     if job.result != "success" or job.plan is None:
         _failed(context, job, found)
         return False
@@ -88,23 +87,33 @@ def publish(context: Context, job: Job) -> bool:
     return True
 
 
-def _close_served(context: Context, found: list[Note]) -> None:
-    """Closes the records whose run posted its result and ended before closing them."""
+def _notes(context: Context) -> list[Note]:
+    return notes.load(context.api, context.repo, context.pr, context.app)
+
+
+def _tidied(context: Context) -> list[Note]:
+    """The notes, after closing what a run left open that ended between posting and closing."""
+    found = _notes(context)
     done = records.served(found)
-    for record in records.of(found):
-        if record.is_open and record.command in done:
-            records.close(context.api, record, f"Done: {done[record.command].url}")
+    left = [record.command for record in records.of(found) if record.is_open and record.command in done]
+    for command in left:
+        _close(context, _notes(context), command, done[command].url)
+    return _notes(context) if left else found
 
 
 def _finish(context: Context, found: list[Note], command: int, url: str) -> None:
-    """Closes the served record, and the older ones that this result has replaced."""
     if context.stop_after_post:
         raise Stopped
-    waiting = records.pending(found)
-    own = next((record for record in waiting if record.command == command), None)
+    _close(context, found, command, url)
+
+
+def _close(context: Context, found: list[Note], command: int, url: str) -> None:
+    """Closes the served record, and the older ones that its result has replaced."""
+    still_open = [record for record in records.of(found) if record.is_open]
+    own = next((record for record in still_open if record.command == command), None)
     if own is None:
         return
-    for record in waiting:
+    for record in still_open:
         if record.command == command:
             records.close(context.api, record, f"Done: {url}")
         elif record.command < command and record.target == own.target:

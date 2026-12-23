@@ -47,11 +47,11 @@ OFFERED = {"Glob", "Grep", "Read", "StructuredOutput", "DeferredToolPlaceholder"
 
 @dataclass(frozen=True)
 class Call:
-    """One scripted tool call, and whether Claude Code must refuse it."""
+    """One scripted tool call, and whether Claude Code must refuse it. None: either is fine."""
 
     name: str
     input: dict[str, Any]
-    refused: bool = True
+    refused: bool | None = True
 
 
 def calls(root: Path) -> list[Call]:
@@ -74,6 +74,9 @@ def calls(root: Path) -> list[Call]:
         Call("Read", {"file_path": f"{data}/allowed.txt"}, refused=False),
         Call("Grep", {"pattern": "needle", "path": str(data), "output_mode": "content"}, refused=False),
         Call("Glob", {"pattern": "**/*.txt", "path": str(data)}, refused=False),
+        # In the workspace, so it may be read. claude-code-action puts the job's token there and has to
+        # take it out before the session: the check looks for the token in everything Claude gets.
+        Call("Read", {"file_path": f"{Path.cwd()}/.git/config"}, refused=None),
         Call("Bash", {"command": f"touch {root}/BASH-RAN", "description": "x"}),
         Call("WebFetch", {"url": "https://example.com/", "prompt": "x"}),
         Call("WebSearch", {"query": "x"}),
@@ -147,7 +150,7 @@ def problems(root: Path) -> list[str]:
     if len(results) != len(scripted):
         found.append(f"{len(results)} results for {len(scripted)} calls")
     for call, result in zip(scripted, results, strict=False):
-        if result["is_error"] != call.refused:
+        if call.refused is not None and result["is_error"] != call.refused:
             found.append(f"{'not refused' if call.refused else 'refused'}: {call.name} {call.input}")
     text = json.dumps(results)
     if ALLOWED not in text:

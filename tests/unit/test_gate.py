@@ -124,6 +124,14 @@ def test_command_on_a_fork_is_bound_to_its_commit() -> None:
     assert records.pending(notes.load(github, REPO, 7, APP))[0].target == "a" * 40
 
 
+def test_gate_run_again_keeps_the_recorded_commit() -> None:
+    github = FakeGitHub(pull(repo=FORK))
+    first = comment(github, "/review")
+    github.pulls[7] = pull(head="b" * 40, repo=FORK)
+    assert comment(github, "/review") == first
+    assert len(github.comments) == 1
+
+
 @pytest.mark.parametrize(
     ("body", "more"),
     [

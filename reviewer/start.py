@@ -86,35 +86,33 @@ def plan(api: Api, repo: str, app: str, request: Request) -> Plan:
     if pull["state"] != "open":
         return Plan(SKIP, "the pull request is not open any more")
     found = notes.load(api, repo, request.pr, app)
-    waiting = records.pending(found)
+    waiting = records.newest(found, request.target or None)
     if request.target:
-        return _fork(api, pull, waiting, request)
+        return _fork(api, pull, waiting, request.target)
     if identity.is_fork(pull):
         return Plan(SKIP, "the head is in a fork, which needs its own /review")
     now = identity.of(api, pull)
-    for record in reversed(waiting):
-        if record.target is None:
-            return Plan(RUN, "/review", now, record.command, record.options)
+    if waiting:
+        return Plan(RUN, "/review", now, waiting.command, waiting.options)
     if reason := _nothing_to_do(request, pull, found, now):
         return Plan(SKIP, reason)
     return Plan(RUN, "automatic review", now)
 
 
 def _nothing_to_do(request: Request, pull: dict[str, Any], found: list[Note], now: Identity) -> str | None:
-    if request.trigger == gate.COMMAND:
-        return "another run already served this command"
-    if pull["draft"] and request.action != "opened":
+    # A late command that another run has served is no reason to stop: this run may just have
+    # cancelled the review of a newer push, and then has to do it itself.
+    if request.trigger == gate.AUTO and pull["draft"] and request.action != "opened":
         return "the pull request is a draft again"
     if is_reviewed(found, now):
         return "this code is already reviewed"
     return None
 
 
-def _fork(api: Api, pull: dict[str, Any], waiting: list[records.Record], request: Request) -> Plan:
-    """Only the commit that was authorised, and only with its own record."""
-    own = [record for record in waiting if record.command == request.command and record.target == request.target]
-    if not own:
-        return Plan(SKIP, "another run already served this command")
-    if pull["head"]["sha"] != request.target:
-        return Plan(MOVED, "the fork has a newer commit", None, request.command, own[0].options)
-    return Plan(RUN, "/review", identity.of(api, pull), request.command, own[0].options)
+def _fork(api: Api, pull: dict[str, Any], waiting: records.Record | None, target: str) -> Plan:
+    """Only the commit that was authorised, with the newest command for it."""
+    if waiting is None:
+        return Plan(SKIP, "every command for this commit is served")
+    if pull["head"]["sha"] != target:
+        return Plan(MOVED, "the fork has a newer commit", None, waiting.command, waiting.options)
+    return Plan(RUN, "/review", identity.of(api, pull), waiting.command, waiting.options)

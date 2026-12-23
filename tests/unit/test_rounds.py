@@ -123,6 +123,17 @@ def test_automatic_run_takes_over_a_cancelled_command() -> None:
     assert begin(github, request).status == start.SKIP
 
 
+def test_late_run_of_a_served_command_reviews_the_newer_push_it_cancelled() -> None:
+    github = FakeGitHub(pull(head=A))
+    request = ask(github, 50)
+    end(github, begin(github, request), request)
+    github.pulls[7] = pull(head=B)
+    plan = begin(github, request)
+    assert (plan.status, plan.command) == (start.RUN, 0)
+    end(github, plan, request)
+    assert begin(github, request).status == start.SKIP
+
+
 def test_command_runs_on_code_already_reviewed() -> None:
     github = FakeGitHub(pull())
     end(github, begin(github))
@@ -167,6 +178,18 @@ def test_run_stopped_after_posting_is_recognised() -> None:
     assert len(github.reviews) == 1
 
 
+def test_older_commands_are_closed_too_after_a_stopped_run() -> None:
+    github = FakeGitHub(pull())
+    ask(github, 40)
+    request = ask(github, 50)
+    with pytest.raises(publish.Stopped):
+        end(github, begin(github, request), request, stop_after_post=True)
+    ask(github, 60)
+    end(github, begin(github), PUSH)
+    assert [is_open(github, number) for number in (40, 50, 60)] == [False, False, False]
+    assert len(github.reviews) == 2
+
+
 @pytest.mark.parametrize("has_plan", [True, False])
 def test_failure_is_said_once_and_closes_the_record(has_plan: bool) -> None:
     github = FakeGitHub(pull())
@@ -189,7 +212,8 @@ def test_edited_record_is_ignored() -> None:
     github = FakeGitHub(pull())
     request = ask(github, 50)
     github.comments[0]["editor"] = github.actor("owner", "User")
-    assert begin(github, request).status == start.SKIP
+    plan = begin(github, request)
+    assert (plan.command, plan.options) == (0, Options())
 
 
 def test_rules_are_checked_again_at_the_start() -> None:
@@ -231,6 +255,17 @@ def test_fork_with_a_newer_command_is_not_asked_for_another() -> None:
     plan = begin(github, new)
     assert plan.identity is not None
     assert plan.identity.head == B
+
+
+def test_newest_command_for_the_same_fork_commit_wins() -> None:
+    github = FakeGitHub(pull(head=A, repo=FORK))
+    old = ask(github, 50, Options(), target=A)
+    ask(github, 60, STRONG, target=A)
+    plan = begin(github, old)
+    assert (plan.command, plan.options) == (60, STRONG)
+    end(github, plan, old)
+    assert not is_open(github, 50)
+    assert not is_open(github, 60)
 
 
 def test_plan_survives_the_trip_between_jobs() -> None:

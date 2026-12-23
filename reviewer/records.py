@@ -88,13 +88,24 @@ def _body(text: str, command: Command, state: str) -> str:
     return f"{text}\n\n{notes.hide(data)}"
 
 
-def write(api: Api, pr: int, found: list[Note], command: Command) -> None:
-    """Writes the record, unless this command has one: the gate can run again for the same comment."""
-    if any(record.command == command.id for record in of(found)):
-        return
+def newest(found: list[Note], target: str | None) -> Record | None:
+    """The newest command that waits for a review of this commit, or of the newest one for None."""
+    return next((record for record in reversed(pending(found)) if record.target == target), None)
+
+
+def write(api: Api, pr: int, found: list[Note], command: Command) -> Command:
+    """Writes the record and returns what counts from then on.
+
+    The gate can run again for the same comment. The first record then stands, whatever the pull
+    request looks like by now.
+    """
+    for record in of(found):
+        if record.command == command.id:
+            return Command(record.command, record.options, record.target)
     commit = f" for commit `{command.target[:7]}`" if command.target else ""
     text = f"Review queued: {command.options}{commit}."
     api.post(f"issues/{pr}/comments", {"body": _body(text, command, "open")})
+    return command
 
 
 def close(api: Api, record: Record, text: str) -> None:
