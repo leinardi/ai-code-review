@@ -96,7 +96,8 @@ def test_rounds_until_everything_is_fixed() -> None:
 def test_open_finding_keeps_a_clean_round_from_approving() -> None:
     github = FakeGitHub(pull())
     review(github, A, Answer("One.", "approve", (finding(),)))
-    review(github, B, CLEAN, later(A))
+    review(github, B, replace(CLEAN, earlier=(Account("r1.1", "open", "The caller passes 0."),)), later(A))
+    assert "Title (The caller passes 0.)" in github.reviews[1]["body"]
     assert "**Would: request changes.**" in github.reviews[1]["body"]
     assert "(an earlier finding): Title" in github.reviews[1]["body"]
     assert [item["content"] for item in github.reactions] == ["-1"]

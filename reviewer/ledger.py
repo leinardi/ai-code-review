@@ -120,7 +120,7 @@ def after(current: Ledger | None, number: int, reviewed: Identity, answer: Answe
 
 
 def _accounted(entry: Entry, account: Account | None) -> Entry:
-    if not entry.is_open or account is None or account.status == OPEN:
+    if not entry.is_open or account is None:
         return entry
     return replace(entry, status=account.status, note=account.note[:LONGEST_NOTE])
 
@@ -164,7 +164,7 @@ def _body(ledger: Ledger) -> str:
 
 
 def line(entry: Entry) -> str:
-    """One finding as an item of a list, with the reason when it is closed."""
+    """One finding as an item of a list, with what the last round said about it."""
     icon = ICONS.get(entry.status, WITHDRAWN_ICON)
     reason = f" ({text.line(entry.note)})" if entry.note else ""
     return f"{icon} {entry.status} · {entry.severity} · {entry.id} · {text.code(entry.path)}: {text.line(entry.title)}{reason}"
