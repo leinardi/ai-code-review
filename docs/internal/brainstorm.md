@@ -39,7 +39,6 @@ It serves both public and private repositories, so two things matter from the st
 - The first review is full and uses a strong model. Follow-up reviews are incremental and use a
   cheaper one, to save usage.
 - Defaults: the strong model is Opus and `effort` is `medium`. Both are inputs.
-
 - Excluded paths (lockfiles, generated or vendored files) and a size limit keep usage down. The
   review always says what was left out, and a pull request over the limit gets a notice instead of a
   partial review.

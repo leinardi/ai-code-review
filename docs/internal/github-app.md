@@ -75,4 +75,5 @@ that. The sandbox therefore must not share an App with real repositories:
 2. Replace the sandbox's `REVIEW_APP_CLIENT_ID` and `REVIEW_APP_PRIVATE_KEY` with the second App's.
 3. Uninstall `leinardi-ai-code-review` from the sandbox, generate a new key for it and delete the
    old one.
-4. Install it only on the repositories that use the action, never on all of them.
+4. Install it only on the repositories that use the action and the private related repositories it
+   must read, never on all of them.
