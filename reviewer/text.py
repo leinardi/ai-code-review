@@ -86,8 +86,8 @@ def clean(text: str) -> str:
 
 
 def line(text: str) -> str:
-    """One line of plain text."""
-    return _defang(" ".join(clean_controls(text).split())).replace("`", "'").replace("|", "/").replace("*", "\\*")
+    """One line of text. Inline code in it stays code."""
+    return _prose(" ".join(clean_controls(text).split()).replace("<!--", "< !--"))
 
 
 def clean_controls(text: str) -> str:

@@ -98,7 +98,9 @@ def _result(answer: Answer) -> str:
 
 
 def _scope(meta: Meta) -> str:
-    scope = f"Full review: {meta.count} files, {meta.size} changed lines, {text.line(meta.model)}, effort {meta.effort}."
+    files = "1 file" if meta.count == 1 else f"{meta.count} files"
+    lines = "1 changed line" if meta.size == 1 else f"{meta.size} changed lines"
+    scope = f"Full review: {files}, {lines}, {text.line(meta.model)}, effort {meta.effort}."
     return f"<sub>{scope}</sub>" + (f"\n\n{_excluded(meta)}" if meta.excluded else "")
 
 

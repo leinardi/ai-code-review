@@ -30,6 +30,10 @@ from __future__ import annotations
 from reviewer.github import Api, GitHubError
 
 WORKING = "eyes"
+# Leaves an earlier result: this run has nothing to say about the newest code.
+KEEP = "keep"
+# Takes an earlier result away: the newest code has none.
+NOTHING = ""
 
 
 def _own(api: Api, pr: int, app: str) -> dict[str, int]:
@@ -44,11 +48,14 @@ def start(api: Api, pr: int) -> None:
         print(f"::warning::No reaction: {error}")
 
 
-def finish(api: Api, pr: int, app: str, result: str | None) -> None:
-    """Shows the result. None takes the eyes away and keeps an earlier result."""
+def finish(api: Api, pr: int, app: str, result: str) -> None:
+    """Shows the result, or one of KEEP and NOTHING."""
     try:
         own = _own(api, pr, app)
-        old = own if result else [WORKING]
+        if result == KEEP:
+            old, result = [WORKING], NOTHING
+        else:
+            old = list(own)
         for content in [name for name in old if name in own and name != result]:
             api.delete(f"issues/{pr}/reactions/{own[content]}")
         if result and result not in own:

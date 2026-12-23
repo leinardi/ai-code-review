@@ -103,23 +103,23 @@ def publish(context: Context, job: Job) -> bool:
     return is_done
 
 
-def _post(context: Context, job: Job, found: list[Note]) -> tuple[bool, str | None]:
+def _post(context: Context, job: Job, found: list[Note]) -> tuple[bool, str]:
     """Whether the review job did its work, and the reaction to its result."""
     plan, meta = job.plan, job.meta
     if job.result == "success" and plan is not None:
         if plan.status == start_job.MOVED:
             _moved(context, plan.command, found)
         if plan.status != start_job.RUN:
-            return True, None
+            return True, reactions.KEEP
         if meta is not None and plan.identity is not None:
             if meta.status != bundle.REVIEW:
                 _not_reviewable(context, plan, meta, found)
-                return True, None
+                return True, reactions.NOTHING
             if job.answer is not None:
-                _reviewed(context, Result(job.answer, meta, plan.identity, plan.command), found)
-                return True, verdict.REACTIONS[verdict.of(job.answer)]
+                is_current = _reviewed(context, Result(job.answer, meta, plan.identity, plan.command), found)
+                return True, verdict.REACTIONS[verdict.of(job.answer)] if is_current else reactions.KEEP
     _failed(context, job, found)
-    return False, None
+    return False, reactions.NOTHING
 
 
 def _notes(context: Context) -> list[Note]:
@@ -200,18 +200,21 @@ def _not_reviewable(context: Context, plan: Plan, meta: Meta, found: list[Note])
     _finish(context, found, plan.command, _comment(context, text, _data(meta.status, plan.command, plan.identity)))
 
 
-def _reviewed(context: Context, result: Result, found: list[Note]) -> None:
+def _reviewed(context: Context, result: Result, found: list[Note]) -> bool:
+    """Whether the review is now on the pull request's current code."""
     reviewed, command = result.reviewed, result.command
     is_posted = command in records.served(found) if command else start_job.is_reviewed(found, reviewed)
     if is_posted:
-        return
+        return False
     pull = context.api.get(f"pulls/{context.pr}")
     url = _review(context, result) if identity.of(context.api, pull) == reviewed else None
+    is_current = url is not None
     if url is None:
         again = _ask_again(context, command, found)
         text = f"Review of commit `{reviewed.head}` against `{reviewed.base}`. The pull request has changed since.{again}"
         url = _comment(context, f"{text}\n\n{result.body(inline=False)}", _data(OUTDATED, command, reviewed))
     _finish(context, found, command, url)
+    return is_current
 
 
 def _review(context: Context, result: Result) -> str | None:

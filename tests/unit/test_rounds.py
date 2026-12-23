@@ -167,6 +167,21 @@ def test_reaction_shows_the_newest_result() -> None:
     assert len(github.reactions) == 2
 
 
+def test_no_reaction_for_older_code() -> None:
+    github = FakeGitHub(pull(head=A))
+    clean = Answer("Fine.", "approve", ())
+    end(github, begin(github), answer=clean)
+    assert [item["content"] for item in github.reactions] == ["+1"]
+    # The review of B ends after a push to C: it says nothing about C.
+    github.pulls[7] = pull(head=B)
+    plan = begin(github)
+    github.pulls[7] = pull(head="c" * 40)
+    end(github, plan)
+    assert [item["content"] for item in github.reactions] == ["+1"]
+    end(github, begin(github), result="failure")
+    assert github.reactions == []
+
+
 def test_commit_github_refuses_becomes_a_comment() -> None:
     github = FakeGitHub(pull())
     github.refuse_review = 422

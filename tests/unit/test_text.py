@@ -99,5 +99,6 @@ def test_only_this_package_writes_suggestions() -> None:
 
 
 def test_one_line() -> None:
-    assert text.line("a\n\n# b `c` @d | *e*") == f"a # b 'c' @{ZERO}d / \\*e\\*"
+    assert text.line("a\n\n# b `@c` @d") == f"a # b `@c` @{ZERO}d"
+    assert text.line("a `@b\n```c") == f"a `@{ZERO}b '''c"
     assert text.code("a`b\nc") == "`ab c`"
