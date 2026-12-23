@@ -5,15 +5,7 @@ title: "[Bug]: "
 labels: ["bug"]
 assignees: []
 ---
-<!--
-Template slots, filled in by each repository made from this template: the project name, the
-version command, the environment block (replaced as a whole), the snippet language and any extra
-checkboxes. Each one is marked with a "slot:" comment.
--->
-
 ## Step 1: Are you in the right place?
-
-<!-- slot: project name, extra checkboxes -->
 
 * [ ] I have checked that there are no duplicate active or recent issues (bugs, questions, or
   feature requests) describing this problem.
@@ -23,13 +15,10 @@ checkboxes. Each one is marked with a "slot:" comment.
 
 ## Step 2: Describe your environment
 
-<!-- slot: environment block, replaced as a whole; the version line names the version command -->
-
-* Project name / repository: `?`
-* Project version / commit SHA: `?`
-* Operating system and version: `?`
-* Runtime and version (e.g., Node, Python, Java): `?`
-* Any relevant tooling or dependencies and versions: `?`
+* `ai-code-review` version / commit SHA: `?`
+* Repository visibility (public or private): `?`
+* What started the run (pull request, push, command, Dependabot): `?`
+* Link to the workflow run, if it is public: `?`
 
 ## Step 3: Describe the problem
 
@@ -54,10 +43,9 @@ checkboxes. Each one is marked with a "slot:" comment.
 ### Relevant code, configuration, or data
 
 <!-- Paste the smallest possible code or config snippet that reproduces the issue. -->
-<!-- slot: snippet language -->
 
-```text
-// Example snippet (replace with your own)
+```yaml
+# Example snippet (replace with your own)
 ```
 
 ### Error / log output
