@@ -143,6 +143,7 @@ One pull request, run on 2026-12-23 with Claude: Opus for the first round, Sonne
 | The new bug fixed | round 4: would approve, every thread resolved |
 | A person edits the ledger, then a push | the ledger is ignored: a full review and a new ledger, and the round numbers go on |
 | The same head, retargeted to another branch | a full review |
+| A bug fixed, then a force push back to the version before the fix | a new round each time: closed, then reported again |
 
 A finding that is withdrawn because a reply is right was not tried there; the unit tests cover it.
 
