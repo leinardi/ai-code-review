@@ -73,6 +73,10 @@ A pull request can then be merged without a bypass once the App has approved it 
 green, also with a rule that asks for one approval, for the approval of the most recent push, or for
 the review of code owners when its author is the only one.
 
+Keep the review from code owners switched on, with a `CODEOWNERS` file that covers the code. Then a
+person still has to approve everybody else's pull requests, bots included. Without it, the App's
+approval, or in the setup below its check alone, is enough to merge them too.
+
 **The price is what the App's key can do.** Every token this action asks for stays at `contents:
 read`. But whoever gets hold of the key can ask for more: push to unprotected branches, or approve
 and merge somebody else's pull request. To avoid that, leave the App at `contents: read`, set the
