@@ -33,7 +33,7 @@ from typing import Any
 # StructuredOutput is how Claude Code returns the answer to --json-schema.
 TOOLS = frozenset({"Glob", "Grep", "Read", "StructuredOutput"})
 # Built into Claude Code. They cannot run without the Agent tool, which is not offered.
-AGENTS = frozenset({"claude", "Explore", "general-purpose", "Plan", "statusline-setup"})
+AGENTS = frozenset({"claude", "claude-code-guide", "Explore", "general-purpose", "Plan", "statusline-setup"})
 MODE = "dontAsk"
 EMPTY = ("mcp_servers", "skills", "slash_commands")
 
