@@ -1,0 +1,87 @@
+# How the jobs work together
+
+The reusable workflow `review.yaml` has three jobs, and `resolve.yaml` is an optional extra. No job
+holds both secrets.
+
+| Job | Holds | Does |
+| --- | --- | --- |
+| `gate` | the App's key | authorises, and records a `/review` command |
+| `review` | the Claude token and a read-only `GITHUB_TOKEN` | runs Claude on inert files |
+| `publish` | the App's key | posts the result, once, on the commit that was reviewed |
+| `resolve` | a `GITHUB_TOKEN` with `contents: write` | resolves the App's own review threads |
+
+Until Claude is connected, `review` runs `claude-code-action` against the fake API of
+`tests/isolation` and `publish` posts a fixed text.
+
+## Order and cancellation
+
+GitHub can deliver events late, and a newer run in a concurrency group cancels the older one. These
+rules keep the result right anyway:
+
+- **The gate is in no shared group.** Whoever is refused has cancelled nothing. Runs for the same
+  `/review` comment wait for each other, so a re-run finds the first one's record.
+- **An automatic review ignores the commit in its event.** It takes the pull request as it is when
+  the review job starts. A late run for an old push may cancel the review of a newer one, and then
+  reviews the newest commit itself.
+- **A review has an identity:** head commit, base branch and merge base. Publish compares it with
+  the pull request right before posting. Code that was already reviewed under the same identity is
+  skipped, but only by automatic runs.
+- **Publishing is one at a time per pull request**, with `queue: max` so that no waiting job is
+  dropped.
+- **A fork's `/review` is bound to the commit the gate saw**, and has a concurrency group of its
+  own.
+
+## What is stored on the pull request
+
+There is no other storage. The App ends its comments and reviews with one HTML comment that holds
+JSON (`reviewer/notes.py`). It counts only when the App wrote the text **and** nobody else edited it
+last.
+
+- **A command's record** is the App's answer to `/review`: the comment's ID, the options, the commit
+  for a fork, and whether it is still open. The `/review` comment itself is never read again. The
+  newest open record decides the options of the next review, whichever event starts it. The record
+  is closed after the result is posted.
+- **A result** holds its identity, the command it answers and the outcome: `reviewed`, `outdated`
+  (posted as a comment because the pull request had moved on) or `not-reviewed`. A command that has
+  a result is done, even when the run ended before closing its record: the next run closes it.
+
+## Sandbox tests
+
+`review.yaml` has an input, `sandbox-faults`, that slows a job down or makes it fail. In
+[ai-code-review-sandbox](https://github.com/leinardi/ai-code-review-sandbox) the caller takes it from
+the repository variable `REVIEW_FAULTS`. Values can be combined, and real repositories leave the
+input out.
+
+| Value | Effect |
+| --- | --- |
+| `gate-delay` | the gate waits 100 seconds after authorising |
+| `review-delay` | the review waits 120 seconds before Claude |
+| `review-fail` | the review job fails |
+| `claude-hang` | the fake Claude API does not answer, for the timeout |
+| `publish-delay` | publish waits 60 seconds inside its group |
+| `publish-stop` | publish ends after posting, before it closes the record |
+| `resolve-all` | publish hands all of the App's open threads to `resolve.yaml` |
+
+### Sandbox results
+
+Run on 2026-12-23 against the fake Claude API.
+
+| Case | Result |
+| --- | --- |
+| The Actions policy with a caller that uses a reusable workflow, and with `issue_comment` | both run |
+| `job.workflow_sha` | checks out the commit the caller's reference points to |
+| A push during a review | the review is cancelled, and only the new commit gets one |
+| A `/review` from the App, and an unrelated comment, during a review | the review goes on |
+| A slow gate for push A, finishing while B is reviewed | A's run cancels B's, then reviews B |
+| `/review full strong high`, cancelled by a push, its comment deleted | the next run uses its options and closes its record |
+| A newer `/review` during an older one's review | the newer options are used, both records are closed |
+| A run that ended after posting | the next run closes the record and posts nothing |
+| Three reviews that end while the first is still being published | one result each, none lost: the older two as comments that name their commit |
+| The gate run again for the same command | the same single record, nothing posted twice |
+| A review that fails, and one that times out | "Not reviewed", and the run fails |
+| A review cancelled by hand | nothing is posted |
+| The same head, retargeted to another branch | reviewed again |
+| A draft: opened, pushed to, marked ready | reviewed, skipped, reviewed |
+| A Dependabot pull request | reviewed, also by `claude-code-action`'s own access check |
+| `resolve.yaml` | resolves a thread the App started |
+| A caller without the `resolve` job, granting read access only | starts and reviews |

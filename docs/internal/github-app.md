@@ -1,7 +1,12 @@
 # GitHub App setup
 
-The App is the identity that posts reviews. Create it once; it is then installed on each repository
-that uses the action. It starts on `ai-code-review-sandbox` only.
+The App is the identity that posts reviews. There is one App per trust boundary: the sandbox, public
+repositories and private repositories. Whoever holds an App's key can use every permission of that App
+on every repository it is installed on, so a key that leaks in one group cannot reach the others. A
+new key for the same App would not help with that.
+
+The steps below register the sandbox's App. For another group, repeat them with another name and
+that group's repositories.
 
 ## 1. Register the App
 
@@ -20,7 +25,7 @@ Under **Repository permissions**, set these and leave everything else at "No acc
 
 | Permission | Access | Why |
 | --- | --- | --- |
-| Contents | Read and write | Read code. Write is only for resolving review threads, see below |
+| Contents | Read-only | Read code. It stays read-only, see below |
 | Issues | Read and write | The reaction on the pull request |
 | Pull requests | Read and write | Reviews, inline comments, the findings record |
 | Metadata | Read-only | Mandatory, GitHub selects it |
@@ -28,11 +33,12 @@ Under **Repository permissions**, set these and leave everything else at "No acc
 Set no organization or account permissions. Under **Where can this GitHub App be installed?** choose
 **Only on this account**, then click **Create GitHub App**.
 
-### Contents: write
+### No contents: write
 
 GitHub refuses to resolve a review thread without it, as the
-[sandbox tests](brainstorm.md#test-results) showed. Everything else works with `contents: read`, so
-only the step that resolves threads asks for a token with write access.
+[sandbox tests](brainstorm.md#test-results) showed. That is no reason to give it to the App, whose
+key would then be able to push code. The optional `resolve.yaml` workflow uses the repository's own
+short-lived `GITHUB_TOKEN` for it instead.
 
 ## 2. Create the private key
 
@@ -47,7 +53,9 @@ only the step that resolves threads asks for a token with write access.
 Needs `ai-code-review-sandbox` to exist.
 
 1. On the App's page, click **Install App**, then **Install** next to your account.
-2. Choose **Only select repositories** and select `ai-code-review-sandbox` only.
+2. Choose **Only select repositories** and select `ai-code-review-sandbox` only. Never choose all
+   repositories: an App belongs only on those that use the action, and on the private related
+   repositories it must read.
 3. Click **Install**.
 
 ## 4. Store the credentials
@@ -63,21 +71,3 @@ The Actions secrets are enough, also for Dependabot pull requests. The Claude to
 the sandbox tests.
 
 Then move the `.pem` file to your password manager and delete the download.
-
-## Before real use
-
-A private key belongs to the App, not to a repository: whoever holds it can act on every repository
-the App is installed on. A leak from one repository exposes them all, and a new key does not change
-that. While the App is installed only on the sandbox there is nothing else to expose. Before it is
-installed anywhere else, choose one:
-
-- **One App.** Delete the key from the sandbox's secrets, uninstall the App there, generate a new key
-  and delete the old one. Testing a new version in the sandbox later means putting a key back for a
-  while.
-- **Two Apps.** Register a second App with the same settings, install it on the sandbox only and
-  replace the sandbox's credentials with its own. Then uninstall the first App from the sandbox,
-  generate a new key for it and delete the old one. This is the better choice if the sandbox stays in
-  use.
-
-Either way, install the real App only on the repositories that use the action and the private related
-repositories it must read, never on all of them.

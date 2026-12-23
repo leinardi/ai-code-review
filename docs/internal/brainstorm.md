@@ -1,7 +1,7 @@
 # AI code review action: brainstorm
 
-Status: brainstorm finished, with the main decisions recorded below. Nothing is implemented yet.
-Last updated 2026-12-23.
+Status: brainstorm finished, with the main decisions recorded below. The wiring exists, see
+[wiring.md](wiring.md); nothing is reviewed yet. Last updated 2026-12-23.
 
 ## Goal
 
@@ -93,7 +93,7 @@ reviewed" notice.
 ### Manual reviews
 
 A command requests a review and can override the defaults: full or incremental, strong or cheap
-model, effort. Only people with write access can use it. Possible syntax, not decided:
+model, effort. Only people with write access can use it:
 
 ```text
 /review [full|incremental] [strong|weak] [low|medium|high]
@@ -209,11 +209,16 @@ Checked on 2026-12-23 against the official documentation and the action's source
 ## Decisions
 
 1. **Identity.** A dedicated GitHub App posts the reviews and approvals. It has its own name, needs
-   no repository setting, and can read private related repositories.
+   no repository setting, and can read private related repositories. There is one App per trust
+   boundary: sandbox, public repositories, private repositories.
 2. **Fork pull requests** are reviewed only through a manual command from someone with write access.
-3. **Skipped pushes.** The last verdict is posted again on the new commit, without calling Claude,
-   so a ruleset that dismisses approvals on push does not leave the pull request stuck. It is taken
-   only from a ledger that passes the trust check; otherwise the review runs in full.
+3. **Skipped pushes.** An approval is posted again on the new commit, without calling Claude, only
+   when nothing it relied on changed: the same base branch, the same merge base and an identical
+   diff, which in practice means an amended commit message. It is taken only from a ledger that
+   passes the trust check; otherwise the review runs in full. After a rebase or an "Update branch"
+   the diff can be identical and the pull request still broken, because a helper it uses has
+   changed. Such a push gets a short review with the cheaper model when approvals are on, and is
+   skipped when they are off.
 4. **Rebase with real changes.** Only the difference between the old and new versions of the pull
    request's diff is reviewed. If it cannot be worked out, the review is full.
 5. **Private related repositories on a public pull request** are refused by default, with a log
@@ -248,7 +253,8 @@ Tested on 2026-12-23 in `leinardi/ai-code-review-sandbox`, a public repository m
 | Does the App's approval satisfy the standard ruleset? | Yes, with `contents: read`, on a pull request opened by the only code owner in `CODEOWNERS`. Dismissing the approval blocks the merge again |
 | Does GitHub report who last edited a comment? | Yes. When a person edits the App's comment, the author stays the App and the editor becomes that person |
 
-So the App needs `contents: write`, but only the step that resolves threads asks for it.
+The App still stays at `contents: read`: an optional workflow resolves threads with the repository's
+own `GITHUB_TOKEN`.
 
 The policy is created through the REST API (`POST /repos/{owner}/{repo}/actions/policies`). It must
 list every event that starts the workflow, because any other event is then blocked for that file:
@@ -269,8 +275,7 @@ list every event that starts the workflow, because any other event is then block
 }
 ```
 
-To test when the action is built, because the sandbox workflows did not cover it: the policy with a
-workflow that calls a reusable workflow, and with `issue_comment`, which starts manual reviews.
+[wiring.md](wiring.md#sandbox-results) has the results for the reusable workflow.
 
 ## Sources
 
