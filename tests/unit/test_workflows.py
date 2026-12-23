@@ -56,6 +56,15 @@ def test_review_can_write_nothing() -> None:
     assert "secrets." not in jobs("resolve.yaml")["resolve"]
 
 
+def test_app_tokens_cannot_write_code() -> None:
+    """The App may have contents: write, so that GitHub counts its approvals. No job uses it."""
+    holders = [path for path in ROOT.glob("*/action.yaml") if "create-github-app-token" in path.read_text(encoding="utf-8")]
+    assert {path.parent.name for path in holders} == {"gate", "publish", "reconcile"}
+    for path in holders:
+        # Without any permission, a token gets everything the App has.
+        assert re.findall(r"permission-contents: (.*)", path.read_text(encoding="utf-8")) == ["read"], path
+
+
 def test_the_unchecked_answer_is_never_a_variable() -> None:
     """The log shows a step's variables and inputs, before the check for secrets could stop them."""
     root = Path(__file__).resolve().parents[2]

@@ -253,8 +253,8 @@ Tested on 2026-12-23 in `leinardi/ai-code-review-sandbox`, a public repository m
 | Does the App's approval satisfy the standard ruleset? | Only while the App itself has `contents: write`, even if the token asks for less. With the App at `contents: read`, the approval does not count. With no required approval, the review from code owners still on and the App's check required, the code owner's own pull request can be merged once the check is green, and a bot's needs the code owner |
 | Does GitHub report who last edited a comment? | Yes. When a person edits the App's comment, the author stays the App and the editor becomes that person |
 
-The App still stays at `contents: read`: an optional workflow resolves threads with the repository's
-own `GITHUB_TOKEN`.
+The App has `contents: write` only where its approval has to count, and no job asks for it. An optional
+workflow resolves threads with the repository's own `GITHUB_TOKEN`.
 
 The policy is created through the REST API (`POST /repos/{owner}/{repo}/actions/policies`). It must
 list every event that starts the workflow, because any other event is then blocked for that file:

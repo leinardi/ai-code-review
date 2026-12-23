@@ -62,18 +62,26 @@ active rules of the target branch
 
 When one is missing, the review stays a comment that names it. To set approvals up:
 
-1. Give the App the permission **Checks: Read and write**, and accept it on the installation. Without
-   it, every run with `approve` fails.
+1. Give the App the permissions **Checks: Read and write** and **Contents: Read and write**, and
+   accept them on the installation. Without the first, every run with `approve` fails. Without the
+   second, GitHub does not count the App's approval towards the approvals a ruleset requires.
 2. Set `approve: true` in the caller, and keep `closed` in its triggers.
 3. Add the rules above to the ruleset. GitHub offers the App as the source of the check once it has
    reported there.
-4. Set the number of required approvals to **0**, switch off the approval of the most recent push, and
-   keep the review from code owners. The check then decides about the code owner's own pull requests,
-   and everybody else's, bots included, still need the code owner's approval.
 
-Step 4 is there because GitHub counts an approval only from an account that can write to the
-repository. This App cannot, on purpose: with write access, a leaked key could approve and merge
-anything. Its approval is therefore something to see, and the check is what counts.
+A pull request can then be merged without a bypass once the App has approved it and its checks are
+green, also with a rule that asks for one approval, for the approval of the most recent push, or for
+the review of code owners when its author is the only one.
+
+Keep the review from code owners switched on, with a `CODEOWNERS` file that covers the code. Then a
+person still has to approve everybody else's pull requests, bots included. Without it, the App's
+approval, or in the setup below its check alone, is enough to merge them too.
+
+**The price is what the App's key can do.** Every token this action asks for stays at `contents:
+read`. But whoever gets hold of the key can ask for more: push to unprotected branches, or approve
+and merge somebody else's pull request. To avoid that, leave the App at `contents: read`, set the
+number of required approvals to 0 and switch off the approval of the most recent push. The required
+check then decides.
 
 What to expect:
 
