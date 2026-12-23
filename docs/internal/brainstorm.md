@@ -190,9 +190,10 @@ Checked on 2026-12-23 against the official documentation and the action's source
   our own step has to post the review. The workflow's `GITHUB_TOKEN` can approve only when the
   repository allows Actions to [create and approve pull requests][gh-approve], which is off by
   default.
-- **Fork pull requests.** GitHub gives their `pull_request` runs no secrets, and
-  `claude-code-action` skips forks unless `allow_fork_prs` is set. They cannot be reviewed
-  automatically the way others are.
+- **Fork pull requests.** GitHub gives their `pull_request` runs no secrets. Their
+  `pull_request_target` runs do get the secrets and a writable token, so only the workflow's own check
+  of the head repository keeps forks out of automatic reviews. `claude-code-action` also skips forks
+  unless `allow_fork_prs` is set.
 - **Dependabot.** Its runs get a read-only token by default. The workflow's `permissions` key can
   [raise it][gh-dependabot].
 - **Files taken from the base.** The action replaces `.claude/`, `.mcp.json`, `.claude.json`,
@@ -244,7 +245,7 @@ Tested on 2026-12-23 in `leinardi/ai-code-review-sandbox`, a public repository m
 | Do fork pull requests stay out of automatic reviews? | Yes: the job is skipped when the head repository is not the base one. The check is essential, because a `pull_request_target` run for a fork does get the App key and a writable token |
 | Can the App hide its own older reviews? | Yes, with `contents: read` |
 | Can the App resolve a review thread? | Only with `contents: write`. With `contents: read` GitHub refuses |
-| Does the App's approval satisfy the standard ruleset? | Yes, with `contents: read`, on a pull request opened by the repository's code owner. Dismissing the approval blocks the merge again |
+| Does the App's approval satisfy the standard ruleset? | Yes, with `contents: read`, on a pull request opened by the only code owner in `CODEOWNERS`. Dismissing the approval blocks the merge again |
 | Does GitHub report who last edited a comment? | Yes. When a person edits the App's comment, the author stays the App and the editor becomes that person |
 
 So the App needs `contents: write`, but only the step that resolves threads asks for it.
@@ -267,6 +268,9 @@ list every event that starts the workflow, because any other event is then block
   ]
 }
 ```
+
+To test when the action is built, because the sandbox workflows did not cover it: the policy with a
+workflow that calls a reusable workflow, and with `issue_comment`, which starts manual reviews.
 
 ## Sources
 
