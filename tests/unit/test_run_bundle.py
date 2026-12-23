@@ -181,3 +181,60 @@ def test_ledger_without_what_was_looked_at_means_a_full_review(rounds: Round) ->
     rounds.reviewed(checked=None)
     done = rounds.run(rounds.change.base, approve=True)
     assert (done["meta"]["status"], done["meta"]["since"]) == (bundle.REVIEW, "")
+
+
+BUMP = "Updates `serde` from 1.0.0 to 1.1.0\n- [Release notes](https://github.com/serde-rs/serde/releases)\n"
+BOT = {"login": "dependabot[bot]", "type": "Bot"}
+
+
+def update(rounds: Round, author: dict[str, str]) -> None:
+    rounds.github.pulls[7] = pull(title="T", body="D", user=author)
+    rounds.github.messages = [BUMP]
+    notes = {"tag_name": "v1.1.0", "body": "Breaking: x is gone.", "draft": False, "prerelease": False}
+    rounds.github.others["/repos/serde-rs/serde/releases"] = [notes]
+
+
+@pytest.mark.parametrize(("author", "status"), [(BOT, bundle.REVIEW), ({"login": "owner", "type": "User"}, bundle.NOTHING)])
+def test_update_in_a_lock_file_alone_is_reviewed_for_a_bot(rounds: Round, author: dict[str, str], status: str) -> None:
+    update(rounds, author)
+    rounds.change.repo.git("reset", "--quiet", "--hard", "main-line")
+    rounds.change.repo.commit({"x.lock": "new\n"})
+    done = rounds.run(rounds.change.base, approve=False)
+    assert (done["meta"]["status"], done["meta"]["excluded"]) == (status, ["x.lock"])
+    if status == bundle.REVIEW:
+        assert "dependencies" in done["data"]
+        assert "Start with `dependencies/updates.txt`" in done["prompt"]
+        text = (rounds.root / "temp1/ai-code-review/data/dependencies/001.txt").read_text(encoding="utf-8")
+        assert "Breaking: x is gone." in text
+
+
+def test_new_version_in_a_lock_file_is_a_new_round_for_a_bot(rounds: Round) -> None:
+    rounds.reviewed(checked=rounds.first)
+    rounds.change.repo.commit({"x.lock": "new\n"})
+    update(rounds, {"login": "owner", "type": "User"})
+    assert rounds.run(rounds.change.base, approve=False)["meta"]["status"] == bundle.UNCHANGED
+    update(rounds, BOT)
+    done = rounds.run(rounds.change.base, approve=False)
+    # What breaks is in old code, and is no late finding.
+    assert (done["meta"]["status"], done["state"]["is_all_new"]) == (bundle.REVIEW, True)
+
+
+def test_action_a_person_updates_in_a_later_round_can_break_old_code(rounds: Round) -> None:
+    rounds.change.repo.commit({"ci.yaml": f"uses: a/b@{'1' * 40} # v1.0.0\n"})
+    rounds.change.reviewed = rounds.change.repo.git("rev-parse", "HEAD")
+    rounds.reviewed(checked=rounds.first)
+    rounds.change.repo.commit({"b.txt": "new\n"})
+    # The pin is an old one in this round.
+    assert not rounds.run(rounds.change.base, approve=True)["state"]["is_all_new"]
+    rounds.change.repo.commit({"ci.yaml": f"uses: a/b@{'2' * 40} # v2.0.0\n"})
+    done = rounds.run(rounds.change.base, approve=True)
+    assert done["state"]["is_all_new"]
+    assert "not checked" in done["meta"]["unknown_pins"][0]
+
+
+def test_wrong_pin_is_in_the_result(rounds: Round) -> None:
+    rounds.change.repo.commit({"ci.yaml": f"uses: a/b@{'1' * 40} # v1.0.0\n"})
+    rounds.github.others["/repos/a/b/git/ref/tags/v1.0.0"] = {"object": {"type": "commit", "sha": "2" * 40}}
+    done = rounds.run(rounds.change.base, approve=False)
+    assert done["meta"]["wrong_pins"] == ["a/b@111111111111 # v1.0.0 in ci.yaml: the tag is another commit, 222222222222"]
+    assert "dependencies" in done["data"]

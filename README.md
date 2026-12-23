@@ -18,6 +18,9 @@ paid for by a Claude subscription.
   approvals, a rebase gets a short review of what the target branch gained.
 - Reads the replies to its findings, from people with write access. A reply is checked against the
   code, so a finding is withdrawn only when it was wrong.
+- Knows what a dependency update brings: it reads the release notes between the two versions, looks
+  for where the repository uses what changed, and reports what breaks. A script compares each newly
+  pinned GitHub Action with the tag in its comment, and a wrong commit blocks the pull request.
 - Posts one review with inline findings, each with a severity, and a small suggested change where one
   fits. It also shows a prompt with all findings, to hand to a coding agent.
 - Reacts to the pull request: 👀 while it works, then 👍 (nothing found), 😕 (remarks only) or
@@ -88,7 +91,8 @@ What to expect:
 - The check is green only after a finished review without blocking findings, and after the approval
   where one is given. A failed review or a change over the size limit leaves it red until a
   `/review` succeeds. With nothing but excluded files there is nothing to review, so it stays red, and
-  only a person who may bypass the rules can merge.
+  only a person who may bypass the rules can merge. A bot's update in a lock file alone is reviewed
+  by its release notes, so it does not end like that.
 - It can be green without an approval, when the review is only a comment. It then still says that the
   commit was reviewed, but without the up-to-date rule that commit may lack the newest code of the
   target branch. Never require the check without that rule.
@@ -126,6 +130,8 @@ act on it:
   nothing that writes.
 - It sees the pull request as plain files. Nothing is checked out or run, and settings, skills and
   agents in it are not loaded.
+- Release notes are fetched before Claude starts, by a script that asks only GitHub's API. They are
+  data like the rest, and a bot's pull request never gets an approval.
 - The job that runs Claude cannot post, and the jobs that post cannot reach the Claude token.
 - An answer that contains one of the job's tokens, or anything that looks like a credential, is
   discarded.

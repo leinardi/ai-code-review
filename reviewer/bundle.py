@@ -54,9 +54,11 @@ FULL_PART = "full"
 INCREMENTAL_PART = "incremental"
 EARLIER_PART = "earlier"
 BASE_PART = "base"
+DEPENDENCIES_PART = "dependencies"
 CHUNK = 40_000
 LONGEST_GUIDANCE = 40_000
 MOST_LISTED = 200
+LISTS = ("excluded", "wrong_pins", "unknown_pins")
 
 
 @dataclass(frozen=True)
@@ -64,7 +66,8 @@ class Meta:
     """What the published review says about its scope. since is the commit of the last round, if only
     what came after it was reviewed. is_complete is false when something is new that no round has
     listed or looked at, in the target branch or in excluded files. has_new_base is true when this
-    round looks at what the target branch gained.
+    round looks at what the target branch gained. wrong_pins are the actions whose commit is not the
+    one of the version next to it, and unknown_pins those that could not be compared.
     """
 
     status: str
@@ -77,13 +80,15 @@ class Meta:
     since: str = ""
     is_complete: bool = True
     has_new_base: bool = False
+    wrong_pins: tuple[str, ...] = ()
+    unknown_pins: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
-        return {**self.__dict__, "excluded": list(self.excluded[:MOST_LISTED])}
+        return {**self.__dict__, **{name: list(getattr(self, name)[:MOST_LISTED]) for name in LISTS}}
 
     @classmethod
     def read(cls, data: dict[str, Any]) -> Meta:
-        return cls(**{**data, "excluded": tuple(data["excluded"])})
+        return cls(**{**data, **{name: tuple(data[name]) for name in LISTS}})
 
 
 def patterns(text: str) -> list[str]:
@@ -160,6 +165,7 @@ def description(api: Api, pr: int) -> dict[str, Any]:
         "title": pull["title"],
         "description": pull["body"] or "",
         "author": pull["user"]["login"],
+        "author is a bot": pull["user"]["type"] == "Bot",
         "base branch": pull["base"]["ref"],
         "commit messages": [commit["commit"]["message"] for commit in commits],
     }

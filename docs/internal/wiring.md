@@ -23,18 +23,19 @@ All of this is in `reviewer/`, and no step trusts what the one before it read fr
 4. **Measure** (`bundle.py`): excluded files are left out, and a change that is still too large, or
    has nothing left to review, ends here with a notice. An automatic run posts that notice once, and
    a command always gets one.
-5. **Stage** (`staging.py`): every regular file of the head commit, as a plain file under `head/`.
+5. **Look up dependencies** (`dependencies.py`): see [Dependency updates](#dependency-updates).
+6. **Stage** (`staging.py`): every regular file of the head commit, as a plain file under `head/`.
    Links, submodules and very large files are left out and listed. A name that Claude Code or git
    could take for configuration gets the suffix `.inert`.
-6. **Prompt** (`bundle.py`, `prompts/review.md`): only our own text and the default branch's
+7. **Prompt** (`bundle.py`, `prompts/review.md`): only our own text and the default branch's
    review rules. The title, the description, the commit messages and the diff are files in the data
    folder.
-7. **Run Claude** (`review/`), and compare the session with the expected one (`session.py`).
-8. **Check the answer** (`contract.py`, `leaks.py`): until here it is only a file, because the log
+8. **Run Claude** (`review/`), and compare the session with the expected one (`session.py`).
+9. **Check the answer** (`contract.py`, `leaks.py`): until here it is only a file, because the log
    shows every variable of a step. It must match the schema, and it is discarded
    when it contains a token or a credential. A finding whose lines the diff does not show goes to
    the summary.
-9. **Publish** (`publish.py`, `render.py`, `text.py`): the result is the stricter one of Claude's own
+10. **Publish** (`publish.py`, `render.py`, `text.py`): the result is the stricter one of Claude's own
    verdict and the one computed from the severities. Mentions, HTML and hidden data in Claude's text
    are made harmless. When GitHub refuses the inline comments, everything goes into the summary.
 
@@ -95,6 +96,25 @@ All of this is only there with `approve` on.
   that one's publish group: from its own ledger and approval, or with a new review. For that the App
   comments `/review`, but only when the person behind the event may start a review. Otherwise, and on
   a fork, it asks for one.
+
+## Dependency updates
+
+- **What is updated** comes from the commit messages: Dependabot names each dependency, both versions
+  and its repository there, in the same form for every ecosystem. An action that a person updates is
+  known from its pin in the diff.
+- **Release notes** are the GitHub releases after the old version, up to the new one. In a repository
+  with several packages, the tags have to name this one. Without any, the changelog that Dependabot
+  links to is cut to the same range. Only GitHub's API is asked, with the job's read-only token, which
+  sees public repositories and this one.
+- **Pinned actions:** the commit is compared with the tag in the comment. A tag with three numbers
+  that is another commit is shown above the findings and requests changes, whatever Claude says. A
+  shorter tag can move, so that is only told to Claude. What could not be compared is listed in the
+  review.
+
+- **Lock files** are left out of reviews, but a bot's pull request that updates dependencies is
+  reviewed even if nothing else changes, and a new version in one is a new round.
+- Nothing here can fail a review: what cannot be read is listed as such, and the time, the number of
+  repositories and the length of the notes are limited.
 
 ## Order and cancellation
 
@@ -205,6 +225,20 @@ ran with the App at `contents: write`, the others at `contents: read` and with n
 
 Not tried there: a fork, and a push in the moment between an approval and the look after it. The unit
 tests cover both.
+
+### Dependency results
+
+Run on 2026-12-23 with Sonnet.
+
+| Case | Result |
+| --- | --- |
+| `actions/checkout` 6.0.0 to 7.0.1, in a workflow that checks out forks on `pull_request_target` | one high finding: 7.0.0 refuses that; would request changes |
+| The same update from Dependabot, in a workflow that does not | the breaking change is named, with the reason why it does not matter there; would approve |
+| An action pinned to the commit of 6.0.0, with `v7.0.1` in the comment | shown by the script and found by Claude; would request changes |
+| A Dependabot update in `Cargo.lock` alone | reviewed by its release notes; would approve |
+
+The release notes were also collected for nine real pull requests of Dependabot in other repositories,
+with GitHub Actions, pre-commit hooks, Cargo, npm, uv and Docker.
 
 ### Wiring results
 

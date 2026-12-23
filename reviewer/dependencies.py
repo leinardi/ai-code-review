@@ -1,0 +1,397 @@
+# MIT License
+#
+# Copyright (c) 2026 Roberto Leinardi
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+#
+"""What a pull request says it updates, with the release notes, and whether pinned commits are what
+their version comment says.
+
+Dependabot names the source repository of every update in its commit message, whatever the ecosystem.
+That message is text from the pull request like any other. It only decides which public repository on
+GitHub is asked for its releases, and whatever comes back is data for the reviewer. Nothing here can
+fail the review.
+"""
+
+from __future__ import annotations
+
+import base64
+import http.client
+import itertools
+import re
+import time
+import urllib.parse
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from reviewer.diff import Change
+from reviewer.github import HTTP_NOT_FOUND, PAGE, Api, GitHubError, quote
+
+UPDATE = re.compile(
+    r"^(?:Updates|Bumps) (?:`([^`\n]+)`|\[([^\]\n]+)\]\([^)\n]*\)) from `?([^\s`]+)`? to `?([^\s`]+?)`?\.?(?: in \S+)?$", re.MULTILINE
+)
+LINK = re.compile(r"^- \[[A-Z][a-z ]+\]\(https://github\.com/([\w-]+/[\w.-]+)/", re.MULTILINE | re.ASCII)
+CHANGELOG = re.compile(r"^- \[Changelog\]\(https://github\.com/([\w-]+/[\w.-]+)/blob/([^/\s)]+)/([^\s)]+)\)", re.MULTILINE | re.ASCII)
+# A line of a diff, as diff.py writes it.
+PIN = re.compile(r"^([LR])\d+ ([+-])\s*(?:-\s+)?uses:\s*[\"']?([\w-]+/[\w.-]+)((?:/[^@\s\"']*)?)@([0-9a-f]{40})[\"']?(?:\s+#\s*(v?\d\S*))?", re.ASCII)
+# What comes before the number is empty or the name of a package: tokio-1.2.3, @scope/name@1.2.3.
+TAG = re.compile(r"^(.*?)v?(\d+(?:\.\d+)+(?:[-._]?[A-Za-z]\S*|[-+]\S*)?)$")
+VERSION = re.compile(r"^v?(\d+(?:\.\d+)*)(?:[-._]?([A-Za-z][^+]*))?", re.ASCII)
+# Other suffixes say how it was built, such as -jre or -alpine, and do not order versions.
+PRERELEASE = re.compile(r"^(?:alpha|beta|rc|pre|preview|dev|canary|next|nightly|snapshot|milestone|[abcm])(?![a-z])", re.IGNORECASE)
+
+
+# A tag such as v4 or v4.1 may move, one with three numbers must not.
+EXACT = re.compile(r"^v?\d+\.\d+\.\d+")
+FULL = 3
+MOST_REPOS = 30
+MOST_PAGES = 5
+MOST_PINS = 60
+LONGEST = 30_000
+LONGEST_TOTAL = 150_000
+SECONDS = 120
+CUT = "(cut here, the rest is missing)"
+UNREAD = "(there are too many releases to read them all, so older ones are missing)"
+# Whatever goes wrong with an answer of GitHub.
+ERRORS = (GitHubError, LookupError, TypeError, ValueError, AttributeError, http.client.HTTPException)
+
+
+@dataclass(frozen=True)
+class Update:
+    """One dependency that gets another version. repo is empty when nothing names it."""
+
+    name: str
+    old: str
+    new: str
+    repo: str = ""
+    changelog: tuple[str, str, str] | None = None
+
+    @property
+    def source(self) -> tuple[str, str, str]:
+        return self.repo, self.old, self.new
+
+
+@dataclass(frozen=True)
+class Pin:
+    """An action the pull request pins to a commit. version is what its comment says."""
+
+    path: str
+    repo: str
+    action: str
+    commit: str
+    version: str
+    old: str = ""
+
+
+@dataclass(frozen=True)
+class Checked:
+    """A pin with what GitHub says about it. is_wrong only when the version cannot have moved. is_unknown
+    when there is a version, but not what it is.
+    """
+
+    pin: Pin
+    result: str
+    is_wrong: bool = False
+    is_unknown: bool = False
+
+    @property
+    def line(self) -> str:
+        version = f" # {self.pin.version}" if self.pin.version else ""
+        return f"{self.pin.action}@{self.pin.commit[:12]}{version} in {self.pin.path}: {self.result}"
+
+
+def updates(messages: list[str], pins: list[Pin]) -> list[Update]:
+    """Every update the commit messages name, and those only the pins show. Each one once."""
+    found: dict[tuple[str, str, str], Update] = {}
+    for message in messages:
+        matches = list(UPDATE.finditer(message))
+        ends = [match.start() for match in matches[1:]] + [len(message)]
+        for match, end in zip(matches, ends[: len(matches)], strict=True):
+            block = message[match.end() : end]
+            link, log = LINK.search(block), CHANGELOG.search(block)
+            where = (log[1], log[2], log[3]) if log else None
+            name = match[1] or match[2]
+            found[name, match[3], match[4]] = Update(name, match[3], match[4], _repo(link[1]) if link else "", where)
+    known = {update.source for update in found.values()}
+    for pin in pins:
+        update = Update(pin.action, pin.old, pin.version, pin.repo)
+        if pin.old and pin.version and pin.old != pin.version and not any(_is_same(update, source) for source in known):
+            found[update.name, update.old, update.new] = update
+    return list(found.values())
+
+
+def _is_same(update: Update, source: tuple[str, str, str]) -> bool:
+    return (update.repo, _number(update.old), _number(update.new)) == (source[0], _number(source[1]), _number(source[2]))
+
+
+def _repo(name: str) -> str:
+    """owner/name as GitHub writes it, or nothing for what cannot be one."""
+    return "" if name.split("/")[1] in (".", "..") else name
+
+
+def pins(changes: list[Change]) -> list[Pin]:
+    """The actions whose pinned commit is new."""
+    found = []
+    for change in changes:
+        lines = [match for line in change.lines if (match := PIN.match(line))]
+        old = {match[3] + match[4]: (match[5], match[6] or "") for match in lines if match[2] == "-"}
+        for match in lines:
+            action, commit, version = match[3] + match[4], match[5], match[6] or ""
+            before = old.get(action, ("", ""))
+            if match[2] == "+" and _repo(match[3]) and before != (commit, version):
+                found.append(Pin(change.path, match[3], action, commit, version, before[1]))
+    return found
+
+
+def check(api: Api, found: list[Pin], is_late: Callable[[], bool]) -> list[Checked]:
+    """Asks GitHub which commit each version is. The same question is asked once."""
+    answers: dict[tuple[str, str], str | None] = {}
+    checked = []
+    for pin in found:
+        if not pin.version:
+            checked.append(Checked(pin, "no version in a comment, so there is nothing to compare"))
+            continue
+        key = (pin.repo, pin.version)
+        try:
+            if key not in answers:
+                if is_late() or len(answers) >= MOST_PINS:
+                    checked.append(Checked(pin, "not checked, there are too many", is_unknown=True))
+                    continue
+                answers[key] = _commit(api, *key)
+        except ERRORS as error:
+            checked.append(Checked(pin, f"not checked ({type(error).__name__})", is_unknown=True))
+            continue
+        checked.append(_compared(pin, answers[key]))
+    return checked
+
+
+def _compared(pin: Pin, commit: str | None) -> Checked:
+    is_exact = bool(EXACT.match(pin.version))
+    if commit is None:
+        return Checked(pin, f"{pin.repo} has no tag {pin.version}", is_unknown=True)
+    if commit == pin.commit:
+        return Checked(pin, "this is the commit of that tag")
+    moved = "" if is_exact else ", but such a tag can move"
+    return Checked(pin, f"the tag is another commit, {commit[:12]}{moved}", is_exact)
+
+
+def _commit(api: Api, repo: str, version: str) -> str | None:
+    """The commit of a tag, or None if there is no such tag. The comment may leave its v out, or add one."""
+    number = version.removeprefix("v")
+    target = _tag(api, repo, version) or _tag(api, repo, number if number != version else f"v{number}")
+    if target is None:
+        # A repository nobody can see looks the same, and then nothing is known about its tags.
+        api.get(f"/repos/{repo}")
+        return None
+    if target["type"] == "tag":
+        target = api.get(f"/repos/{repo}/git/tags/{target['sha']}")["object"]
+    return str(target["sha"])
+
+
+def _tag(api: Api, repo: str, name: str) -> dict[str, Any] | None:
+    try:
+        found: dict[str, Any] = api.get(f"/repos/{repo}/git/ref/tags/{quote(name)}")["object"]
+    except GitHubError as error:
+        if error.status == HTTP_NOT_FOUND:
+            return None
+        raise
+    return found
+
+
+def _number(version: str) -> tuple[int, ...]:
+    match = VERSION.match(version)
+    return tuple(int(part) for part in match[1].split(".")) if match else ()
+
+
+def _order(version: str) -> tuple[Any, ...]:
+    """Sorts versions: 1.2 is 1.2.0, and a prerelease comes before its version."""
+    match = VERSION.match(version)
+    if match is None:
+        return ()
+    number = _number(version)
+    suffix = match[2] if match[2] and PRERELEASE.match(match[2]) else ""
+    parts = [(0, int(part), "") if part.isdecimal() else (1, 0, part.lower()) for part in re.findall(r"[0-9]+|[A-Za-z]+", suffix)]
+    return (*number, *[0] * (FULL - len(number))), not suffix, parts
+
+
+def _is_between(version: str, old: str, new: str) -> bool:
+    """Whether it comes after old, up to new. A short new version such as 5 stands for all of 5.x, and
+    so does a short old one, unless the new one is in the same series.
+    """
+    number, first, last = _number(version), _number(old), _number(new)
+    is_short = len(first) < FULL and last[: len(first)] != first
+    is_after = number[: len(first)] > first if is_short else _order(version) > _order(old)
+    is_up_to = number[: len(last)] <= last if len(last) < FULL else _order(version) <= _order(new)
+    is_prerelease = not _order(version)[1]
+    return is_after and is_up_to and (not is_prerelease or number[: len(last)] == last)
+
+
+def notes(api: Api, update: Update) -> str:
+    """The notes of every release after the old version, up to the new one. Empty when there are none."""
+    if not update.repo or not _number(update.old) or not _number(update.new):
+        return ""
+    found, is_complete = _releases(api, update)
+    texts = [f"## {item['tag_name']}\n\n{item['body'].strip()}" for item in found if (item["body"] or "").strip()]
+    if not texts:
+        return _from_changelog(api, update) or ("" if is_complete else UNREAD)
+    return "\n\n".join(texts if is_complete else [*texts, UNREAD])
+
+
+def _releases(api: Api, update: Update) -> tuple[list[dict[str, Any]], bool]:
+    """The releases between the versions, and whether all of them were read. The newest come first."""
+    found: list[dict[str, Any]] = []
+    for page in itertools.count(1):
+        items = api.get(f"/repos/{update.repo}/releases?per_page={PAGE}&page={page}")
+        found += [item for item in items if not item["draft"] and TAG.match(item["tag_name"])]
+        own, is_certain = _own(found, update)
+        # They are sorted by date, so an older version proves nothing: it can be a late fix. The same goes
+        # for 4.3.1 when the old version is 4, so only 4.0.0 counts.
+        is_reached = is_certain and any(_order(_version(item)) == _order(update.old) for item in own)
+        if is_reached or len(items) < PAGE or page == MOST_PAGES:
+            found = [item for item in own if _is_between(_version(item), update.old, update.new)]
+
+            return found, is_reached or len(items) < PAGE
+
+    raise AssertionError
+
+
+def _own(releases: list[dict[str, Any]], update: Update) -> tuple[list[dict[str, Any]], bool]:
+    """In a repository with several packages, only the releases of this one, if their tags say so.
+
+    Also whether that is certain: tags without a name can be of something else, if others have one.
+    """
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for item in releases:
+        match = TAG.match(item["tag_name"])
+        groups.setdefault(match[1].strip("-_@/") if match else "", []).append(item)
+    names = (update.name.strip("@"), update.name.rsplit("/", maxsplit=1)[-1], update.repo.rsplit("/", maxsplit=1)[-1])
+    name = next((name for name in names if name in groups), "")
+    return groups.get(name, []), bool(name) or set(groups) == {""}
+
+
+def _version(item: dict[str, Any]) -> str:
+    match = TAG.match(item["tag_name"])
+    return match[2] if match else ""
+
+
+def _from_changelog(api: Api, update: Update) -> str:
+    """The part of the changelog above the old version, from the new one on."""
+    if update.changelog is None or not _repo(update.changelog[0]):
+        return ""
+    repo, ref, path = update.changelog
+    where = urllib.parse.quote(urllib.parse.unquote(path))
+    if ".." in where.split("/"):
+        return ""
+    answer = api.get(f"/repos/{repo}/contents/{where}?ref={quote(urllib.parse.unquote(ref))}")
+    if not isinstance(answer, dict) or answer.get("encoding") != "base64":
+        return ""
+    lines = base64.b64decode(answer["content"]).decode("utf-8", errors="replace").splitlines()
+    start = _heading(lines, update.new)
+    if start is None:
+        return ""
+    end = _heading(lines[start + 1 :], update.old)
+    return "\n".join(lines[start:] if end is None else lines[start : start + 1 + end])
+
+
+def _heading(lines: list[str], version: str) -> int | None:
+    number = ".".join(str(part) for part in _number(version))
+    wanted = re.compile(rf"^(?:#|\[|v?\d).*?(?<![\d.]){re.escape(number)}(?![\d.])|^v?{re.escape(number)}(?![\d.])")
+    return next((index for index, line in enumerate(lines) if wanted.match(line)), None)
+
+
+@dataclass(frozen=True)
+class Report:
+    """Everything that was found out. texts has the release notes by (repository, old, new), empty when
+    there are none, and nothing when they could not be read.
+    """
+
+    updates: list[Update]
+    pins: list[Checked]
+    texts: dict[tuple[str, str, str], str]
+
+    def __bool__(self) -> bool:
+        return bool(self.updates or self.pins)
+
+    @property
+    def wrong(self) -> tuple[str, ...]:
+        return tuple(item.line for item in self.pins if item.is_wrong)
+
+    @property
+    def unknown(self) -> tuple[str, ...]:
+        return tuple(item.line for item in self.pins if item.is_unknown)
+
+
+def look_up(api: Api, messages: list[str], changes: list[Change]) -> Report:
+    end = time.monotonic() + SECONDS
+
+    def is_late() -> bool:
+        return time.monotonic() > end
+
+    found = pins(changes)
+    checked = check(api, found, is_late)
+    named = updates(messages, found)
+    texts: dict[tuple[str, str, str], str] = {}
+    left = LONGEST_TOTAL
+    tried: set[tuple[str, str, str]] = set()
+    for update in named:
+        if update.source in tried or not update.repo:
+            continue
+        if is_late() or left <= 0 or len(tried) >= MOST_REPOS:
+            break
+        tried.add(update.source)
+        try:
+            text = notes(api, update)
+        except ERRORS as error:
+            print(f"::warning::No release notes for a dependency: {type(error).__name__}")
+            continue
+        texts[update.source] = _cut(text, min(LONGEST, left))
+        left -= len(texts[update.source])
+
+    return Report(named, checked, texts)
+
+
+def _cut(text: str, longest: int) -> str:
+    return text if len(text) <= longest else f"{text[:longest]}\n\n{CUT}"
+
+
+def _where(update: Update, report: Report, files: dict[tuple[str, str, str], str]) -> str:
+    """Never says that there are no notes when nobody has looked, or that they are all there when some are not."""
+    if update.source in files:
+        is_part = report.texts[update.source].endswith((CUT, UNREAD))
+        return f"release notes in {files[update.source]}{', incomplete' if is_part else ''}"
+    return "no release notes found" if update.source in report.texts or not update.repo else "release notes not looked up"
+
+
+def write(folder: Path, report: Report) -> None:
+    """updates.txt lists everything, and each file next to it has the notes of one update."""
+    folder.mkdir()
+    files: dict[tuple[str, str, str], str] = {}
+    for source, text in report.texts.items():
+        if text:
+            files[source] = f"{len(files) + 1:03}.txt"
+            (folder / files[source]).write_text(f"{source[0]}, {source[1]} to {source[2]}\n\n{text}\n", encoding="utf-8")
+    lines = ["# Updated dependencies", ""]
+    for update in report.updates:
+        where = _where(update, report, files)
+        lines.append(f"- {update.name}: {update.old} to {update.new}, {update.repo or 'no known repository'}, {where}")
+    lines += ["", "# GitHub Actions pinned to a commit, compared with the tag in their comment", ""]
+    lines += [f"- {item.line}" for item in report.pins] or ["(none)"]
+    (folder / "updates.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")

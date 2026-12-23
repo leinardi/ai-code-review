@@ -67,21 +67,26 @@ class FakeGitHub:
         self.inline: list[dict[str, Any]] = []
         self.reactions: list[dict[str, Any]] = []
         self.checks: list[dict[str, Any]] = []
+        # Other repositories: the answer by path, without the query.
+        self.others: dict[str, Any] = {}
         self.rules: dict[str, list[dict[str, Any]]] = {}
         # Called after each change, for what happens at the same time.
+        self.messages = ["x"]
         self.on_write: Callable[[str], None] = lambda path: None
 
     def get(self, path: str) -> Any:
+        if path.startswith("/"):
+            asked = dict(urllib.parse.parse_qsl(path.partition("?")[2]))
+            found = self._other(path.partition("?")[0])
+            return self.page(found, asked) if "page" in asked else found
         kind, *rest = path.split("?", maxsplit=1)[0].split("/")
         asked = dict(urllib.parse.parse_qsl(path.partition("?")[2]))
         if kind == "pulls":
             return self._pulls(rest, asked)
 
-        if kind == "rules":
-            return self.page(self.rules.get(urllib.parse.unquote(rest[1]), []), asked)
-        if kind == "commits":
-            found = [run for run in self.checks if run["head_sha"] == rest[0] and run["name"] == asked["check_name"]]
-            return {"check_runs": found}
+        if kind in ("rules", "commits"):
+            return self._protection(kind, rest, asked)
+
         if kind == "compare":
             base, head = rest[0].split("...")
             return {"merge_base_commit": {"sha": self.merge_bases.get((base, head), "m" * 40)}}
@@ -93,12 +98,22 @@ class FakeGitHub:
             return self.reactions
         raise AssertionError(path)
 
+    def _other(self, path: str) -> Any:
+        if path not in self.others:
+            raise GitHubError(404, "Not Found")
+        return self.others[path]
+
+    def _protection(self, kind: str, rest: list[str], asked: dict[str, str]) -> Any:
+        if kind == "rules":
+            return self.page(self.rules.get(urllib.parse.unquote(rest[1]), []), asked)
+        return {"check_runs": [run for run in self.checks if run["head_sha"] == rest[0] and run["name"] == asked["check_name"]]}
+
     def _pulls(self, rest: list[str], asked: dict[str, str]) -> Any:
         if not rest:
             return self.page([item for item in self.pulls.values() if item["state"] == "open" and item["base"]["ref"] == asked["base"]], asked)
         if rest[1:] == ["reviews"]:
             return self.page([self.rest(item) for item in self.reviews if item["pr"] == int(rest[0])], asked)
-        return [{"commit": {"message": "x"}}] if rest[1:] == ["commits"] else self.pulls[int(rest[0])]
+        return [{"commit": {"message": text}} for text in self.messages] if rest[1:] == ["commits"] else self.pulls[int(rest[0])]
 
     @staticmethod
     def page(items: list[Any], asked: dict[str, str]) -> list[Any]:

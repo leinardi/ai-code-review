@@ -52,14 +52,16 @@ def is_blocking(finding: Finding) -> bool:
     return finding.severity in (LATE_BLOCKING if finding.is_late else BLOCKING)
 
 
-def of(answer: Answer, still_open: Sequence[Open] = ()) -> str:
+def of(answer: Answer, still_open: Sequence[Open] = (), *, is_refused: bool = False) -> str:
     """The stricter of the findings and Claude's own verdict, which alone cannot approve anything.
+
+    is_refused: a script has found something that must change, whatever Claude thinks of it.
 
     Its request for changes does not count when a late finding explains it that must not block.
     """
     severities = [(finding.severity, is_blocking(finding)) for finding in answer.findings]
     severities += [(entry.severity, entry.is_blocking) for entry in still_open]
     is_explained = any(severity in BLOCKING and not blocks for severity, blocks in severities)
-    if any(blocks for _, blocks in severities) or (answer.verdict == REQUEST_CHANGES and not is_explained):
+    if is_refused or any(blocks for _, blocks in severities) or (answer.verdict == REQUEST_CHANGES and not is_explained):
         return CHANGES
     return NITS if answer.findings or still_open else CLEAN
