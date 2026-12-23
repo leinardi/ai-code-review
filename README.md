@@ -5,8 +5,8 @@ Built on [`anthropics/claude-code-action`](https://github.com/anthropics/claude-
 paid for by a Claude subscription.
 
 > [!NOTE]
-> This is an early version. The result is a comment: it says whether it would approve, but it never
-> approves or blocks anything.
+> This is an early version. By default the result is a comment: it says whether it would approve, but
+> it approves and blocks nothing. [Approvals](#approvals) are opt-in.
 
 ## What it does
 
@@ -14,13 +14,14 @@ paid for by a Claude subscription.
   branch changes. A draft is reviewed once, when it is opened.
 - Works in rounds. The first review covers the whole pull request. Later ones check what became of
   each open finding and look only at what is new, with a cheaper model. A push that changes nothing
-  in the pull request itself, such as a rebase or an amended commit message, is skipped.
+  in the pull request itself, such as a rebase or an amended commit message, is skipped. With
+  approvals, a rebase gets a short review of what the target branch gained.
 - Reads the replies to its findings, from people with write access. A reply is checked against the
   code, so a finding is withdrawn only when it was wrong.
 - Posts one review with inline findings, each with a severity, and a small suggested change where one
   fits. It also shows a prompt with all findings, to hand to a coding agent.
 - Reacts to the pull request: 👀 while it works, then 👍 (nothing found), 😕 (remarks only) or
-  👎 (would request changes).
+  👎 (changes needed).
 - Skips pull requests from forks, and from bots other than Dependabot, until somebody with write
   access asks for a review.
 
@@ -48,6 +49,48 @@ The example has an optional second job, which marks the conversations about fixe
 resolved. GitHub wants `contents: write` for that, so it uses the repository's own token, runs no
 model and gets no secret. Leave it out to resolve them by hand.
 
+### Approvals
+
+With `approve: true` the App approves a pull request or requests changes, and reports a check named
+after the target branch, such as `ai-code-review (main)`. An approval alone would be unsafe: GitHub
+can keep it when the target branch changes under the pull request. So the App approves only while the
+active rules of the target branch
+
+- dismiss approvals when new commits are pushed,
+- require branches to be up to date before merging, and
+- require the check `ai-code-review (<branch>)` **from this App**, not from any source.
+
+When one is missing, the review stays a comment that names it. To set approvals up:
+
+1. Give the App the permission **Checks: Read and write**, and accept it on the installation. Without
+   it, every run with `approve` fails.
+2. Set `approve: true` in the caller, and keep `closed` in its triggers.
+3. Add the rules above to the ruleset. GitHub offers the App as the source of the check once it has
+   reported there.
+4. Set the number of required approvals to **0**, switch off the approval of the most recent push, and
+   keep the review from code owners. The check then decides about the code owner's own pull requests,
+   and everybody else's, bots included, still need the code owner's approval.
+
+Step 4 is there because GitHub counts an approval only from an account that can write to the
+repository. This App cannot, on purpose: with write access, a leaked key could approve and merge
+anything. Its approval is therefore something to see, and the check is what counts.
+
+What to expect:
+
+- The check is green only after a finished review without blocking findings, and after the approval
+  where one is given. A failed review or a change over the size limit leaves it red until a
+  `/review` succeeds. With nothing but excluded files there is nothing to review, so it stays red, and
+  only a person who may bypass the rules can merge.
+- It can be green without an approval, when the review is only a comment. It then still says that the
+  commit was reviewed, but without the up-to-date rule that commit may lack the newest code of the
+  target branch. Never require the check without that rule.
+
+- Pull requests of bots and from forks get the check, but never an approval or a formal request for
+  changes.
+- GitHub ties a check to a commit. While two open pull requests have the same head and target, it is
+  red for both. When one of them is closed or changes, the other one gets its check back, or a new
+  review.
+
 ### Inputs
 
 All are optional, except `app-client-id`.
@@ -63,6 +106,7 @@ All are optional, except `app-client-id`.
 | `max-changed-lines` | `4000` | a larger change gets a notice instead of a review; `/review` allows five times as much |
 | `guidance-file` | `.agents/skills/adversarial-review/SKILL.md` | the repository's review rules, read from the default branch |
 | `extra-prompt` |  | more instructions for the reviewer |
+| `approve` | `false` | approve or request changes, and report the check; see [Approvals](#approvals) |
 | `claude-timeout-minutes` | `20` | how long Claude may take, at most 40 |
 
 ## Security
@@ -78,8 +122,9 @@ act on it:
 - An answer that contains one of the job's tokens, or anything that looks like a credential, is
   discarded.
 
-A pull request can still try to talk Claude into a wrong review, so do not take "nothing found" as
-proof. Anyone with write access to a repository can read its secrets; that is how GitHub works.
+A pull request can still try to talk Claude into a wrong review, so do not take "nothing found", or
+an approval, as proof. Anyone with write access to a repository can read its secrets; that is how
+GitHub works.
 
 ## More
 

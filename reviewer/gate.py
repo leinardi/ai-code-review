@@ -52,7 +52,7 @@ class Settings:
 
 @dataclass(frozen=True)
 class Decision:
-    """run is false when nothing happens; reason says why, for the log."""
+    """run is false when nothing happens; reason says why, for the log. is_own: the App asked for it."""
 
     run: bool
     reason: str
@@ -61,6 +61,7 @@ class Decision:
     pr: int = 0
     command: int = 0
     target: str = ""
+    is_own: bool = False
 
     @property
     def group(self) -> str:
@@ -86,6 +87,10 @@ def _refusal(api: Api, settings: Settings, account: dict[str, Any]) -> str | Non
     if name == settings.app.lower():
         return "the reviewer's own App"
     return None if name in settings.allowed_bots else "a bot that is not in allowed-bots"
+
+
+def may_start(api: Api, settings: Settings, account: dict[str, Any]) -> bool:
+    return _refusal(api, settings, account) is None
 
 
 def can_write(api: Api, login: str) -> bool:
@@ -138,14 +143,15 @@ def _command(api: Api, settings: Settings, event: dict[str, Any]) -> Decision:
         return Decision(False, "not a new comment on a pull request")
     problem = ""
     options = None
+    is_own = _is_queued(settings, comment)
     try:
-        options = command.parse(comment["body"])
+        options = command.Options() if is_own else command.parse(comment["body"])
     except command.InvalidCommand as error:
         problem = str(error)
     if options is None and not problem:
         return Decision(False, "the comment is not a command")
     # Before anything is answered, so that nobody else can make the App write comments.
-    if comment["user"]["type"] != "User" or not can_write(api, comment["user"]["login"]):
+    if not is_own and (comment["user"]["type"] != "User" or not can_write(api, comment["user"]["login"])):
         return Decision(False, "/review comes from an account without write access")
     pr = issue["number"]
     pull = api.get(f"pulls/{pr}")
@@ -158,4 +164,10 @@ def _command(api: Api, settings: Settings, event: dict[str, Any]) -> Decision:
     target = pull["head"]["sha"] if is_fork(pull) else None
     found = notes.load(api, settings.repo, pr, settings.app)
     recorded = records.write(api, pr, found, records.Command(comment["id"], options, target))
-    return Decision(True, "authorised", COMMAND, event["action"], pr, recorded.id, recorded.target or "")
+    return Decision(True, "authorised", COMMAND, event["action"], pr, recorded.id, recorded.target or "", is_own)
+
+
+def _is_queued(settings: Settings, comment: dict[str, Any]) -> bool:
+    """Whether the App itself asks for this review. Only publish.reconcile writes such a comment."""
+    is_app = comment["user"]["type"] == "Bot" and comment["user"]["login"] == f"{settings.app}[bot]"
+    return is_app and (notes.reveal(comment["body"]) or {}).get("kind") == notes.QUEUED

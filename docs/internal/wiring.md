@@ -1,6 +1,6 @@
 # How the jobs work together
 
-The reusable workflow `review.yaml` has three jobs, and `resolve.yaml` is an optional extra. No job
+The reusable workflow `review.yaml` has four jobs, and `resolve.yaml` is an optional extra. No job
 holds both secrets.
 
 | Job | Holds | Does |
@@ -8,6 +8,7 @@ holds both secrets.
 | `gate` | the App's key | authorises, and records a `/review` command |
 | `review` | the Claude token and a read-only `GITHUB_TOKEN` | runs Claude on inert files |
 | `publish` | the App's key | posts the result, once, on the commit that was reviewed |
+| `reconcile` | the App's key | looks at the check of a pull request again, see [Approvals](#approvals) |
 | `resolve` | a `GITHUB_TOKEN` with `contents: write` | resolves the App's own review threads |
 
 ## From the pull request to a review
@@ -62,7 +63,38 @@ usage left, the notice says so, with the time it is back.
   a change and whose thread nobody has resolved.
 
 A push with an identical diff can still break the pull request, because something it uses changed.
-Skipping therefore says "no new review", never "approved".
+Skipping therefore says "no new review", never "approved". The ledger has both: `reviewed` is the
+newest version that needs no other review, and `checked` the one the result is about, looked at
+together with the state of the target branch. Only `checked` carries an approval. A round that builds
+on a skipped version leaves it empty, so the first review after approvals are switched on is full.
+
+## Approvals
+
+All of this is only there with `approve` on.
+
+- **When** (`approval.py`): the rules of the target branch are read each time. Without the three the
+  README names, the review is a comment that says which one is missing. A review that is a comment
+  dismisses the App's older verdicts.
+- **The check** (`checks.py`) is `ai-code-review (<branch>)` on the head commit. It says that this
+  commit, merged into this branch, was reviewed without blocking findings. A new commit starts
+  without it, and with the up-to-date rule the reviewed commit contains the target branch's newest
+  code. The App finds its own number, which the rules use, in its own check run: a private App cannot
+  be looked up by name.
+- **Order:** the review with its verdict, the ledger, a second look at the identity, and then the
+  check. After it turned green, the duplicates and the identity are looked at once more.
+- **A new state of the target branch** needs a look, even when the pull request's own diff is the
+  same. The round is incremental, and `base/` has what the target branch gained. If that is more than
+  `max-changed-lines`, the review is full. A finding in old code is not late in such a round.
+- **The approval is given again without Claude** only for the same base branch, the same merge base
+  and an identical diff, excluded files included: an amended message, or a retarget and back.
+- **Outdated approvals:** GitHub keeps one after a retarget, and when the diff stays the same. The gate
+  dismisses it on the event, if it is not for the pull request as it is now. It also takes back a
+  green check that a commit or target still has from before, unless the last review was about it.
+- **Two pull requests with the same head and target** share the check, which is then red. When one is
+  closed, retargeted or pushed to, the gate names the one that is left, and `reconcile` settles it in
+  that one's publish group: from its own ledger and approval, or with a new review. For that the App
+  comments `/review`, but only when the person behind the event may start a review. Otherwise, and on
+  a fork, it asks for one.
 
 ## Order and cancellation
 
@@ -92,8 +124,9 @@ last.
   for a fork, and whether it is still open. The `/review` comment itself is never read again. The
   newest open record decides the options of the next review, whichever event starts it. The record
   is closed after the result is posted.
-- **A result** holds its identity, the command it answers and the outcome: `reviewed`, `outdated`
-  (posted as a comment because the pull request had moved on) or `not-reviewed`. A command that has
+- **A result** holds its identity, the command it answers and the outcome: `reviewed`, `reused` (the
+  approval given again), `outdated` (posted as a comment because the pull request had moved on) or
+  `not-reviewed`. A command that has
   a result is done, even when the run ended before closing its record: the next run closes it.
 
 ## Sandbox tests
@@ -146,6 +179,30 @@ One pull request, run on 2026-12-23 with Claude: Opus for the first round, Sonne
 | A bug fixed, then a force push back to the version before the fix | a new round each time: closed, then reported again |
 
 A finding that is withdrawn because a reply is right was not tried there; the unit tests cover it.
+
+### Approval results
+
+Run on 2026-12-23 with Sonnet, on branches with a ruleset as the README describes it.
+
+| Case | Result |
+| --- | --- |
+| A clean pull request | approved, the check green, can be merged |
+| An amended commit message | approved again without Claude, the check green |
+| A push to the target branch only | the merge is blocked: the branch is behind |
+| The branch updated, CI green, the review slowed down | blocked; the old approval is gone and the new commit has no check |
+| That review: the target branch changed a helper the pull request uses, its own diff is the same | round 2 finds what breaks, changes requested, the check red |
+| Fixed | approved, green |
+| The same head, retargeted to a branch without the rules | the approval is dismissed; a comment that names the missing rules |
+| Retargeted back | reviewed again and approved |
+| A second pull request with the same head and target | the check is red for both and names them |
+| The second one closed | the first one's check is green again, without Claude |
+| Two such pull requests without a valid review, one closed | the App queues a `/review` for the other, which is approved |
+| A push while the review is being published | a comment for the old commit, which gets no check; the new one is reviewed and approved |
+| A workflow that reports a check of the same name, while the review fails | does not count: the App's own check is red, blocked |
+| A Dependabot pull request | a comment, the check green, still blocked until the code owner approves |
+
+Not tried there: a fork, and a push in the moment between an approval and the look after it. The unit
+tests cover both.
 
 ### Wiring results
 

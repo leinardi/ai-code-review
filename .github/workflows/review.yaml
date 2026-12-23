@@ -60,6 +60,11 @@ on:
         required: false
         default: ""
         type: string
+      approve:
+        description: "Approve or request changes, and report the check ai-code-review (branch). See the README first"
+        required: false
+        default: false
+        type: boolean
       claude-timeout-minutes:
         description: "How long Claude may take. More than 40 counts as 40"
         required: false
@@ -107,6 +112,9 @@ jobs:
       pr: ${{ steps.gate.outputs.pr }}
       request: ${{ steps.gate.outputs.request }}
       app-slug: ${{ steps.gate.outputs.app-slug }}
+      allowed-bots: ${{ steps.gate.outputs.allowed-bots }}
+      unshared: ${{ steps.gate.outputs.unshared }}
+      may-review: ${{ steps.gate.outputs.may-review }}
     steps:
       - name: Checkout this workflow's own version
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -123,6 +131,7 @@ jobs:
           app-client-id: ${{ inputs.app-client-id }}
           app-private-key: ${{ secrets.app-private-key }}
           allowed-bots: ${{ inputs.allowed-bots }}
+          approve: ${{ inputs.approve }}
 
       - name: "Sandbox: a slow gate"
         if: contains(inputs.sandbox-faults, 'gate-delay')
@@ -140,6 +149,7 @@ jobs:
       group: ai-code-review-${{ needs.gate.outputs.group }}
       cancel-in-progress: true
     env:
+      APPROVE: ${{ inputs.approve }}
       EXCLUDE: ${{ inputs.exclude }}
       MAX_CHANGED_LINES: ${{ inputs.max-changed-lines }}
     outputs:
@@ -206,7 +216,7 @@ jobs:
           github-token: ${{ github.token }}
           prompt: ${{ steps.bundle.outputs.prompt }}
           data-dir: ${{ steps.bundle.outputs.data-dir }}
-          allowed-bots: ${{ inputs.allowed-bots }}
+          allowed-bots: ${{ needs.gate.outputs.allowed-bots }}
           allow-fork: ${{ needs.gate.outputs.fork }}
           model: ${{ steps.bundle.outputs.model }}
           effort: ${{ steps.bundle.outputs.effort }}
@@ -253,6 +263,7 @@ jobs:
         with:
           app-client-id: ${{ inputs.app-client-id }}
           app-private-key: ${{ secrets.app-private-key }}
+          approve: ${{ inputs.approve }}
           request: ${{ needs.gate.outputs.request }}
           review-result: ${{ needs.review.result }}
           plan: ${{ needs.review.outputs.plan }}
@@ -260,3 +271,31 @@ jobs:
           answer: ${{ needs.review.outputs.answer }}
           limit-resets: ${{ needs.review.outputs.limit-resets }}
           stop-after-post: ${{ contains(inputs.sandbox-faults, 'publish-stop') }}
+
+  # Two pull requests with the same head and target share a check, which stays red. When one of them is
+  # closed or changes, the check of the other one is looked at again, in that one's publish group.
+  reconcile:
+    needs: gate
+    if: needs.gate.outputs.unshared != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ai-code-review-publish-${{ needs.gate.outputs.unshared }}
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - name: Checkout this workflow's own version
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ai-code-review
+          persist-credentials: false
+
+      - name: Reconcile
+        uses: ./.ai-code-review/reconcile
+        with:
+          app-client-id: ${{ inputs.app-client-id }}
+          app-private-key: ${{ secrets.app-private-key }}
+          pr: ${{ needs.gate.outputs.unshared }}
+          may-review: ${{ needs.gate.outputs.may-review }}

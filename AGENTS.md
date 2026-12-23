@@ -4,8 +4,8 @@
 
 A GitHub Action that reviews pull requests with Claude, built on
 [`anthropics/claude-code-action`](https://github.com/anthropics/claude-code-action), for public and
-private repositories. It reviews in rounds, and posts every result as a comment: no approvals yet.
-[docs/internal/](docs/internal/) holds the requirements and decisions
+private repositories. It reviews in rounds. The result is a comment, or an approval where a caller
+opts in. [docs/internal/](docs/internal/) holds the requirements and decisions
 ([brainstorm.md](docs/internal/brainstorm.md)), how the jobs work together
 ([wiring.md](docs/internal/wiring.md)) and the GitHub App's setup
 ([github-app.md](docs/internal/github-app.md)). Experiments run in
@@ -37,7 +37,7 @@ Makefile.
 | --- | --- |
 | `Makefile`, `.mk/`, `scripts/bootstrap-mk-common.sh` | make-common: shared snippets in `MK_COMMON_FILES`, local ones in `MK_LOCAL_FILES` |
 | `.github/workflows/review.yaml`, `resolve.yaml` | the reusable workflows callers use; `examples/ai-review.yaml` is the caller |
-| `gate/`, `review/`, `publish/`, `resolve/` | thin composite actions, one per job, each with a README |
+| `gate/`, `review/`, `publish/`, `reconcile/`, `resolve/` | thin composite actions, one per job, each with a README |
 | `run.py`, `reviewer/` | the scripts behind them: standard library only, Python 3.12 or later, run with `python3 -I` |
 | `prompts/` | the reviewer's instructions and the schema of its answer |
 | `tests/unit/` | pytest, with a fake GitHub in `fakes.py` |

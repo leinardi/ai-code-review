@@ -19,6 +19,10 @@ Everything about the pull request is in {{data}}:
 - `diff/`: the whole change, in numbered files. An earlier round has read it. Search it, or read a
   part of it, when a finding or a fix needs it.
 <!-- end incremental -->
+<!-- if base -->
+- `base/`: what the target branch gained after the last round, in numbered files. It is reviewed
+  already and not part of the pull request.
+<!-- end base -->
 <!-- if earlier -->
 - `earlier.json`: the findings of the earlier rounds that are still open, with the replies of people
   who can write to the repository, and the findings that were withdrawn. Read it.
@@ -69,6 +73,13 @@ changed after the last round. If you come across a serious one there anyway, rep
 one in such code is no reason for `request_changes`.
 
 <!-- end incremental -->
+<!-- if base -->
+The target branch has changed after the last round. Read `base/` and check that the pull request
+still fits: something it uses may have been changed, renamed or removed, or may now behave
+differently. Look at how the change uses it in `head/`, and report what breaks as a finding on the
+line of the pull request that breaks. Do not review `base/` itself.
+
+<!-- end base -->
 1. Understand what the change is for, then read the new code in full.
 2. For each suspicion, open the code around it in `head/`: the callers, the definitions, the tests
    and the documentation that describe the behaviour. Follow what the change does to code that is

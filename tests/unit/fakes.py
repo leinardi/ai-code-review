@@ -24,11 +24,14 @@
 
 from __future__ import annotations
 
+import urllib.parse
+from collections.abc import Callable
 from typing import Any
 
 from reviewer.github import GitHubError
 
 APP = "reviewer-app"
+APP_ID = 77
 REPO = "owner/repo"
 OWNER = "owner"
 HERE = {"id": 1}
@@ -63,11 +66,22 @@ class FakeGitHub:
         self.refuse_inline = 0
         self.inline: list[dict[str, Any]] = []
         self.reactions: list[dict[str, Any]] = []
+        self.checks: list[dict[str, Any]] = []
+        self.rules: dict[str, list[dict[str, Any]]] = {}
+        # Called after each change, for what happens at the same time.
+        self.on_write: Callable[[str], None] = lambda path: None
 
     def get(self, path: str) -> Any:
         kind, *rest = path.split("?", maxsplit=1)[0].split("/")
+        asked = dict(urllib.parse.parse_qsl(path.partition("?")[2]))
         if kind == "pulls":
-            return self.pulls[int(rest[0])]
+            return self._pulls(rest, asked)
+
+        if kind == "rules":
+            return self.page(self.rules.get(urllib.parse.unquote(rest[1]), []), asked)
+        if kind == "commits":
+            found = [run for run in self.checks if run["head_sha"] == rest[0] and run["name"] == asked["check_name"]]
+            return {"check_runs": found}
         if kind == "compare":
             base, head = rest[0].split("...")
             return {"merge_base_commit": {"sha": self.merge_bases.get((base, head), "m" * 40)}}
@@ -79,7 +93,34 @@ class FakeGitHub:
             return self.reactions
         raise AssertionError(path)
 
+    def _pulls(self, rest: list[str], asked: dict[str, str]) -> Any:
+        if not rest:
+            return self.page([item for item in self.pulls.values() if item["state"] == "open" and item["base"]["ref"] == asked["base"]], asked)
+        if rest[1:] == ["reviews"]:
+            return self.page([self.rest(item) for item in self.reviews if item["pr"] == int(rest[0])], asked)
+        return [{"commit": {"message": "x"}}] if rest[1:] == ["commits"] else self.pulls[int(rest[0])]
+
+    @staticmethod
+    def page(items: list[Any], asked: dict[str, str]) -> list[Any]:
+        size, number = int(asked["per_page"]), int(asked["page"])
+        return items[size * (number - 1) : size * number]
+
+    @staticmethod
+    def rest(review: dict[str, Any]) -> dict[str, Any]:
+        """A review as the REST API gives it."""
+        author = review["author"]
+        login = f"{author['login']}[bot]" if author["__typename"] == "Bot" else author["login"]
+        return {"id": review["databaseId"], "state": review["state"], "body": review["body"], "user": {"login": login}}
+
     def post(self, path: str, body: dict[str, Any]) -> Any:
+        answer = self._post(path, body)
+        self.on_write(path)
+        return answer
+
+    def _post(self, path: str, body: dict[str, Any]) -> Any:
+        if path == "check-runs":
+            self.checks.append({**body, "id": len(self.checks) + 1, "app": {"id": APP_ID, "slug": APP}})
+            return self.checks[-1]
         if path.endswith("/reviews"):
             if self.refuse_review:
                 raise GitHubError(self.refuse_review, "refused")
@@ -88,7 +129,10 @@ class FakeGitHub:
             self.inline = body["comments"]
             for comment in body["comments"]:
                 self.threads.append(self.thread(f"thread-{len(self.threads) + 1}", comment["body"]))
-            return self.write(self.reviews, body["body"], commit=body["commit_id"], event=body["event"])
+            state = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "COMMENT": "COMMENTED"}[body["event"]]
+            pr = int(path.split("/")[1])
+            note = self.write(self.reviews, body["body"], commit=body["commit_id"], event=body["event"], state=state, pr=pr)
+            return {**self.rest(note), "html_url": note["html_url"]}
         if path.endswith("/comments"):
             return self.write(self.comments, body["body"])
         if path.endswith("/reactions"):
@@ -99,7 +143,19 @@ class FakeGitHub:
     def delete(self, path: str) -> Any:
         self.reactions = [item for item in self.reactions if item["id"] != int(path.rsplit("/", 1)[1])]
 
+    def put(self, path: str, body: dict[str, Any]) -> Any:
+        assert body["event"] == "DISMISS"
+        [review] = [item for item in self.reviews if path == f"pulls/{item['pr']}/reviews/{item['databaseId']}/dismissals"]
+        if review["state"] not in ("APPROVED", "CHANGES_REQUESTED"):
+            raise GitHubError(422, "Can not dismiss a dismissed pull request review")
+        review["state"] = "DISMISSED"
+
     def patch(self, path: str, body: dict[str, Any]) -> Any:
+        if path.startswith("check-runs/"):
+            [run] = [run for run in self.checks if path == f"check-runs/{run['id']}"]
+            run |= body
+            self.on_write(path)
+            return run
         note = next(note for note in self.comments if note["databaseId"] == int(path.rsplit("/", 1)[1]))
         note |= {"body": body["body"], "editor": self.actor(APP)}
         return note

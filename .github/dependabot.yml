@@ -25,6 +25,7 @@ updates:
     directories:
       - "/gate"
       - "/publish"
+      - "/reconcile"
       - "/resolve"
       - "/review"
     schedule:

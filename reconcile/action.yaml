@@ -1,0 +1,43 @@
+name: Reconcile
+description: >-
+  Looks at the check of a pull request again, after another one with the same head and target is gone.
+  Runs no model.
+
+inputs:
+  app-client-id:
+    description: The client ID of the reviewer's GitHub App.
+    required: true
+  app-private-key:
+    description: The private key of the reviewer's GitHub App.
+    required: true
+  pr:
+    description: The number of the pull request that is left.
+    required: true
+  may-review:
+    description: Whether to queue a new review when there is no valid one (true or false).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Create the App token
+      id: app
+      uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+      with:
+        client-id: ${{ inputs.app-client-id }}
+        private-key: ${{ inputs.app-private-key }}
+        permission-checks: write
+        permission-contents: read
+        permission-issues: write
+        permission-pull-requests: write
+
+    - name: Reconcile
+      shell: bash
+      env:
+        GH_TOKEN: ${{ steps.app.outputs.token }}
+        APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        APPROVE: "true"
+        PR: ${{ inputs.pr }}
+        MAY_REVIEW: ${{ inputs.may-review }}
+        RUN: ${{ github.action_path }}/../run.py
+      run: python3 -I "${RUN}" reconcile

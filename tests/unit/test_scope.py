@@ -63,8 +63,8 @@ class PullRequest:
         now = Identity(self.repo.git("rev-parse", "HEAD"), branch, base)
         url = f"file://{self.repo.root}"
         self.bare.fetch(url, "token", now.head, now.merge_base)
-        current = Ledger(1, Identity(self.reviewed, "main", self.base), verdict.CHANGES)
-        last = rounds.last_version(self.bare, url, "token", current, now)
+        before = Identity(self.reviewed, "main", self.base)
+        last = rounds.last_version(self.bare, url, "token", before, now)
         return None if last is None else [change.path for change in diff.files(self.bare, last, now.head)]
 
 

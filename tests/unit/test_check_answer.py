@@ -45,7 +45,7 @@ def output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "output"
     path.touch()
     (tmp_path / "ai-code-review").mkdir()
-    (tmp_path / "ai-code-review/round.json").write_text(json.dumps({"since": "", "known": []}), encoding="utf-8")
+    (tmp_path / "ai-code-review/round.json").write_text(json.dumps({"since": "", "known": [], "is_all_new": False}), encoding="utf-8")
     for name, value in {"CLAUDE_TOKEN": CLAUDE, "GH_TOKEN": JOB, "GITHUB_OUTPUT": str(path), "RUNNER_TEMP": str(tmp_path)}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(cli, "_plan", lambda: None)
