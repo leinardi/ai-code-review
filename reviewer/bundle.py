@@ -93,11 +93,16 @@ def measure(git: Git, reviewed: Identity, excluded: list[str], limit: int, since
     """
     base, head = reviewed.merge_base, reviewed.head
     kept = {change.path for change in diff.files(git, since or base, head, excluded)}
-    left_out = tuple(change.path for change in diff.files(git, since or base, head) if change.path not in kept)
+    left_out = tuple(excluded_files(git, since or base, head, excluded))
     size = diff.size(git, since or base, head, excluded)
     status = NOTHING if not kept and not since else TOO_LARGE if size > limit else REVIEW
     changes = diff.read(git, base, head, excluded) if status == REVIEW else []
     return Meta(status, size, limit, len(kept), left_out), changes
+
+
+def excluded_files(git: Git, base: str, head: str, excluded: list[str]) -> list[str]:
+    kept = {change.path for change in diff.files(git, base, head, excluded)}
+    return [change.path for change in diff.files(git, base, head) if change.path not in kept]
 
 
 def write(data: Path, staged: Staged, changes: list[Change], meta: Meta, about: dict[str, Any]) -> None:

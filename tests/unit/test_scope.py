@@ -123,6 +123,11 @@ def test_only_the_news_count_for_the_size(change: PullRequest) -> None:
     reviewed = Identity(head, "main", change.base)
     meta, changes = bundle.measure(change.repo.bare, reviewed, ["go.sum"], 1, change.reviewed)
     assert (meta.status, meta.size, meta.count, meta.excluded) == (bundle.REVIEW, 1, 1, ("go.sum",))
+    # The data still names every excluded file of the whole change.
+    change.repo.commit({"b.txt": "newer\n"})
+    last = change.repo.git("rev-parse", "HEAD")
+    assert bundle.measure(change.repo.bare, Identity(last, "main", change.base), ["go.sum"], 9, head)[0].excluded == ()
+    assert bundle.excluded_files(change.repo.bare, change.base, last, ["go.sum"]) == ["go.sum"]
     # All lines of the pull request can still get a comment.
     assert [item.path for item in changes] == ["a.txt", "b.txt"]
     # A command for a version without news is a review all the same.

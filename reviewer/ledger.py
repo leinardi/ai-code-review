@@ -116,7 +116,7 @@ def after(current: Ledger | None, number: int, reviewed: Identity, answer: Answe
     entries = [_accounted(entry, accounts.get(entry.id)) for entry in current.entries] if current else []
     entries += [_entry(finding) for finding in shown]
     done = Ledger(number, reviewed, "", tuple(entries), current.note if current else 0)
-    return replace(done, result=verdict.of(answer, [entry.is_blocking for entry in done.open]))
+    return replace(done, result=verdict.of(answer, done.open))
 
 
 def _accounted(entry: Entry, account: Account | None) -> Entry:

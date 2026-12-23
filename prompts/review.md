@@ -65,7 +65,8 @@ is a common mistake. Never report an open or a withdrawn finding again as a new 
 <!-- end earlier -->
 <!-- if incremental -->
 Then review `since/` as new code, and nothing else. Do not look for problems in code that has not
-changed after the last round. If you come across a serious one there anyway, report it.
+changed after the last round. If you come across a serious one there anyway, report it. A `medium`
+one in such code is no reason for `request_changes`.
 
 <!-- end incremental -->
 1. Understand what the change is for, then read the new code in full.

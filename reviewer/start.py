@@ -78,16 +78,22 @@ class Plan:
 def is_reviewed(found: list[Note], wanted: Identity) -> bool:
     """Whether exactly this code needs no other review. A comment about an outdated one is none.
 
-    The ledger also has the versions in which a round found nothing new.
+    With a ledger, only the last version counts: after a push back to an older one, its findings and
+    their state are those of the version in between.
     """
     current = ledger.read(found)
-    if current and current.reviewed == wanted:
-        return True
-    return any(is_result_for(note, wanted) for note in found)
+    return (current is not None and current.reviewed == wanted) or unrecorded(found, wanted) is not None
 
 
-def is_result_for(note: Note, wanted: Identity) -> bool:
-    return note.kind == notes.RESULT and note.data.get("outcome") == REVIEWED and Identity.read(note.data) == wanted
+def unrecorded(found: list[Note], wanted: Identity) -> Note | None:
+    """A review of this code that the ledger, if there is one, does not have yet."""
+    current = ledger.read(found)
+    for note in found:
+        number = note.data.get("round")
+        is_newer = current is None or (isinstance(number, int) and number > current.round)
+        if note.kind == notes.RESULT and note.data.get("outcome") == REVIEWED and Identity.read(note.data) == wanted and is_newer:
+            return note
+    return None
 
 
 def plan(api: Api, repo: str, app: str, request: Request) -> Plan:

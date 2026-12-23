@@ -119,7 +119,7 @@ def _result(answer: Answer, earlier: Sequence[Entry]) -> str:
     listed = ", ".join(f"{count} {name}" for name, count in counts if count) or "none"
     hidden = len(answer.findings) - len(shown(answer))
     more = f" ({hidden} more nits not shown)" if hidden else ""
-    still_open = [entry.is_blocking for entry in earlier if entry.is_open]
+    still_open = [entry for entry in earlier if entry.is_open]
     if earlier:
         listed = f"{listed} new, {len(still_open)} of {len(earlier)} earlier ones still open"
     return f"**Would: {verdict.of(answer, still_open)}.** Findings: {listed}{more}. This version only comments, so nothing is approved or blocked."

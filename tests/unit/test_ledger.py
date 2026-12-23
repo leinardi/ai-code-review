@@ -194,7 +194,58 @@ def test_late_findings() -> None:
             answer = parse(raw, changes, since)
             assert answer.findings[0].is_late == is_late
             assert verdict.of(answer) == (late if is_late else verdict.CHANGES)
+            # Claude asks for a change because of it: that must not bring the rule down.
+            assert verdict.of(replace(answer, verdict="request_changes")) == (late if is_late else verdict.CHANGES)
             assert verdict.of(parse(raw, changes)) == verdict.CHANGES
+
+
+def test_late_finding_does_not_block_in_the_next_round_either() -> None:
+    github = FakeGitHub(pull())
+    review(github, A, CLEAN)
+    asked = Answer("Late.", "request_changes", (finding("late", "medium", is_late=True),))
+    review(github, B, asked, later(A))
+    assert known(github).result == verdict.NITS
+    still = Answer("Same.", "request_changes", (), (Account("r2.1", "open", "Still there."),))
+    review(github, C, still, later(B))
+    assert "**Would: approve with remarks.**" in github.reviews[2]["body"]
+    # Without any finding, nothing explains the request, so it counts.
+    assert verdict.of(replace(CLEAN, verdict="request_changes")) == verdict.CHANGES
+
+
+@pytest.mark.parametrize("other", [pull(head=B), pull(head=A, base="dev")])
+def test_going_back_to_an_older_version_is_a_new_round(other: dict[str, Any]) -> None:
+    github = FakeGitHub(pull(head=A))
+    context = publish.Context(github, REPO, APP, PUSH)
+    fixed = Answer("Fixed.", "approve", (), (Account("r1.1", "fixed", "Gone."),))
+    for state, answer in (
+        (pull(head=A), Answer("Bug.", "approve", (finding(),))),
+        (other, fixed),
+        (pull(head=A), Answer("Back.", "approve", (finding(),))),
+    ):
+        github.pulls[7] = state
+        plan = start.plan(github, REPO, APP, PUSH)
+        assert plan.status == start.RUN
+        publish.publish(context, publish.Job("success", plan, FULL, answer, ""))
+        assert start.plan(github, REPO, APP, PUSH).status == start.SKIP
+    assert len(github.reviews) == 3
+    assert [entry.id for entry in known(github).open] == ["r3.1"]
+    assert [item["content"] for item in github.reactions] == ["-1"]
+
+
+def test_result_for_older_code_still_counts_the_open_findings() -> None:
+    github = FakeGitHub(pull())
+    review(github, A, Answer("One.", "approve", (finding(),)))
+    github.pulls[7] = pull(head=B)
+    plan = start.plan(github, REPO, APP, PUSH)
+    github.pulls[7] = pull(head=C)
+    answer = replace(CLEAN, earlier=(Account("r1.1", "open", "Still there."),))
+    publish.publish(publish.Context(github, REPO, APP, PUSH), publish.Job("success", plan, later(A), answer, ""))
+    body = github.comments[-1]["body"]
+    assert "The pull request has changed since" in body
+    assert "**Would: request changes.**" in body
+    assert "r1.1" in body
+    # It is no round: the ledger is still about the first version.
+    assert (known(github).round, known(github).reviewed.head) == (1, A)
 
 
 def test_accounts() -> None:

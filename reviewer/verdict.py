@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Protocol
 
 from reviewer.contract import REQUEST_CHANGES, Answer, Finding
 
@@ -38,15 +39,27 @@ CHANGES = "request changes"
 REACTIONS = {CLEAN: "+1", NITS: "confused", CHANGES: "-1"}
 
 
+class Open(Protocol):
+    """An open finding of an earlier round, as the ledger has it."""
+
+    @property
+    def severity(self) -> str: ...
+    @property
+    def is_blocking(self) -> bool: ...
+
+
 def is_blocking(finding: Finding) -> bool:
     return finding.severity in (LATE_BLOCKING if finding.is_late else BLOCKING)
 
 
-def of(answer: Answer, still_open: Sequence[bool] = ()) -> str:
+def of(answer: Answer, still_open: Sequence[Open] = ()) -> str:
     """The stricter of the findings and Claude's own verdict, which alone cannot approve anything.
 
-    still_open has one value per open finding of an earlier round: whether it asks for a change.
+    Its request for changes does not count when a late finding explains it that must not block.
     """
-    if answer.verdict == REQUEST_CHANGES or any(still_open) or any(is_blocking(finding) for finding in answer.findings):
+    severities = [(finding.severity, is_blocking(finding)) for finding in answer.findings]
+    severities += [(entry.severity, entry.is_blocking) for entry in still_open]
+    is_explained = any(severity in BLOCKING and not blocks for severity, blocks in severities)
+    if any(blocks for _, blocks in severities) or (answer.verdict == REQUEST_CHANGES and not is_explained):
         return CHANGES
     return NITS if answer.findings or still_open else CLEAN

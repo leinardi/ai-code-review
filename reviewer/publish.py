@@ -219,22 +219,23 @@ def _unchanged(context: Context, meta: Meta, reviewed: Identity, found: list[Not
     return verdict.REACTIONS.get(current.result, reactions.KEEP)
 
 
-def _posted(result: Result, found: list[Note]) -> Note | None:
-    """The review an earlier run has already posted for this command, or for this code."""
-    if result.command:
-        return records.served(found).get(result.command)
-    return next((note for note in found if start_job.is_result_for(note, result.reviewed)), None)
+def _is_posted(context: Context, result: Result, found: list[Note]) -> bool:
+    """Whether an earlier run has already posted this review. Writes down what it did not get to."""
+    reviewed, command = result.reviewed, result.command
+    if not (command in records.served(found) if command else start_job.is_reviewed(found, reviewed)):
+        return False
+    note = start_job.unrecorded(found, reviewed)
+    number = note.data.get("round") if note else None
+    if note and isinstance(number, int) and note.data.get("command") == (command or None):
+        answer = ledger.numbered(result.answer, number)
+        ledger.save(context.api, context.pr, ledger.after(ledger.read(found), number, reviewed, answer, render.shown(answer)))
+    return True
 
 
 def _reviewed(context: Context, result: Result, found: list[Note]) -> str:
     """Posts the review, and returns the reaction to it."""
     reviewed, command, current = result.reviewed, result.command, ledger.read(found)
-    if posted := _posted(result, found):
-        number = posted.data.get("round")
-        if posted.data.get("outcome") == start_job.REVIEWED and isinstance(number, int) and number > (current.round if current else 0):
-            # That run ended before it wrote its findings down.
-            answer = ledger.numbered(result.answer, number)
-            ledger.save(context.api, context.pr, ledger.after(current, number, reviewed, answer, render.shown(answer)))
+    if _is_posted(context, result, found):
         return reactions.KEEP
     number = ledger.last_round(found) + 1
     answer = ledger.numbered(result.answer, number)
@@ -246,7 +247,8 @@ def _reviewed(context: Context, result: Result, found: list[Note]) -> str:
     if url is None:
         again = _ask_again(context, command, found)
         text = f"Review of commit `{reviewed.head}` against `{reviewed.base}`. The pull request has changed since.{again}"
-        url = _comment(context, f"{text}\n\n{result.body(inline=False)}", _data(OUTDATED, command, reviewed))
+        body = replace(result, earlier=earlier).body(inline=False)
+        url = _comment(context, f"{text}\n\n{body}", _data(OUTDATED, command, reviewed))
         _finish(context, found, command, url)
         return reactions.KEEP
     ledger.save(context.api, context.pr, now)

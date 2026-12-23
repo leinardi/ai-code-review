@@ -157,7 +157,9 @@ def run_bundle() -> int:
     if meta.status == bundle.REVIEW:
         data.mkdir()
         staged = staging.stage(git, reviewed.head, data / "head")
-        bundle.write(data, staged, changes, meta, bundle.description(api, pr))
+        # The list goes with the whole diff, also when the review is only about what is new.
+        left_out = bundle.excluded_files(git, reviewed.merge_base, reviewed.head, _excluded())
+        bundle.write(data, staged, changes, replace(meta, excluded=tuple(left_out)), bundle.description(api, pr))
         if current:
             wanted = {entry.id for entry in still_open}
             answers = threads.replies(api, threads.of(api, repo, pr, app), wanted) if wanted else {}
