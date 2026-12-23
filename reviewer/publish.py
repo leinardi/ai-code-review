@@ -201,7 +201,8 @@ def _moved(context: Context, command: int, found: list[Note]) -> None:
 
 def _not_reviewable(context: Context, plan: Plan, meta: Meta, found: list[Note]) -> None:
     """Says so once: automatic runs do not repeat it on every push."""
-    is_said = any(note.data.get("outcome") == meta.status for note in found if note.kind == notes.RESULT)
+    # A newer review hides the notice, and then it has to be said again.
+    is_said = any(note.data.get("outcome") == meta.status and not note.is_hidden for note in found if note.kind == notes.RESULT)
     if plan.command in records.served(found) or (is_said and not plan.command):
         return
     text = render.notice(meta, is_command=bool(plan.command))

@@ -173,6 +173,17 @@ def test_older_reviews_are_hidden_unless_they_wait_for_a_change() -> None:
     assert github.hidden == [second, first, github.reviews[2]["id"]]
 
 
+def test_size_notice_is_repeated_after_a_review_has_hidden_it() -> None:
+    github = FakeGitHub(pull())
+    large = Meta(bundle.TOO_LARGE, 5000, 4000, 9)
+    review(github, A, CLEAN, large)
+    review(github, B, CLEAN)
+    assert github.hidden == [github.comments[0]["id"]]
+    for head in (C, "d" * 40):
+        review(github, head, CLEAN, large)
+        assert ["Not reviewed" in item["body"] for item in github.comments] == [True, False, True]
+
+
 def test_minor_findings_of_a_later_round_start_no_conversation() -> None:
     answer = Answer("s", "approve", (finding("bug"), finding("small", "low")))
     assert len(render.comments(answer, FULL)) == 2
