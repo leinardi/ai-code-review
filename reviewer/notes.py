@@ -47,6 +47,7 @@ RESULT = "result"
 USAGE = "usage"
 LEDGER = "ledger"
 FINDING = "finding"
+QUEUED = "queued"
 
 _QUERY = """query($owner: String!, $name: String!, $pr: Int!, $size: Int!, $after: String) {
   repository(owner: $owner, name: $name) { pullRequest(number: $pr) { CONNECTION(first: $size, after: $after) {

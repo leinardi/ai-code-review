@@ -13,6 +13,9 @@ inputs:
   allowed-bots:
     description: Bots whose pull requests are reviewed, separated by commas. Empty for none.
     required: true
+  approve:
+    description: Whether approvals and the check are on (true or false).
+    required: true
 
 outputs:
   run:
@@ -33,6 +36,15 @@ outputs:
   app-slug:
     description: The App's name, which marks what it wrote.
     value: ${{ steps.app.outputs.app-slug }}
+  allowed-bots:
+    description: The bots whose events may reach Claude in this run.
+    value: ${{ steps.gate.outputs.allowed-bots }}
+  unshared:
+    description: The pull request whose check is to be looked at again, if any.
+    value: ${{ steps.gate.outputs.unshared }}
+  may-review:
+    description: Whether that may queue a new review (true or false).
+    value: ${{ steps.gate.outputs.may-review }}
 
 runs:
   using: composite
@@ -43,6 +55,7 @@ runs:
       with:
         client-id: ${{ inputs.app-client-id }}
         private-key: ${{ inputs.app-private-key }}
+        permission-checks: ${{ inputs.approve == 'true' && 'write' || '' }}
         permission-contents: read
         permission-issues: write
         permission-pull-requests: write
@@ -52,6 +65,7 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ steps.app.outputs.token }}
+        APPROVE: ${{ inputs.approve }}
         APP_SLUG: ${{ steps.app.outputs.app-slug }}
         ALLOWED_BOTS: ${{ inputs.allowed-bots }}
         RUN: ${{ github.action_path }}/../run.py

@@ -53,6 +53,7 @@ SECTION = re.compile(r"^<!-- if ([a-z]+) -->\n(.*?)^<!-- end \1 -->\n", re.MULTI
 FULL_PART = "full"
 INCREMENTAL_PART = "incremental"
 EARLIER_PART = "earlier"
+BASE_PART = "base"
 CHUNK = 40_000
 LONGEST_GUIDANCE = 40_000
 MOST_LISTED = 200
@@ -61,7 +62,9 @@ MOST_LISTED = 200
 @dataclass(frozen=True)
 class Meta:
     """What the published review says about its scope. since is the commit of the last round, if only
-    what came after it was reviewed.
+    what came after it was reviewed. is_complete is false when something is new that no round has
+    listed or looked at, in the target branch or in excluded files. has_new_base is true when this
+    round looks at what the target branch gained.
     """
 
     status: str
@@ -72,6 +75,8 @@ class Meta:
     model: str = ""
     effort: str = ""
     since: str = ""
+    is_complete: bool = True
+    has_new_base: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {**self.__dict__, "excluded": list(self.excluded[:MOST_LISTED])}
@@ -127,6 +132,11 @@ def write_earlier(data: Path, current: Ledger, replies: dict[str, list[dict[str,
     (data / "earlier.json").write_text(text, encoding="utf-8")
     if since is not None:
         _write_diff(data / "since", since)
+
+
+def write_base(data: Path, gained: list[Change]) -> None:
+    """Adds what the target branch gained since the last round."""
+    _write_diff(data / "base", gained)
 
 
 def _write_diff(folder: Path, changes: list[Change]) -> int:

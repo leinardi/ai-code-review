@@ -8,6 +8,13 @@ the review's concurrency group, so whoever is refused has cancelled nothing.
 - **`/review`** needs write access, also on drafts and forks. The gate answers with a comment that
   records the command, and only that record counts afterwards.
 
-Used by `review.yaml`; the inputs and outputs are described in [action.yaml](action.yaml). It is the
-only action besides `publish` that gets the App's key, and its token asks for contents read, issues
-write and pull-requests write.
+With `approve` on it also looks at what the event means for the check and for the App's approvals: it
+dismisses an approval that was for other code, and marks a commit that two open pull requests share.
+That happens for every event, whoever caused it, because it only takes something away. It also names
+the pull request that no longer shares its commit, for `reconcile`.
+
+A `/review` from the App itself counts only when `reconcile` queued it.
+
+Used by `review.yaml`; the inputs and outputs are described in [action.yaml](action.yaml). Only
+`gate`, `publish` and `reconcile` get the App's key. The token asks for contents read, issues write
+and pull-requests write, and with `approve` on for checks write.

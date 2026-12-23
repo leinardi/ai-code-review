@@ -35,6 +35,7 @@ from reviewer.identity import Identity
 from reviewer.ledger import Entry
 
 MOST_NITS = 5
+OFF = "approvals are switched off"
 # GitHub takes 65536 characters.
 LONGEST = 60_000
 LONGEST_LIST = 10_000
@@ -83,15 +84,18 @@ def _place(finding: Finding) -> str:
     return f"{text.code(f'{finding.path}:{finding.line}')}{old}"
 
 
-def body(answer: Answer, meta: Meta, reviewed: Identity, *, inline: bool, earlier: Sequence[Entry] = ()) -> str:
+def body(  # noqa: PLR0913
+    answer: Answer, meta: Meta, reviewed: Identity, *, inline: bool, earlier: Sequence[Entry] = (), remark: str = OFF
+) -> str:
     """The review's own text. Without inline comments, it holds every finding.
 
-    earlier has the findings that were open before this round, with what became of them.
+    earlier has the findings that were open before this round, with what became of them. remark says
+    why this is no formal verdict; empty when it is one.
     """
     found = shown(answer)
     apart = [finding for finding in found if not (inline and _is_inline(finding, meta))]
     head = f"### Review of {text.code(reviewed.head[:7])} against {text.code(reviewed.base)}"
-    start = [head, text.clean(answer.summary), _result(answer, earlier)]
+    start = [head, text.clean(answer.summary), _result(answer, earlier, remark)]
     if earlier:
         start.append("\n".join(["#### Earlier findings", "", *(f"- {ledger.line(entry)}" for entry in earlier)]))
     title = "#### Not shown on the diff" if inline else "#### Findings"
@@ -114,7 +118,7 @@ def _apart(title: str, findings: list[Finding], count: int) -> list[str]:
     return [title, *(f"{_place(finding)}\n\n{_finding(finding)}" for finding in findings[:count]), *more]
 
 
-def _result(answer: Answer, earlier: Sequence[Entry]) -> str:
+def _result(answer: Answer, earlier: Sequence[Entry], remark: str) -> str:
     counts = [(name, sum(finding.severity == name for finding in answer.findings)) for name in ICONS]
     listed = ", ".join(f"{count} {name}" for name, count in counts if count) or "none"
     hidden = len(answer.findings) - len(shown(answer))
@@ -122,13 +126,16 @@ def _result(answer: Answer, earlier: Sequence[Entry]) -> str:
     still_open = [entry for entry in earlier if entry.is_open]
     if earlier:
         listed = f"{listed} new, {len(still_open)} of {len(earlier)} earlier ones still open"
-    return f"**Would: {verdict.of(answer, still_open)}.** Findings: {listed}{more}. This version only comments, so nothing is approved or blocked."
+    word, end = ("Would", f" This is only a comment: {remark}.") if remark else ("Result", "")
+    return f"**{word}: {verdict.of(answer, still_open)}.** Findings: {listed}{more}.{end}"
 
 
 def _scope(meta: Meta) -> str:
     files = "1 file" if meta.count == 1 else f"{meta.count} files"
     lines = "1 changed line" if meta.size == 1 else f"{meta.size} changed lines"
     kind = f"New since {text.code(meta.since[:7])}" if meta.since else "Full review"
+    if meta.has_new_base:
+        kind += " and in the target branch"
     scope = f"{kind}: {files}, {lines}, {text.line(meta.model)}, effort {meta.effort}."
     return f"<sub>{scope}</sub>" + (f"\n\n{_excluded(meta)}" if meta.excluded else "")
 

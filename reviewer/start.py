@@ -31,7 +31,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from reviewer import gate, identity, ledger, notes, records
+from reviewer import approval, gate, identity, ledger, notes, records, verdict
 from reviewer.command import Options
 from reviewer.github import Api
 from reviewer.identity import Identity
@@ -75,14 +75,14 @@ class Plan:
         return cls(data["status"], data["reason"], reviewed, data["command"], Options(**data["options"]))
 
 
-def is_reviewed(found: list[Note], wanted: Identity) -> bool:
+def is_reviewed(found: list[Note], wanted: Identity, *, approve: bool = False) -> bool:
     """Whether exactly this code needs no other review. A comment about an outdated one is none.
 
     With a ledger, only the last version counts: after a push back to an older one, its findings and
     their state are those of the version in between.
     """
     current = ledger.read(found)
-    return (current is not None and current.reviewed == wanted) or unrecorded(found, wanted) is not None
+    return (current is not None and current.last(approve=approve) == wanted) or unrecorded(found, wanted) is not None
 
 
 def unrecorded(found: list[Note], wanted: Identity) -> Note | None:
@@ -96,7 +96,7 @@ def unrecorded(found: list[Note], wanted: Identity) -> Note | None:
     return None
 
 
-def plan(api: Api, repo: str, app: str, request: Request) -> Plan:
+def plan(api: Api, repo: str, app: str, request: Request, *, approve: bool = False) -> Plan:
     pull = api.get(f"pulls/{request.pr}")
     if pull["state"] != "open":
         return Plan(SKIP, "the pull request is not open any more")
@@ -109,19 +109,24 @@ def plan(api: Api, repo: str, app: str, request: Request) -> Plan:
     now = identity.of(api, pull)
     if waiting:
         return Plan(RUN, "/review", now, waiting.command, waiting.options)
-    if reason := _nothing_to_do(request, pull, found, now):
-        return Plan(SKIP, reason)
+    # A late command that another run has served is no reason to stop: this run may just have
+    # cancelled the review of a newer push, and then has to do it itself.
+    is_draft = request.trigger == gate.AUTO and pull["draft"] and request.action != "opened"
+    if is_draft or (is_reviewed(found, now, approve=approve) and not (approve and _lacks_approval(api, repo, app, pull, found))):
+        return Plan(SKIP, "the pull request is a draft again" if is_draft else "this code is already reviewed")
     return Plan(RUN, "automatic review", now)
 
 
-def _nothing_to_do(request: Request, pull: dict[str, Any], found: list[Note], now: Identity) -> str | None:
-    # A late command that another run has served is no reason to stop: this run may just have
-    # cancelled the review of a newer push, and then has to do it itself.
-    if request.trigger == gate.AUTO and pull["draft"] and request.action != "opened":
-        return "the pull request is a draft again"
-    if is_reviewed(found, now):
-        return "this code is already reviewed"
-    return None
+def _lacks_approval(api: Api, repo: str, app: str, pull: dict[str, Any], found: list[Note]) -> bool:
+    """Whether the last review still counts, and only its approval is gone.
+
+    That happens when a pull request goes to another branch and back. The run then has nothing to show
+    Claude, and publish gives the approval again if the rules allow it.
+    """
+    current = ledger.read(found)
+    if current is None or current.checked is None or current.result == verdict.CHANGES or pull["user"]["type"] == "Bot":
+        return False
+    return not approval.is_approved(api, repo, pull["number"], app, current.checked)
 
 
 def _fork(api: Api, pull: dict[str, Any], waiting: records.Record | None, target: str) -> Plan:

@@ -35,7 +35,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from reviewer import bundle, contract, diff, gate, leaks, ledger, notes, publish, reactions, rounds, session, staging, start, threads
+from reviewer import bundle, checks, contract, diff, gate, leaks, ledger, notes, publish, reactions, rounds, session, staging, start, threads
 from reviewer.bundle import Meta
 from reviewer.contract import Answer, InvalidAnswer
 from reviewer.diff import Change, Git
@@ -74,6 +74,10 @@ def _optional(name: str) -> dict[str, Any] | None:
     return data
 
 
+def _is_approving() -> bool:
+    return os.environ.get("APPROVE") == "true"
+
+
 def _request() -> Request:
     return Request(**json.loads(os.environ["REQUEST"]))
 
@@ -81,17 +85,26 @@ def _request() -> Request:
 def run_gate() -> int:
     settings = gate.Settings(os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], gate.bot_names(os.environ["ALLOWED_BOTS"]))
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-    decision = gate.decide(_api(), settings, os.environ["GITHUB_EVENT_NAME"], event)
+    api, name = _api(), os.environ["GITHUB_EVENT_NAME"]
+    unshared = 0
+    if _is_approving() and name in gate.PULL_EVENTS:
+        # Whoever caused the event: this only takes a check or an approval away.
+        unshared = checks.after_event(api, settings.repo, settings.app, event)
+    decision = gate.decide(api, settings, name, event)
     print(f"{'Review' if decision.run else 'No review'}: {decision.reason}")
     if decision.run:
-        reactions.start(_api(), decision.pr)
+        reactions.start(api, decision.pr)
     request = {name: getattr(decision, name) for name in ("trigger", "action", "pr", "command", "target")}
     _output(run=decision.run, group=decision.group, fork=bool(decision.target), pr=decision.pr, request=request)
+    # claude-code-action has a check of its own, and the App may start only what it queued itself.
+    bots = [os.environ["ALLOWED_BOTS"], settings.app if decision.is_own else ""]
+    _output(allowed_bots=",".join(name for name in bots if name.strip()))
+    _output(unshared=unshared or "", may_review=bool(unshared) and gate.may_start(api, settings, event["sender"]))
     return 0
 
 
 def run_start() -> int:
-    plan = start.plan(_api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], _request())
+    plan = start.plan(_api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], _request(), approve=_is_approving())
     print(f"{plan.status}: {plan.reason}. {plan.identity or ''} Options: {plan.options}")
     _output(status=plan.status, plan=plan.as_dict())
     return 0
@@ -126,32 +139,60 @@ def _news(git: Git, plan: Plan, since: str) -> list[Change] | None:
     return diff.read(git, since, _identity(plan).head, _excluded()) if since else None
 
 
+def _url() -> str:
+    return f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
+
+
+def _compared(git: Git, before: Identity | None, reviewed: Identity) -> tuple[str | None, bool, bool]:
+    """The last version to compare with, whether something is new, and whether the target branch is."""
+    last = rounds.last_version(git, _url(), os.environ["GH_TOKEN"], before, reviewed)
+    if last is None or before is None:
+        return None, False, False
+    if not _is_approving():
+        return last, bool(diff.files(git, last, reviewed.head, _excluded())), False
+    # An approval counts only for a look at the new state of the target branch too: that can break the
+    # change. And it is given again only when nothing at all is new, not even an excluded file.
+    has_new_base = before.merge_base != reviewed.merge_base
+    if has_new_base and diff.size(git, before.merge_base, reviewed.merge_base, _excluded()) > int(os.environ["MAX_CHANGED_LINES"]):
+        return None, False, False
+    return last, bool(diff.files(git, last, reviewed.head)), has_new_base
+
+
 def run_bundle() -> int:
     plan, work = _plan(), _work()
     reviewed = _identity(plan)
     work.mkdir(parents=True)
     git = Git(work / "objects.git")
     git.create()
-    url, token = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}", os.environ["GH_TOKEN"]
-    git.fetch(url, token, reviewed.head, reviewed.merge_base)
+
+    git.fetch(_url(), os.environ["GH_TOKEN"], reviewed.head, reviewed.merge_base)
     api, repo, app, pr = _api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], _request().pr
     current = ledger.read(notes.load(api, repo, pr, app))
-    last = rounds.last_version(git, url, token, current, reviewed)
-    news = diff.files(git, last, reviewed.head, _excluded()) if last else []
-    scope = rounds.scope(plan, current, is_comparable=last is not None, has_news=bool(news))
-    print(f"Scope: {scope}, after round {current.round if current else 0}")
-    before = current.reviewed.head if current else ""
+    before = current.last(approve=_is_approving()) if current else None
+    last, news, has_new_base = _compared(git, before, reviewed)
+
+    scope = rounds.scope(plan, current, is_comparable=last is not None, has_news=news or has_new_base)
+    print(f"Scope: {scope}{', with a new state of the target branch' if has_new_base else ''}, after round {current.round if current else 0}")
+    seen = before.head if before else ""
     if scope == rounds.UNCHANGED:
-        _output(status=bundle.UNCHANGED, meta=Meta(bundle.UNCHANGED, 0, 0, since=before).as_dict())
+        is_identical = last is not None and not diff.files(git, last, reviewed.head)
+        _output(status=bundle.UNCHANGED, meta=Meta(bundle.UNCHANGED, 0, 0, since=seen, is_complete=is_identical).as_dict())
         return 0
     since = last if last and scope == rounds.INCREMENTAL else ""
     still_open = current.open if current else []
+    has_new_base = has_new_base and bool(since)
     # For check-answer. Outside the data folder, so Claude cannot read it.
-    (work / "round.json").write_text(json.dumps({"since": since, "known": [entry.id for entry in still_open]}), encoding="utf-8")
+    state = {"since": since, "known": [entry.id for entry in still_open], "is_all_new": has_new_base}
+    (work / "round.json").write_text(json.dumps(state), encoding="utf-8")
     meta, changes = _measured(git, plan, since)
     tier = plan.options.tier or ("weak" if since else "strong")
     model = os.environ["LATE_MODEL"] if tier == "weak" else os.environ["MODEL"]
-    meta = replace(meta, model=model, effort=plan.options.effort or os.environ["EFFORT"], since=before if since else "")
+    meta = replace(meta, model=model, effort=plan.options.effort or os.environ["EFFORT"], since=seen if since else "")
+    # Without approvals, this round only follows the last one, which may have skipped something.
+    seen_all = current.checked if current and current.checked == current.reviewed else None
+    is_gapless = seen_all is not None and seen_all.merge_base == reviewed.merge_base
+
+    meta = replace(meta, is_complete=not since or _is_approving() or is_gapless, has_new_base=has_new_base)
     print(f"{meta.status}: {meta.count} files, {meta.size} changed lines, {len(meta.excluded)} files excluded")
     data = work / "data"
     if meta.status == bundle.REVIEW:
@@ -165,6 +206,9 @@ def run_bundle() -> int:
             answers = threads.replies(api, threads.of(api, repo, pr, app), wanted) if wanted else {}
             bundle.write_earlier(data, current, answers, _news(git, plan, since))
         parts = {bundle.INCREMENTAL_PART if since else bundle.FULL_PART, *([bundle.EARLIER_PART] if current else [])}
+        if before and has_new_base:
+            bundle.write_base(data, diff.read(git, before.merge_base, reviewed.merge_base, _excluded()))
+            parts.add(bundle.BASE_PART)
         template = (Path(__file__).resolve().parent.parent / "prompts/review.md").read_text(encoding="utf-8")
         rules = bundle.guidance(Path.cwd(), os.environ["GUIDANCE_FILE"])
         print(f"Review rules: {len(rules)} characters from {os.environ['GUIDANCE_FILE'] or 'no file'}")
@@ -180,7 +224,9 @@ def run_check_answer() -> int:
     state = json.loads((_work() / "round.json").read_text(encoding="utf-8"))
     _, changes = _measured(git, plan, state["since"])
     try:
-        answer = contract.parse(raw, changes, _news(git, plan, state["since"]), state["known"])
+        # With a new state of the target branch, a problem in old code can be a new one.
+        news = None if state["is_all_new"] else _news(git, plan, state["since"])
+        answer = contract.parse(raw, changes, news, state["known"])
     except InvalidAnswer as error:
         print(f"::error::Claude's answer cannot be used: {error}")
         return 1
@@ -226,7 +272,7 @@ def run_check_session() -> int:
 
 def run_publish() -> int:
     stop = os.environ.get("STOP_AFTER_POST") == "true"
-    context = publish.Context(_api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], _request(), stop)
+    context = publish.Context(_api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], _request(), stop, _is_approving())
     plan, meta, answer = _optional("PLAN"), _optional("META"), _optional("ANSWER")
     resets = os.environ["LIMIT_RESETS"]
     job = publish.Job(
@@ -248,6 +294,13 @@ def run_publish() -> int:
     return 0 if is_done else 1
 
 
+def run_reconcile() -> int:
+    """For a pull request that shared its check with another one, which is gone."""
+    context = publish.Context(_api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], Request(gate.AUTO, "", int(os.environ["PR"]), 0, ""))
+    publish.reconcile(context, may_review=os.environ["MAY_REVIEW"] == "true")
+    return 0
+
+
 def run_resolve() -> int:
     wanted = json.loads(os.environ["THREADS"])
     done = threads.resolve(_api(), os.environ["GITHUB_REPOSITORY"], int(os.environ["PR"]), os.environ["APP_SLUG"], wanted)
@@ -263,6 +316,7 @@ COMMANDS: dict[str, Callable[[], int]] = {
     "explain-failure": run_explain_failure,
     "check-session": run_check_session,
     "publish": run_publish,
+    "reconcile": run_reconcile,
     "resolve": run_resolve,
 }
 

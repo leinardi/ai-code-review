@@ -28,17 +28,26 @@ Under **Repository permissions**, set these and leave everything else at "No acc
 | Contents | Read-only | Read code. It stays read-only, see below |
 | Issues | Read and write | The reaction on the pull request |
 | Pull requests | Read and write | Reviews, inline comments, the findings record |
+| Checks | Read and write | The check `ai-code-review (<branch>)`, with `approve` on |
 | Metadata | Read-only | Mandatory, GitHub selects it |
 
 Set no organization or account permissions. Under **Where can this GitHub App be installed?** choose
 **Only on this account**, then click **Create GitHub App**.
 
+A permission added later has to be accepted on each installation, under
+<https://github.com/settings/installations>, before a token can ask for it.
+
+A ruleset names the App by its **App ID**, a number on the App's page. It is not the client ID.
+
 ### No contents: write
 
 GitHub refuses to resolve a review thread without it, as the
 [sandbox tests](brainstorm.md#test-results) showed. That is no reason to give it to the App, whose
-key would then be able to push code. The optional `resolve.yaml` workflow uses the repository's own
-short-lived `GITHUB_TOKEN` for it instead.
+key would then be able to push code, and to approve and merge a stranger's pull request. The
+optional `resolve.yaml` workflow uses the repository's own short-lived `GITHUB_TOKEN` for it instead.
+
+It has a price: GitHub does not count the App's approval towards the approvals a ruleset requires. The
+required check does that job, see [Approvals](../../README.md#approvals).
 
 ## 2. Create the private key
 

@@ -37,15 +37,14 @@ INCREMENTAL = "incremental"
 UNCHANGED = "unchanged"
 
 
-def last_version(git: Git, url: str, token: str, current: Ledger | None, reviewed: Identity) -> str | None:
+def last_version(git: Git, url: str, token: str, before: Identity | None, reviewed: Identity) -> str | None:
     """The tree of the version the last round has seen, moved to today's merge base.
 
     None when there is none to compare with: a first round, another base branch, a commit GitHub no
     longer has, or a rebase over changes in the same place. The review is then full.
     """
-    if current is None or current.reviewed.base != reviewed.base:
+    if before is None or before.base != reviewed.base:
         return None
-    before = current.reviewed
     try:
         git.fetch(url, token, before.head, before.merge_base)
     except subprocess.CalledProcessError:

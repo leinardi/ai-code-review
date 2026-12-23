@@ -1,7 +1,7 @@
 # AI code review action: brainstorm
 
-Status: brainstorm finished, with the main decisions recorded below. Reviews run in rounds and are
-posted as comments so far, see [wiring.md](wiring.md); approvals come next. Last updated 2026-12-23.
+Status: brainstorm finished, with the main decisions recorded below. Reviews run in rounds, and
+approvals are opt-in, see [wiring.md](wiring.md). Last updated 2026-12-23.
 
 ## Goal
 
@@ -250,7 +250,7 @@ Tested on 2026-12-23 in `leinardi/ai-code-review-sandbox`, a public repository m
 | Do fork pull requests stay out of automatic reviews? | Yes: the job is skipped when the head repository is not the base one. The check is essential, because a `pull_request_target` run for a fork does get the App key and a writable token |
 | Can the App hide its own older reviews? | Yes, with `contents: read` |
 | Can the App resolve a review thread? | Only with `contents: write`. With `contents: read` GitHub refuses |
-| Does the App's approval satisfy the standard ruleset? | Yes, with `contents: read`, on a pull request opened by the only code owner in `CODEOWNERS`. Dismissing the approval blocks the merge again |
+| Does the App's approval satisfy the standard ruleset? | Only while the App itself has `contents: write`, even if the token asks for less. With the App at `contents: read`, the approval does not count. With no required approval, the review from code owners still on and the App's check required, the code owner's own pull request can be merged once the check is green, and a bot's needs the code owner |
 | Does GitHub report who last edited a comment? | Yes. When a person edits the App's comment, the author stays the App and the editor becomes that person |
 
 The App still stays at `contents: read`: an optional workflow resolves threads with the repository's

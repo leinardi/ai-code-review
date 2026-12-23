@@ -70,13 +70,23 @@ class Entry:
 
 @dataclass(frozen=True)
 class Ledger:
-    """round is the last one, and reviewed the newest code that needs no other review."""
+    """round is the last one, and reviewed the newest code that needs no other review.
+
+    checked is the version that result and entries are about, looked at together with the state of the
+    target branch. It stays behind when something was skipped, and only it can carry an approval. None
+    when a round has built on a skipped version: with approvals, the next review is then full.
+    """
 
     round: int
     reviewed: Identity
     result: str
     entries: tuple[Entry, ...] = ()
     note: int = 0
+    checked: Identity | None = None
+
+    def last(self, *, approve: bool) -> Identity | None:
+        """The version to compare a new one with."""
+        return self.checked if approve else self.reviewed
 
     @property
     def open(self) -> list[Entry]:
@@ -94,8 +104,9 @@ def _read(note: Note) -> Ledger | None:
     reviewed = Identity.read(data)
     try:
         entries = tuple(Entry(**item) for item in data["entries"])
-        return Ledger(int(data["round"]), reviewed, str(data["result"]), entries, note.id) if reviewed else None
-    except (KeyError, TypeError, ValueError):
+        checked = Identity.read(data.get("checked") or {})
+        return Ledger(int(data["round"]), reviewed, str(data["result"]), entries, note.id, checked) if reviewed else None
+    except (AttributeError, KeyError, TypeError, ValueError):
         return None
 
 
@@ -110,13 +121,24 @@ def numbered(answer: Answer, number: int) -> Answer:
     return replace(answer, findings=tuple(replace(finding, id=f"r{number}.{index}") for index, finding in enumerate(answer.findings, 1)))
 
 
-def after(current: Ledger | None, number: int, reviewed: Identity, answer: Answer, shown: list[Finding]) -> Ledger:
+@dataclass(frozen=True)
+class Round:
+    """A review that goes into the ledger. is_complete: it knew everything the target branch gained."""
+
+    number: int
+    reviewed: Identity
+    is_complete: bool = True
+
+
+def after(current: Ledger | None, done: Round, answer: Answer, shown: list[Finding]) -> Ledger:
     """The ledger after a review. An open finding the answer does not account for stays open."""
     accounts = {account.id: account for account in answer.earlier}
     entries = [_accounted(entry, accounts.get(entry.id)) for entry in current.entries] if current else []
     entries += [_entry(finding) for finding in shown]
-    done = Ledger(number, reviewed, "", tuple(entries), current.note if current else 0)
-    return replace(done, result=verdict.of(answer, done.open))
+    # Never the older version: the result is not about that one any more.
+    checked = done.reviewed if done.is_complete else None
+    new = Ledger(done.number, done.reviewed, "", tuple(entries), current.note if current else 0, checked)
+    return replace(new, result=verdict.of(answer, new.open))
 
 
 def _accounted(entry: Entry, account: Account | None) -> Entry:
@@ -155,6 +177,7 @@ def _fitting(ledger: Ledger) -> str | None:
 
 def _body(ledger: Ledger) -> str:
     data = {"kind": notes.LEDGER, "round": ledger.round, "result": ledger.result, **ledger.reviewed.as_dict()}
+    data["checked"] = ledger.checked.as_dict() if ledger.checked else None
     hidden = notes.hide({**data, "entries": [asdict(entry) for entry in ledger.entries]})
     lines = [f"- {line(entry)}" for entry in ledger.entries] or ["None so far."]
     head = f"**Findings after round {ledger.round}**, up to commit {text.code(ledger.reviewed.head[:7])}"

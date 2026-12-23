@@ -24,6 +24,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import time
 import urllib.error
@@ -59,6 +60,7 @@ class Api(Protocol):
     def get(self, path: str) -> Any: ...
     def post(self, path: str, body: dict[str, Any]) -> Any: ...
     def patch(self, path: str, body: dict[str, Any]) -> Any: ...
+    def put(self, path: str, body: dict[str, Any]) -> Any: ...
     def delete(self, path: str) -> Any: ...
     def graphql(self, query: str, variables: dict[str, Any]) -> Any: ...
 
@@ -80,6 +82,9 @@ class GitHub:
 
     def patch(self, path: str, body: dict[str, Any]) -> Any:
         return self._call("PATCH", self._url(path), body, attempts=ATTEMPTS)
+
+    def put(self, path: str, body: dict[str, Any]) -> Any:
+        return self._call("PUT", self._url(path), body, attempts=ATTEMPTS)
 
     def delete(self, path: str) -> Any:
         return self._call("DELETE", self._url(path), None, attempts=ATTEMPTS)
@@ -118,6 +123,18 @@ class GitHub:
         except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
             raise GitHubError(0, type(error).__name__) from None
         return json.loads(raw) if raw else None
+
+
+def get_all(api: Api, path: str) -> list[Any]:
+    """Every item of a list that GitHub gives in pages."""
+    found: list[Any] = []
+    join = "&" if "?" in path else "?"
+    for page in itertools.count(1):
+        items = api.get(f"{path}{join}per_page={PAGE}&page={page}")
+        found += items
+        if len(items) < PAGE:
+            break
+    return found
 
 
 def _message(raw: bytes) -> str:

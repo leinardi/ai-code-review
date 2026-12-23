@@ -4,7 +4,8 @@ name: AI review
 # On a public repository an Actions policy must allow pull_request_target for this file.
 on:
   pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review, edited]
+    # closed is for approvals only.
+    types: [opened, reopened, synchronize, ready_for_review, edited, closed]
   issue_comment:
     types: [created]
 
@@ -24,6 +25,8 @@ jobs:
     uses: leinardi/ai-code-review/.github/workflows/review.yaml@<commit>
     with:
       app-client-id: ${{ vars.REVIEW_APP_CLIENT_ID }}
+      # Lets the App approve and request changes. The target branch needs the rules in the README first.
+      # approve: true
     secrets:
       app-private-key: ${{ secrets.REVIEW_APP_PRIVATE_KEY }}
       claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
