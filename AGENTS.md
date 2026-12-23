@@ -20,8 +20,9 @@ make help                # lists every target
 ```
 
 Before calling a change done, run `make check`: checkmake, actionlint, markdownlint, shellcheck,
-prettier and yamllint. In CI, `ci-result` is the one required check: it needs `pre-commit-all` and
-`conventional-commits` (`ci.yaml`); the reviewdog jobs only annotate pull requests.
+prettier, the license headers and yamllint. In CI, `ci-result` is the one required check: it needs
+`pre-commit-all` and `conventional-commits` (`ci.yaml`); the reviewdog jobs only annotate pull
+requests.
 
 The Makefile pulls shared snippets from `leinardi/make-common@v1` into `.mk/` on first run. Project
 targets live in the local `.mk/*.mk` files listed in `MK_LOCAL_FILES`, never as recipes in the

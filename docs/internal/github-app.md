@@ -64,7 +64,15 @@ of the things to test. The Claude token is not needed for these tests.
 
 Then move the `.pem` file to your password manager and delete the download.
 
-## After the tests
+## Before real use
 
-Generate a new key for real use and delete the first one, so the key used in the public sandbox is
-never the one that protects other repositories.
+A private key belongs to the App, not to a repository: whoever holds it can act on every repository
+the App is installed on. A leak from one repository exposes them all, and a new key does not change
+that. The sandbox therefore must not share an App with real repositories:
+
+1. Register a second App for the sandbox, such as `leinardi-ai-code-review-test`, with the same
+   settings, and install it on `ai-code-review-sandbox` only.
+2. Replace the sandbox's `REVIEW_APP_CLIENT_ID` and `REVIEW_APP_PRIVATE_KEY` with the second App's.
+3. Uninstall `leinardi-ai-code-review` from the sandbox, generate a new key for it and delete the
+   old one.
+4. Install it only on the repositories that use the action, never on all of them.

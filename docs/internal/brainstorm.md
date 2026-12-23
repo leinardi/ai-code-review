@@ -65,8 +65,11 @@ the multi-round problem. The parts that apply here:
 The state between rounds lives in a hidden block of one pull request comment: the last reviewed
 commit, a fingerprint of the diff, and every finding with a stable ID and a status (open, fixed or
 withdrawn). IDs do not depend on line numbers, so a finding is not reported twice when the code
-moves. The ledger is trusted only when the action's own account wrote the comment. It stays simple:
-a record, not a rule engine.
+moves.
+
+The ledger is trusted only when the action's own account both wrote the comment and last edited it:
+anyone with write access can edit the comment, and its author does not change. A ledger that fails
+this check is ignored, and the review is full. It stays simple: a record, not a rule engine.
 
 #### Replies to findings
 
@@ -132,8 +135,9 @@ model, effort. Only people with write access can use it. Possible syntax, not de
 - On a pull request written by a bot, the review is always a plain comment, never an approval or a
   request for changes. Release notes are written by the dependency's maintainers, so they must not
   be able to trigger an approval.
-- Runs triggered by Dependabot see only Dependabot secrets, so the Claude token has to be stored
-  there too.
+- GitHub gives `pull_request` runs triggered by Dependabot only the Dependabot secrets. If the same
+  holds for `pull_request_target` (see [To test first](#to-test-first)), the Claude token and the
+  App's private key both have to be stored there too.
 
 ### Related repositories
 
@@ -208,7 +212,8 @@ Checked on 2026-12-23 against the official documentation and the action's source
    no repository setting, and can read private related repositories.
 2. **Fork pull requests** are reviewed only through a manual command from someone with write access.
 3. **Skipped pushes.** The last verdict is posted again on the new commit, without calling Claude,
-   so a ruleset that dismisses approvals on push does not leave the pull request stuck.
+   so a ruleset that dismisses approvals on push does not leave the pull request stuck. It is taken
+   only from a ledger that passes the trust check; otherwise the review runs in full.
 4. **Rebase with real changes.** Only the difference between the old and new versions of the pull
    request's diff is reviewed. If it cannot be worked out, the review is full.
 5. **Private related repositories on a public pull request** are refused by default, with a log
@@ -231,6 +236,8 @@ Checked on 2026-12-23 against the official documentation and the action's source
 - That fork pull requests stay excluded from automatic reviews, because this trigger does give them
   secrets.
 - That the App's token can hide its own older reviews.
+- That GitHub reports who last edited a comment, so that a ledger changed by someone else is
+  rejected.
 - Whether resolving a review thread needs the App to have `contents: write`, as several projects
   report. If so, only the step that resolves threads gets that permission.
 - That the App's approval satisfies the standard ruleset: one approval, code owner review, and
