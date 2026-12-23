@@ -32,7 +32,7 @@ from fakes import APP, FORK, REPO, FakeGitHub, pull
 from reviewer import bundle, notes, publish, reactions, records, start
 from reviewer.bundle import Meta
 from reviewer.command import Options
-from reviewer.contract import Answer, Finding
+from reviewer.contract import Account, Answer, Finding
 from reviewer.start import Plan, Request
 
 A, B = "a" * 40, "b" * 40
@@ -84,7 +84,7 @@ def test_automatic_review_takes_the_newest_commit_and_runs_once() -> None:
     # A second publish of the same review, as two jobs that both started before either posted.
     assert end(github, plan)
     assert len(github.reviews) == 1
-    assert github.comments == []
+    assert len(github.comments) == 1
 
 
 @pytest.mark.parametrize("change", ["base", "merge base", "head"])
@@ -115,7 +115,7 @@ def test_inline_comments_github_refuses_go_into_the_text() -> None:
     end(github, begin(github))
     assert github.inline == []
     assert "a.py:3`" in github.reviews[0]["body"]
-    assert github.comments == []
+    assert len(github.reviews) == 1
 
 
 def test_size_notice_is_said_once_but_always_answers_a_command() -> None:
@@ -162,7 +162,7 @@ def test_reaction_shows_the_newest_result() -> None:
     reactions.start(github, 7)
     end(github, begin(github), result="cancelled")
     assert own() == ["-1", "eyes"]
-    end(github, begin(github), answer=Answer("Fine.", "approve", ()))
+    end(github, begin(github), answer=Answer("Fine.", "approve", (), (Account("r1.1", "fixed", "Gone."),)))
     assert own() == ["+1"]
     assert len(github.reactions) == 2
 

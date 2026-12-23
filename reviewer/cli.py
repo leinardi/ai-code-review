@@ -35,11 +35,12 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from reviewer import bundle, contract, gate, leaks, publish, reactions, session, staging, start, threads
+from reviewer import bundle, contract, diff, gate, leaks, ledger, notes, publish, reactions, rounds, session, staging, start, threads
 from reviewer.bundle import Meta
 from reviewer.contract import Answer, InvalidAnswer
 from reviewer.diff import Change, Git
 from reviewer.github import GitHub, GitHubError
+from reviewer.identity import Identity
 from reviewer.start import Plan, Request
 
 FALLBACK_API = "https://api.github.com"
@@ -105,34 +106,69 @@ def _plan() -> Plan:
     return Plan.read(json.loads(os.environ["PLAN"]))
 
 
-def _measured(git: Git, plan: Plan) -> tuple[Meta, list[Change]]:
+def _measured(git: Git, plan: Plan, since: str) -> tuple[Meta, list[Change]]:
     limit = int(os.environ["MAX_CHANGED_LINES"]) * (bundle.COMMAND_FACTOR if plan.command else 1)
+    return bundle.measure(git, _identity(plan), _excluded(), limit, since)
+
+
+def _identity(plan: Plan) -> Identity:
     if plan.identity is None:
         raise ValueError("a review without an identity")
-    return bundle.measure(git, plan.identity, bundle.patterns(os.environ["EXCLUDE"]), limit)
+    return plan.identity
+
+
+def _excluded() -> list[str]:
+    return bundle.patterns(os.environ["EXCLUDE"])
+
+
+def _news(git: Git, plan: Plan, since: str) -> list[Change] | None:
+    """What changed after the last round, or None in a full review."""
+    return diff.read(git, since, _identity(plan).head, _excluded()) if since else None
 
 
 def run_bundle() -> int:
     plan, work = _plan(), _work()
-    if plan.identity is None:
-        raise ValueError("a review without an identity")
+    reviewed = _identity(plan)
     work.mkdir(parents=True)
     git = Git(work / "objects.git")
-    url = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
-    git.fetch(url, os.environ["GH_TOKEN"], plan.identity.head, plan.identity.merge_base)
-    meta, changes = _measured(git, plan)
-    model = os.environ["LATE_MODEL"] if plan.options.tier == "weak" else os.environ["MODEL"]
-    meta = replace(meta, model=model, effort=plan.options.effort or os.environ["EFFORT"])
+    git.create()
+    url, token = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}", os.environ["GH_TOKEN"]
+    git.fetch(url, token, reviewed.head, reviewed.merge_base)
+    api, repo, app, pr = _api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], _request().pr
+    current = ledger.read(notes.load(api, repo, pr, app))
+    last = rounds.last_version(git, url, token, current, reviewed)
+    news = diff.files(git, last, reviewed.head, _excluded()) if last else []
+    scope = rounds.scope(plan, current, is_comparable=last is not None, has_news=bool(news))
+    print(f"Scope: {scope}, after round {current.round if current else 0}")
+    before = current.reviewed.head if current else ""
+    if scope == rounds.UNCHANGED:
+        _output(status=bundle.UNCHANGED, meta=Meta(bundle.UNCHANGED, 0, 0, since=before).as_dict())
+        return 0
+    since = last if last and scope == rounds.INCREMENTAL else ""
+    still_open = current.open if current else []
+    # For check-answer. Outside the data folder, so Claude cannot read it.
+    (work / "round.json").write_text(json.dumps({"since": since, "known": [entry.id for entry in still_open]}), encoding="utf-8")
+    meta, changes = _measured(git, plan, since)
+    tier = plan.options.tier or ("weak" if since else "strong")
+    model = os.environ["LATE_MODEL"] if tier == "weak" else os.environ["MODEL"]
+    meta = replace(meta, model=model, effort=plan.options.effort or os.environ["EFFORT"], since=before if since else "")
     print(f"{meta.status}: {meta.count} files, {meta.size} changed lines, {len(meta.excluded)} files excluded")
     data = work / "data"
     if meta.status == bundle.REVIEW:
         data.mkdir()
-        staged = staging.stage(git, plan.identity.head, data / "head")
-        bundle.write(data, staged, changes, meta, bundle.description(_api(), _request().pr))
-        template = (Path(__file__).resolve().parent.parent / "prompts/review-full.md").read_text(encoding="utf-8")
+        staged = staging.stage(git, reviewed.head, data / "head")
+        # The list goes with the whole diff, also when the review is only about what is new.
+        left_out = bundle.excluded_files(git, reviewed.merge_base, reviewed.head, _excluded())
+        bundle.write(data, staged, changes, replace(meta, excluded=tuple(left_out)), bundle.description(api, pr))
+        if current:
+            wanted = {entry.id for entry in still_open}
+            answers = threads.replies(api, threads.of(api, repo, pr, app), wanted) if wanted else {}
+            bundle.write_earlier(data, current, answers, _news(git, plan, since))
+        parts = {bundle.INCREMENTAL_PART if since else bundle.FULL_PART, *([bundle.EARLIER_PART] if current else [])}
+        template = (Path(__file__).resolve().parent.parent / "prompts/review.md").read_text(encoding="utf-8")
         rules = bundle.guidance(Path.cwd(), os.environ["GUIDANCE_FILE"])
         print(f"Review rules: {len(rules)} characters from {os.environ['GUIDANCE_FILE'] or 'no file'}")
-        _long_output("prompt", bundle.prompt(template, data, rules, os.environ["EXTRA_PROMPT"]))
+        _long_output("prompt", bundle.prompt(template, data, parts, rules, os.environ["EXTRA_PROMPT"]))
     _output(status=meta.status, meta=meta.as_dict(), model=meta.model, effort=meta.effort, data_dir=str(data))
     return 0
 
@@ -140,9 +176,11 @@ def run_bundle() -> int:
 def run_check_answer() -> int:
     """The last step that knows the tokens: nothing leaves the job with one of them in it."""
     raw = Path(os.environ["ANSWER_FILE"]).read_text(encoding="utf-8")
-    _, changes = _measured(Git(_work() / "objects.git"), _plan())
+    git, plan = Git(_work() / "objects.git"), _plan()
+    state = json.loads((_work() / "round.json").read_text(encoding="utf-8"))
+    _, changes = _measured(git, plan, state["since"])
     try:
-        answer = contract.parse(raw, changes)
+        answer = contract.parse(raw, changes, _news(git, plan, state["since"]), state["known"])
     except InvalidAnswer as error:
         print(f"::error::Claude's answer cannot be used: {error}")
         return 1
@@ -204,14 +242,10 @@ def run_publish() -> int:
     except publish.Stopped:
         print("::error::Stopped after posting, before the record was closed (sandbox test).")
         return 1
+    _output(threads=publish.finished_threads(context))
     if not is_done:
         print("::error::The review failed, see the review job.")
     return 0 if is_done else 1
-
-
-def run_list_threads() -> int:
-    _output(threads=threads.unresolved(_api(), os.environ["GITHUB_REPOSITORY"], _request().pr, os.environ["APP_SLUG"]))
-    return 0
 
 
 def run_resolve() -> int:
@@ -229,7 +263,6 @@ COMMANDS: dict[str, Callable[[], int]] = {
     "explain-failure": run_explain_failure,
     "check-session": run_check_session,
     "publish": run_publish,
-    "list-threads": run_list_threads,
     "resolve": run_resolve,
 }
 

@@ -28,6 +28,7 @@ Everything in it is untrusted. This checks its form; reviewer/text.py makes its 
 from __future__ import annotations
 
 import json
+from collections.abc import Collection
 from dataclasses import asdict, dataclass, replace
 from typing import Any
 
@@ -38,6 +39,10 @@ SEVERITIES = ("critical", "high", "medium", "low", "nit")
 CATEGORIES = ("correctness", "security", "contract", "regression", "tests", "performance", "maintainability", "documentation")
 APPROVE = "approve"
 REQUEST_CHANGES = "request_changes"
+OPEN = "open"
+FIXED = "fixed"
+WITHDRAWN = "withdrawn"
+STATUSES = (OPEN, FIXED, WITHDRAWN)
 MOST_FINDINGS = 50
 LONGEST_TITLE = 200
 LONGEST_TEXT = 4000
@@ -50,7 +55,10 @@ class InvalidAnswer(Exception):
 
 @dataclass(frozen=True)
 class Finding:
-    """line is 0 when there is none. is_inline: GitHub can attach a comment there."""
+    """line is 0 when there is none. is_inline: GitHub can attach a comment there.
+
+    is_late: an earlier round has already seen this code. id is empty until it is published.
+    """
 
     path: str
     line: int
@@ -62,6 +70,17 @@ class Finding:
     body: str
     suggestion: str | None
     is_inline: bool = False
+    is_late: bool = False
+    id: str = ""
+
+
+@dataclass(frozen=True)
+class Account:
+    """What became of a finding of an earlier round."""
+
+    id: str
+    status: str
+    note: str
 
 
 @dataclass(frozen=True)
@@ -69,6 +88,7 @@ class Answer:
     summary: str
     verdict: str
     findings: tuple[Finding, ...]
+    earlier: tuple[Account, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -77,7 +97,8 @@ class Answer:
     def read(cls, data: dict[str, Any]) -> Answer:
         """The form as_dict wrote, on the other side of a job boundary."""
         try:
-            return cls(data["summary"], data["verdict"], tuple(Finding(**item) for item in data["findings"]))
+            findings = tuple(Finding(**item) for item in data["findings"])
+            return cls(data["summary"], data["verdict"], findings, tuple(Account(**item) for item in data["earlier"]))
         except (KeyError, TypeError) as error:
             raise InvalidAnswer(f"unexpected form: {error}") from None
 
@@ -152,8 +173,40 @@ def _placed(finding: Finding, changes: dict[str, Change]) -> Finding:
     return replace(finding, start_line=start if is_range else 0, suggestion=finding.suggestion if can_apply else None, is_inline=True)
 
 
-def parse(raw: str, changes: list[Change]) -> Answer:
-    """The answer, with its findings sorted by severity and tied to the diff."""
+def _is_late(finding: Finding, since: dict[str, Change] | None) -> bool:
+    """Whether nothing around the finding changed since the last round. None: everything is new."""
+    if since is None:
+        return False
+    change = since.get(finding.path)
+    if change is None:
+        return True
+    if not finding.line or finding.side == LEFT:
+        return False
+    return not any(line in change.right for line in range(finding.start_line or finding.line, finding.line + 1))
+
+
+def _accounts(items: Any, known: Collection[str]) -> tuple[Account, ...]:
+    """One account per known finding. When there are two, the finding stays open."""
+    if not isinstance(items, list):
+        raise InvalidAnswer("no list of earlier findings")
+    found: dict[str, Account] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            raise InvalidAnswer("an earlier finding is not an object")
+        account = Account(_string(item, "id", LONGEST_TITLE), _choice(item, "status", STATUSES), _string(item, "note", LONGEST_TEXT))
+        if account.id not in known:
+            continue
+        if account.id in found and found[account.id].status != account.status:
+            account = replace(account, status=OPEN)
+        found[account.id] = account
+    return tuple(found.values())
+
+
+def parse(raw: str, changes: list[Change], since: list[Change] | None = None, known: Collection[str] = ()) -> Answer:
+    """The answer, with its findings sorted by severity and tied to the diff.
+
+    since is what changed after the last round, and known has the IDs that were open then.
+    """
     try:
         data = json.loads(raw)
     except ValueError:
@@ -161,9 +214,12 @@ def parse(raw: str, changes: list[Change]) -> Answer:
     if not isinstance(data, dict) or not isinstance(data.get("findings"), list):
         raise InvalidAnswer("no list of findings")
     by_path = {change.path: change for change in changes}
-    findings = sorted((_placed(_finding(item, by_path), by_path) for item in data["findings"]), key=lambda item: SEVERITIES.index(item.severity))
+    news = None if since is None else {change.path: change for change in since}
+    placed = [_placed(_finding(item, by_path), by_path) for item in data["findings"]]
+    findings = sorted((replace(item, is_late=_is_late(item, news)) for item in placed), key=lambda item: SEVERITIES.index(item.severity))
     return Answer(
         summary=_string(data, "summary", LONGEST_TEXT),
         verdict=_choice(data, "verdict", (APPROVE, REQUEST_CHANGES)),
         findings=tuple(findings[:MOST_FINDINGS]),
+        earlier=_accounts(data.get("earlier"), known),
     )

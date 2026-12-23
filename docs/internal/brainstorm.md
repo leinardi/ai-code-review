@@ -1,7 +1,7 @@
 # AI code review action: brainstorm
 
-Status: brainstorm finished, with the main decisions recorded below. Reviews are full and posted as
-comments so far, see [wiring.md](wiring.md); rounds and approvals come next. Last updated 2026-12-23.
+Status: brainstorm finished, with the main decisions recorded below. Reviews run in rounds and are
+posted as comments so far, see [wiring.md](wiring.md); approvals come next. Last updated 2026-12-23.
 
 ## Goal
 
@@ -62,7 +62,7 @@ the multi-round problem. The parts that apply here:
 #### Findings ledger
 
 The state between rounds lives in a hidden block of one pull request comment: the last reviewed
-commit, a fingerprint of the diff, and every finding with a stable ID and a status (open, fixed or
+commit with its base, and every finding with a stable ID and a status (open, fixed or
 withdrawn). IDs do not depend on line numbers, so a finding is not reported twice when the code
 moves.
 

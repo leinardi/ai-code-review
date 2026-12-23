@@ -48,7 +48,7 @@ def item(**changes: Any) -> dict[str, Any]:
 
 
 def answer(*findings: dict[str, Any], **changes: Any) -> Answer:
-    return parse(json.dumps({"summary": "Fine.", "verdict": "approve", "findings": list(findings), **changes}), [CHANGE])
+    return parse(json.dumps({"summary": "Fine.", "verdict": "approve", "earlier": [], "findings": list(findings), **changes}), [CHANGE])
 
 
 @pytest.mark.parametrize(
@@ -78,7 +78,7 @@ def test_place(changes: dict[str, Any], expected: tuple[int, bool, str | None]) 
 
 def test_staged_name_becomes_the_real_one() -> None:
     changes = [Change("sub/CLAUDE.md", "modified", right={1: 1})]
-    raw = json.dumps({"summary": "s", "verdict": "approve", "findings": [item(path="head/sub/CLAUDE.md.inert", line=1)]})
+    raw = json.dumps({"summary": "s", "verdict": "approve", "earlier": [], "findings": [item(path="head/sub/CLAUDE.md.inert", line=1)]})
     [finding] = parse(raw, changes).findings
     assert (finding.path, finding.is_inline) == ("sub/CLAUDE.md", True)
 
@@ -86,7 +86,9 @@ def test_staged_name_becomes_the_real_one() -> None:
 def test_a_repository_can_have_the_staged_names_itself() -> None:
     changes = [Change("head/x.py", "modified", right={1: 1}), Change("x.py", "modified", right={9: 1}), Change("a.inert", "added", right={1: 1})]
     for path, line in (("head/x.py", 1), ("x.py", 9), ("a.inert", 1)):
-        [finding] = parse(json.dumps({"summary": "s", "verdict": "approve", "findings": [item(path=path, line=line)]}), changes).findings
+        [finding] = parse(
+            json.dumps({"summary": "s", "verdict": "approve", "earlier": [], "findings": [item(path=path, line=line)]}), changes
+        ).findings
         assert (finding.path, finding.is_inline) == (path, True)
 
 
@@ -100,10 +102,10 @@ BROKEN = ({"line": "3"}, {"line": True}, {"line": -1}, {"severity": "bad"}, {"si
         "no",
         "[]",
         json.dumps({"summary": "s", "verdict": "approve"}),
-        json.dumps({"summary": " ", "verdict": "approve", "findings": []}),
-        json.dumps({"summary": "s", "verdict": "APPROVE", "findings": []}),
-        json.dumps({"summary": "s", "verdict": "approve", "findings": ["x"]}),
-        *(json.dumps({"summary": "s", "verdict": "approve", "findings": [item(**change)]}) for change in BROKEN),
+        json.dumps({"summary": " ", "verdict": "approve", "earlier": [], "findings": []}),
+        json.dumps({"summary": "s", "verdict": "APPROVE", "earlier": [], "findings": []}),
+        json.dumps({"summary": "s", "verdict": "approve", "earlier": [], "findings": ["x"]}),
+        *(json.dumps({"summary": "s", "verdict": "approve", "earlier": [], "findings": [item(**change)]}) for change in BROKEN),
     ],
 )
 def test_invalid(raw: str) -> None:
@@ -138,19 +140,19 @@ def test_answer_survives_the_trip_between_jobs() -> None:
     made = answer(item(), item(line=None))
     assert Answer.read(json.loads(json.dumps(made.as_dict()))) == made
     with pytest.raises(InvalidAnswer):
-        Answer.read({"summary": "s", "verdict": "approve", "findings": [{"path": "x"}]})
+        Answer.read({"summary": "s", "verdict": "approve", "earlier": [], "findings": [{"path": "x"}]})
 
 
 def test_worst_first_and_at_most_five_nits() -> None:
     made = answer(*(item(severity="nit", title=f"nit {number}") for number in range(7)), item(severity="critical"))
     assert [finding.severity for finding in made.findings][:2] == ["critical", "nit"]
-    assert len(render.comments(made)) == 6
+    assert len(render.comments(made, META)) == 6
     assert "2 more nits not shown" in render.body(made, META, REVIEWED, inline=True)
 
 
 def test_published_text() -> None:
     made = answer(item(start_line=2, suggestion="fixed()"), item(line=None, title="Outside @you", severity="low"))
-    [comment] = render.comments(made)
+    [comment] = render.comments(made, META)
     where = {"path": "src/a.py", "line": 3, "side": "RIGHT", "start_line": 2, "start_side": "RIGHT"}
     assert {key: comment[key] for key in where} == where
     assert comment["body"].endswith("```suggestion\nfixed()\n```")

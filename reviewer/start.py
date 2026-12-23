@@ -31,7 +31,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from reviewer import gate, identity, notes, records
+from reviewer import gate, identity, ledger, notes, records
 from reviewer.command import Options
 from reviewer.github import Api
 from reviewer.identity import Identity
@@ -76,9 +76,24 @@ class Plan:
 
 
 def is_reviewed(found: list[Note], wanted: Identity) -> bool:
-    """Whether a review of exactly this code is there. A comment about an outdated one is not."""
-    results = [note.data for note in found if note.kind == notes.RESULT and note.data.get("outcome") == REVIEWED]
-    return any(Identity.read(data) == wanted for data in results)
+    """Whether exactly this code needs no other review. A comment about an outdated one is none.
+
+    With a ledger, only the last version counts: after a push back to an older one, its findings and
+    their state are those of the version in between.
+    """
+    current = ledger.read(found)
+    return (current is not None and current.reviewed == wanted) or unrecorded(found, wanted) is not None
+
+
+def unrecorded(found: list[Note], wanted: Identity) -> Note | None:
+    """A review of this code that the ledger, if there is one, does not have yet."""
+    current = ledger.read(found)
+    for note in found:
+        number = note.data.get("round")
+        is_newer = current is None or (isinstance(number, int) and number > current.round)
+        if note.kind == notes.RESULT and note.data.get("outcome") == REVIEWED and Identity.read(note.data) == wanted and is_newer:
+            return note
+    return None
 
 
 def plan(api: Api, repo: str, app: str, request: Request) -> Plan:

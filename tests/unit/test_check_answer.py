@@ -44,16 +44,18 @@ GOOGLE = "AIza" + "b" * 35
 def output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "output"
     path.touch()
+    (tmp_path / "ai-code-review").mkdir()
+    (tmp_path / "ai-code-review/round.json").write_text(json.dumps({"since": "", "known": []}), encoding="utf-8")
     for name, value in {"CLAUDE_TOKEN": CLAUDE, "GH_TOKEN": JOB, "GITHUB_OUTPUT": str(path), "RUNNER_TEMP": str(tmp_path)}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(cli, "_plan", lambda: None)
-    monkeypatch.setattr(cli, "_measured", lambda git, plan: (Meta(bundle.REVIEW, 1, 1), [Change("a.py", "modified", right={1: 1})]))
+    monkeypatch.setattr(cli, "_measured", lambda git, plan, since: (Meta(bundle.REVIEW, 1, 1), [Change("a.py", "modified", right={1: 1})]))
     return path
 
 
 def check(monkeypatch: pytest.MonkeyPatch, **changes: str) -> int:
     finding = {"path": "a.py", "line": 1, "start_line": None, "side": "RIGHT", "severity": "low", "category": "security", "title": "T", "body": "B"}
-    answer = {"summary": "S", "verdict": "approve", "findings": [{**finding, "suggestion": None, **changes}]}
+    answer = {"summary": "S", "verdict": "approve", "earlier": [], "findings": [{**finding, "suggestion": None, **changes}]}
     path = Path(os.environ["RUNNER_TEMP"]) / "answer.json"
     path.write_text(json.dumps(answer), encoding="utf-8")
     monkeypatch.setenv("ANSWER_FILE", str(path))
@@ -75,7 +77,12 @@ def test_ordinary_answer_leaves(output: Path, monkeypatch: pytest.MonkeyPatch) -
         "\n".join(CLAUDE),
         "\N{ZERO WIDTH SPACE}".join(CLAUDE),
         "\n".join(base64.b64encode(CLAUDE.encode()).decode()),
+        "`".join(CLAUDE),
+        "\r".join(CLAUDE),
         GOOGLE,
+        "\r".join(GOOGLE),
+        "\N{LINE SEPARATOR}".join(GOOGLE),
+        f"{GOOGLE[:9]}`{GOOGLE[9:]}",
         f"{GOOGLE[:9]}\n    {GOOGLE[9:]}",
         "\N{ZERO WIDTH SPACE}".join(GOOGLE),
     ],

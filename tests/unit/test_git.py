@@ -192,6 +192,7 @@ def test_fetches_single_commits(repo: Repo, tmp_path: Path) -> None:
     third = repo.commit({"a.txt": "3\n"})
     repo.git("config", "uploadpack.allowAnySHA1InWant", "true")
     bare = Git(tmp_path / "objects.git")
+    bare.create()
     bare.fetch(f"file://{repo.root}", "token", third, first)
     [change] = diff.read(bare, first, third, [])
     assert change.lines[1:] == ["L1 -1", "R1 +3"]
@@ -228,8 +229,8 @@ def test_guidance_stays_in_the_workspace(tmp_path: Path) -> None:
 
 def test_prompt(tmp_path: Path) -> None:
     template = "Data in {{data}}.\n\n{{rules}}\n"
-    assert bundle.prompt(template, tmp_path, "", " ") == f"Data in {tmp_path}."
-    made = bundle.prompt(template, tmp_path, "Use {{data}}.", "Be kind.")
+    assert bundle.prompt(template, tmp_path, set(), "", " ") == f"Data in {tmp_path}."
+    made = bundle.prompt(template, tmp_path, set(), "Use {{data}}.", "Be kind.")
     assert "Use {{data}}." in made
     assert made.index("Use") < made.index("Be kind.")
 

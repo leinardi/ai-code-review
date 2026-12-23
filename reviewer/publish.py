@@ -28,21 +28,23 @@ where a result that is already posted, and a pull request that has moved on, are
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
-from reviewer import bundle, identity, notes, reactions, records, render, verdict
+from reviewer import bundle, identity, ledger, notes, reactions, records, render, threads, verdict
 from reviewer import start as start_job
 from reviewer.bundle import Meta
 from reviewer.contract import Answer
 from reviewer.github import HTTP_UNPROCESSABLE, Api, GitHubError
 from reviewer.identity import Identity
+from reviewer.ledger import Entry
 from reviewer.notes import Note
 from reviewer.start import Plan, Request
 
 OUTDATED = "outdated"
 FAILED = "not-reviewed"
+_HIDE = "mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: OUTDATED}) { minimizedComment { isMinimized } } }"
 
 
 class Stopped(Exception):
@@ -66,15 +68,20 @@ class Job:
 
 @dataclass(frozen=True)
 class Result:
-    """A finished review: what Claude found in which code."""
+    """A finished review: what Claude found in which code, and what became of the earlier findings.
+
+    round is 0 while it does not count as one, because the pull request has moved on.
+    """
 
     answer: Answer
     meta: Meta
     reviewed: Identity
     command: int
+    round: int = 0
+    earlier: tuple[Entry, ...] = ()
 
     def body(self, *, inline: bool) -> str:
-        return render.body(self.answer, self.meta, self.reviewed, inline=inline)
+        return render.body(self.answer, self.meta, self.reviewed, inline=inline, earlier=self.earlier)
 
 
 @dataclass(frozen=True)
@@ -112,12 +119,13 @@ def _post(context: Context, job: Job, found: list[Note]) -> tuple[bool, str]:
         if plan.status != start_job.RUN:
             return True, reactions.KEEP
         if meta is not None and plan.identity is not None:
+            if meta.status == bundle.UNCHANGED:
+                return True, _unchanged(context, meta, plan.identity, found)
             if meta.status != bundle.REVIEW:
                 _not_reviewable(context, plan, meta, found)
                 return True, reactions.NOTHING
             if job.answer is not None:
-                is_current = _reviewed(context, Result(job.answer, meta, plan.identity, plan.command), found)
-                return True, verdict.REACTIONS[verdict.of(job.answer)] if is_current else reactions.KEEP
+                return True, _reviewed(context, Result(job.answer, meta, plan.identity, plan.command), found)
     _failed(context, job, found)
     return False, reactions.NOTHING
 
@@ -193,28 +201,90 @@ def _moved(context: Context, command: int, found: list[Note]) -> None:
 
 def _not_reviewable(context: Context, plan: Plan, meta: Meta, found: list[Note]) -> None:
     """Says so once: automatic runs do not repeat it on every push."""
-    is_said = any(note.data.get("outcome") == meta.status for note in found if note.kind == notes.RESULT)
+    # A newer review hides the notice, and then it has to be said again.
+    is_said = any(note.data.get("outcome") == meta.status and not note.is_hidden for note in found if note.kind == notes.RESULT)
     if plan.command in records.served(found) or (is_said and not plan.command):
         return
     text = render.notice(meta, is_command=bool(plan.command))
     _finish(context, found, plan.command, _comment(context, text, _data(meta.status, plan.command, plan.identity)))
 
 
-def _reviewed(context: Context, result: Result, found: list[Note]) -> bool:
-    """Whether the review is now on the pull request's current code."""
+def _unchanged(context: Context, meta: Meta, reviewed: Identity, found: list[Note]) -> str:
+    """Notes that this version needs no review of its own, and shows the last result again."""
+    current = ledger.read(found)
+    if current is None or current.reviewed.head != meta.since:
+        # Another round came in between, and this comparison is not about its code.
+        return reactions.KEEP
+    if current.reviewed != reviewed:
+        ledger.save(context.api, context.pr, replace(current, reviewed=reviewed))
+    return verdict.REACTIONS.get(current.result, reactions.KEEP)
+
+
+def _is_posted(context: Context, result: Result, found: list[Note]) -> bool:
+    """Whether an earlier run has already posted this review. Writes down what it did not get to."""
     reviewed, command = result.reviewed, result.command
-    is_posted = command in records.served(found) if command else start_job.is_reviewed(found, reviewed)
-    if is_posted:
+    if not (command in records.served(found) if command else start_job.is_reviewed(found, reviewed)):
         return False
-    pull = context.api.get(f"pulls/{context.pr}")
-    url = _review(context, result) if identity.of(context.api, pull) == reviewed else None
-    is_current = url is not None
+    note = start_job.unrecorded(found, reviewed)
+    number = note.data.get("round") if note else None
+    if note and isinstance(number, int) and note.data.get("command") == (command or None):
+        answer = ledger.numbered(result.answer, number)
+        ledger.save(context.api, context.pr, ledger.after(ledger.read(found), number, reviewed, answer, render.shown(answer)))
+    return True
+
+
+def _reviewed(context: Context, result: Result, found: list[Note]) -> str:
+    """Posts the review, and returns the reaction to it."""
+    reviewed, command, current = result.reviewed, result.command, ledger.read(found)
+    if _is_posted(context, result, found):
+        return reactions.KEEP
+    number = ledger.last_round(found) + 1
+    answer = ledger.numbered(result.answer, number)
+    now = ledger.after(current, number, reviewed, answer, render.shown(answer))
+    before = {entry.id for entry in current.open} if current else set()
+    earlier = tuple(entry for entry in now.entries if entry.id in before)
+    is_same = identity.of(context.api, context.api.get(f"pulls/{context.pr}")) == reviewed
+    url = _review(context, replace(result, answer=answer, round=number, earlier=earlier)) if is_same else None
     if url is None:
         again = _ask_again(context, command, found)
         text = f"Review of commit `{reviewed.head}` against `{reviewed.base}`. The pull request has changed since.{again}"
-        url = _comment(context, f"{text}\n\n{result.body(inline=False)}", _data(OUTDATED, command, reviewed))
+        body = replace(result, earlier=earlier).body(inline=False)
+        url = _comment(context, f"{text}\n\n{body}", _data(OUTDATED, command, reviewed))
+        _finish(context, found, command, url)
+        return reactions.KEEP
+    ledger.save(context.api, context.pr, now)
     _finish(context, found, command, url)
-    return is_current
+    _hide(context, found, now)
+    return verdict.REACTIONS[now.result]
+
+
+def _hide(context: Context, found: list[Note], now: ledger.Ledger) -> None:
+    """Folds older results away, except a review that still waits for a change it asked for."""
+    try:
+        resolved = {thread.finding for thread in _threads(context) if thread.is_resolved}
+        waiting = {entry.round for entry in now.open if entry.is_blocking and entry.id not in resolved}
+        for note in found:
+            is_waiting = note.data.get("outcome") == start_job.REVIEWED and note.data.get("round") in waiting
+            if note.kind == notes.RESULT and not note.is_hidden and not is_waiting:
+                context.api.graphql(_HIDE, {"id": note.node})
+    except GitHubError as error:
+        # Only tidying up: the review itself is posted.
+        print(f"::warning::An older review is not hidden: {error}")
+
+
+def _threads(context: Context) -> list[threads.Thread]:
+    return threads.of(context.api, context.repo, context.pr, context.app)
+
+
+def finished_threads(context: Context) -> list[str]:
+    """The open conversations about findings that are fixed or withdrawn, for resolve.yaml."""
+    try:
+        current = ledger.read(_notes(context))
+        closed = {entry.id for entry in current.entries if not entry.is_open} if current else set()
+        return [thread.id for thread in _threads(context) if thread.finding in closed and not thread.is_resolved] if closed else []
+    except GitHubError as error:
+        print(f"::warning::The finished conversations are not known: {error}")
+        return []
 
 
 def _review(context: Context, result: Result) -> str | None:
@@ -223,8 +293,8 @@ def _review(context: Context, result: Result) -> str | None:
     GitHub refuses the whole review for one comment on a line it does not know, so the second try
     has every finding in its text.
     """
-    hidden = notes.hide(_data(start_job.REVIEWED, result.command, result.reviewed))
-    comments = render.comments(result.answer)
+    hidden = notes.hide(_data(start_job.REVIEWED, result.command, result.reviewed) | {"round": result.round})
+    comments = render.comments(result.answer, result.meta)
     for inline in (True, False) if comments else (False,):
         body = f"{result.body(inline=inline)}\n\n{hidden}"
         # Without commit_id GitHub attaches a review to the newest commit.

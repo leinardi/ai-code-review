@@ -61,16 +61,18 @@ def texts(value: Any) -> list[str]:
 
 def _visible(text: str) -> str:
     """Without the characters that text.py drops: they must not hide what comes out in the end."""
-    return "".join(char for char in text if char.isprintable() or char.isspace())
+    return "".join(char for char in text if char.isprintable() or char in "\n\t")
 
 
 def has_token(text: str, tokens: Iterable[str]) -> bool:
     """Whether one of the tokens is in the text. Spaces and line breaks do not hide it."""
-    dense = re.sub(r"\s+", "", _visible(text))
+    dense = re.sub(r"[\s`]+", "", _visible(text))
     return any(form in dense for token in tokens if len(token) >= SHORTEST for form in _forms(token))
 
 
 def has_credential(text: str) -> bool:
     """Whether something in the text looks like a credential, also when a line break splits it."""
     seen = _visible(text)
-    return bool(SHAPES.search(seen) or SHAPES.search(re.sub(r"\s*\n\s*", "", seen)))
+    # text.code takes backticks out of a path.
+    forms = (seen, seen.replace("`", ""), re.sub(r"\s*\n\s*", "", seen.replace("`", "")))
+    return any(SHAPES.search(form) for form in forms)

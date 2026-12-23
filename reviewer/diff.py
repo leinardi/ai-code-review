@@ -65,12 +65,27 @@ class Git:
     def open(self, *args: str) -> subprocess.Popen[bytes]:
         return subprocess.Popen([*self._base, *args], env=self._env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
+    def create(self) -> None:
+        self.run("init", "--quiet", "--bare")
+
     def fetch(self, url: str, token: str, *commits: str) -> None:
         """Fetches single commits. The token goes through the environment, never a command line."""
-        self.run("init", "--quiet", "--bare")
         header = base64.b64encode(f"x-access-token:{token}".encode()).decode()
         auth = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraHeader", "GIT_CONFIG_VALUE_0": f"Authorization: Basic {header}"}
         self.run("fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", url, *commits, env=auth)
+
+
+def replay(git: Git, change: tuple[str, str], base: str) -> str | None:
+    """The tree of an earlier version of the pull request, had it started at another base.
+
+    change is its merge base and its head. Compared with this tree, a new head shows only what its
+    author changed, not what came in with a rebase. None when the two do not fit together.
+    """
+    start, head = change
+    try:
+        return _text(git.run("merge-tree", "--write-tree", f"--merge-base={start}", base, head)).split("\n")[0]
+    except subprocess.CalledProcessError:
+        return None
 
 
 @dataclass

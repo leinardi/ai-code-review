@@ -31,15 +31,11 @@ inputs:
     description: Ends the run between posting and closing the command's record. For sandbox tests.
     required: false
     default: "false"
-  list-threads:
-    description: Lists the App's open threads in the threads output. For sandbox tests.
-    required: false
-    default: "false"
 
 outputs:
   threads:
     description: The review threads to resolve, as a JSON list of IDs.
-    value: ${{ steps.threads.outputs.threads || '[]' }}
+    value: ${{ steps.publish.outputs.threads || '[]' }}
 
 runs:
   using: composite
@@ -55,6 +51,7 @@ runs:
         permission-pull-requests: write
 
     - name: Publish
+      id: publish
       shell: bash
       env:
         GH_TOKEN: ${{ steps.app.outputs.token }}
@@ -69,14 +66,3 @@ runs:
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         RUN: ${{ github.action_path }}/../run.py
       run: python3 -I "${RUN}" publish
-
-    - name: List the App's open threads
-      id: threads
-      if: inputs.list-threads == 'true'
-      shell: bash
-      env:
-        GH_TOKEN: ${{ steps.app.outputs.token }}
-        APP_SLUG: ${{ steps.app.outputs.app-slug }}
-        REQUEST: ${{ inputs.request }}
-        RUN: ${{ github.action_path }}/../run.py
-      run: python3 -I "${RUN}" list-threads

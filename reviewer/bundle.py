@@ -29,21 +29,30 @@ says is in the folder.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from reviewer import diff
+from reviewer.contract import WITHDRAWN
 from reviewer.diff import Change, Git
 from reviewer.github import Api
 from reviewer.identity import Identity
+from reviewer.ledger import Ledger
 from reviewer.staging import Staged
 
 REVIEW = "review"
 TOO_LARGE = "too-large"
 NOTHING = "nothing"
+UNCHANGED = "unchanged"
 # A command lifts the size limit, but not without end.
 COMMAND_FACTOR = 5
+# <!-- if NAME --> ... <!-- end NAME -->, each on a line of its own.
+SECTION = re.compile(r"^<!-- if ([a-z]+) -->\n(.*?)^<!-- end \1 -->\n", re.MULTILINE | re.DOTALL)
+FULL_PART = "full"
+INCREMENTAL_PART = "incremental"
+EARLIER_PART = "earlier"
 CHUNK = 40_000
 LONGEST_GUIDANCE = 40_000
 MOST_LISTED = 200
@@ -51,7 +60,9 @@ MOST_LISTED = 200
 
 @dataclass(frozen=True)
 class Meta:
-    """What the published review says about its scope."""
+    """What the published review says about its scope. since is the commit of the last round, if only
+    what came after it was reviewed.
+    """
 
     status: str
     size: int
@@ -60,6 +71,7 @@ class Meta:
     excluded: tuple[str, ...] = ()
     model: str = ""
     effort: str = ""
+    since: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {**self.__dict__, "excluded": list(self.excluded[:MOST_LISTED])}
@@ -74,31 +86,55 @@ def patterns(text: str) -> list[str]:
     return [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
 
 
-def measure(git: Git, reviewed: Identity, excluded: list[str], limit: int) -> tuple[Meta, list[Change]]:
-    """What is to review, and its lines unless there is nothing or too much."""
+def measure(git: Git, reviewed: Identity, excluded: list[str], limit: int, since: str = "") -> tuple[Meta, list[Change]]:
+    """What is to review, and the lines of the whole change unless there is nothing or too much.
+
+    With since, the tree of the last round's version, only the difference to it counts.
+    """
     base, head = reviewed.merge_base, reviewed.head
-    kept = {change.path for change in diff.files(git, base, head, excluded)}
-    left_out = tuple(change.path for change in diff.files(git, base, head) if change.path not in kept)
-    size = diff.size(git, base, head, excluded)
-    status = NOTHING if not kept else TOO_LARGE if size > limit else REVIEW
+    kept = {change.path for change in diff.files(git, since or base, head, excluded)}
+    left_out = tuple(excluded_files(git, since or base, head, excluded))
+    size = diff.size(git, since or base, head, excluded)
+    status = NOTHING if not kept and not since else TOO_LARGE if size > limit else REVIEW
     changes = diff.read(git, base, head, excluded) if status == REVIEW else []
     return Meta(status, size, limit, len(kept), left_out), changes
+
+
+def excluded_files(git: Git, base: str, head: str, excluded: list[str]) -> list[str]:
+    kept = {change.path for change in diff.files(git, base, head, excluded)}
+    return [change.path for change in diff.files(git, base, head) if change.path not in kept]
 
 
 def write(data: Path, staged: Staged, changes: list[Change], meta: Meta, about: dict[str, Any]) -> None:
     """Fills the data folder, next to the staged files."""
     (data / "pull-request.json").write_text(json.dumps(about, indent=1, ensure_ascii=False), encoding="utf-8")
-    parts = _chunks(changes)
-    (data / "diff").mkdir()
-    for number, part in enumerate(parts, 1):
-        (data / "diff" / f"{number:03}.txt").write_text(part, encoding="utf-8")
+    count = _write_diff(data / "diff", changes)
     sections = {
-        f"Changed files, shown in diff/001.txt to diff/{len(parts):03}.txt": [change.title for change in changes],
+        f"Changed files, shown in diff/001.txt to diff/{count:03}.txt": [change.title for change in changes],
         "Changed files left out of the diff by configuration": list(meta.excluded),
         "Not in head/": [f"{path}: {reason}" for path, reason in staged.omitted.items()],
     }
     lines = [line for title, items in sections.items() for line in (f"# {title}", *(_flat(items) or ["(none)"]), "")]
     (data / "files.txt").write_text("\n".join(lines), encoding="utf-8")
+
+
+def write_earlier(data: Path, current: Ledger, replies: dict[str, list[dict[str, str]]], since: list[Change] | None) -> None:
+    """Adds the findings of the earlier rounds, and what is new since the last one."""
+    names = ("id", "severity", "category", "path", "line", "title", "body")
+    still_open = [{**{name: getattr(entry, name) for name in names}, "replies": replies.get(entry.id, [])} for entry in current.open]
+    withdrawn = [{"path": entry.path, "title": entry.title, "why": entry.note} for entry in current.entries if entry.status == WITHDRAWN]
+    text = json.dumps({"open": still_open, "withdrawn": withdrawn}, indent=1, ensure_ascii=False)
+    (data / "earlier.json").write_text(text, encoding="utf-8")
+    if since is not None:
+        _write_diff(data / "since", since)
+
+
+def _write_diff(folder: Path, changes: list[Change]) -> int:
+    parts = _chunks(changes)
+    folder.mkdir()
+    for number, part in enumerate(parts, 1):
+        (folder / f"{number:03}.txt").write_text(part, encoding="utf-8")
+    return len(parts)
 
 
 def _flat(items: list[str]) -> list[str]:
@@ -145,11 +181,13 @@ def guidance(workspace: Path, name: str) -> str:
     return path.read_text(encoding="utf-8", errors="replace")[:LONGEST_GUIDANCE]
 
 
-def prompt(template: str, data: Path, rules: str, extra: str) -> str:
+def prompt(template: str, data: Path, parts: set[str], rules: str, extra: str) -> str:
+    """The instructions for this round. parts names the optional sections of the template to keep."""
+    chosen = SECTION.sub(lambda match: match[2] if match[1] in parts else "", template)
     sections = []
     if rules.strip():
         sections.append(f"## This repository's review rules\n\n<rules>\n{rules.strip()}\n</rules>")
     if extra.strip():
         sections.append(f"## More from the maintainers\n\n{extra.strip()}")
     # The rules last, so that nothing in them is taken for a placeholder.
-    return template.replace("{{data}}", str(data)).replace("{{rules}}", "\n\n".join(sections)).strip()
+    return re.sub(r"\n{3,}", "\n\n", chosen).replace("{{data}}", str(data)).replace("{{rules}}", "\n\n".join(sections)).strip()

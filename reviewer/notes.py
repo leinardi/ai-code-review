@@ -45,20 +45,24 @@ READABLE = ' {}[]":,/'
 COMMAND = "command"
 RESULT = "result"
 USAGE = "usage"
+LEDGER = "ledger"
+FINDING = "finding"
 
 _QUERY = """query($owner: String!, $name: String!, $pr: Int!, $size: Int!, $after: String) {
   repository(owner: $owner, name: $name) { pullRequest(number: $pr) { CONNECTION(first: $size, after: $after) {
     pageInfo { hasNextPage endCursor }
-    nodes { databaseId url body author { __typename login } editor { __typename login } } } } } }"""
+    nodes { id databaseId url body isMinimized author { __typename login } editor { __typename login } } } } } }"""
 
 
 @dataclass(frozen=True)
 class Note:
-    """One trusted review or comment of the App, with its hidden data."""
+    """One trusted review or comment of the App, with its hidden data. node is its GraphQL ID."""
 
     id: int
     url: str
     data: dict[str, Any]
+    node: str = ""
+    is_hidden: bool = False
 
     @property
     def kind(self) -> str:
@@ -96,7 +100,7 @@ def load(api: Api, repo: str, pr: int, app: str) -> list[Note]:
                 continue
             data = reveal(node["body"])
             if data is not None:
-                found.append(Note(node["databaseId"], node["url"], data))
+                found.append(Note(node["databaseId"], node["url"], data, node["id"], node["isMinimized"]))
     return found
 
 
