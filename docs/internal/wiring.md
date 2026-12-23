@@ -130,6 +130,22 @@ Run on 2026-12-23 with Claude, on small changes with Sonnet and the planted bugs
 | A push while the review is being published | a comment that names the reviewed commit, then a review of the new one |
 | A review that fails, and one that times out | "Not reviewed", and the run fails |
 
+### Round results
+
+One pull request, run on 2026-12-23 with Claude: Opus for the first round, Sonnet for the others.
+
+| Step | Result |
+| --- | --- |
+| Opened with two bugs | round 1, full: both found |
+| One fixed, the other rejected in a reply with a wrong claim | round 2, incremental: one fixed and its thread resolved, the other still open |
+| Rebased over a new commit on the base branch | skipped; the ledger has the new commit |
+| The other one fixed, and a new bug | round 3: fixed, the new bug found, the older reviews hidden |
+| The new bug fixed | round 4: would approve, every thread resolved |
+| A person edits the ledger, then a push | the ledger is ignored: a full review and a new ledger, and the round numbers go on |
+| The same head, retargeted to another branch | a full review |
+
+A finding that is withdrawn because a reply is right was not tried there; the unit tests cover it.
+
 ### Wiring results
 
 Run on 2026-12-23, with a fake Claude API in place of the real one.
