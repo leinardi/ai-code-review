@@ -241,6 +241,7 @@ Tested on 2026-12-23 in `leinardi/ai-code-review-sandbox`, a public repository m
 | --- | --- |
 | Does `pull_request_target` run in a public repository? | Not by default: the run fails at startup. It works with an Actions policy that names the workflow file |
 | Which secrets does a Dependabot pull request get? | `pull_request_target`: the Actions secrets, not the Dependabot ones. `pull_request`: the reverse |
+| Do fork pull requests stay out of automatic reviews? | Yes: the job is skipped when the head repository is not the base one. The check is essential, because a `pull_request_target` run for a fork does get the App key and a writable token |
 | Can the App hide its own older reviews? | Yes, with `contents: read` |
 | Can the App resolve a review thread? | Only with `contents: write`. With `contents: read` GitHub refuses |
 | Does the App's approval satisfy the standard ruleset? | Yes, with `contents: read`, on a pull request opened by the repository's code owner. Dismissing the approval blocks the merge again |
@@ -266,11 +267,6 @@ list every event that starts the workflow, because any other event is then block
   ]
 }
 ```
-
-Still to test:
-
-- That fork pull requests stay excluded from automatic reviews, because this trigger does give them
-  secrets.
 
 ## Sources
 
