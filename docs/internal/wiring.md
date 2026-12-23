@@ -10,8 +10,32 @@ holds both secrets.
 | `publish` | the App's key | posts the result, once, on the commit that was reviewed |
 | `resolve` | a `GITHUB_TOKEN` with `contents: write` | resolves the App's own review threads |
 
-Until Claude is connected, `review` runs `claude-code-action` against the fake API of
-`tests/isolation` and `publish` posts a fixed text.
+## From the pull request to a review
+
+All of this is in `reviewer/`, and no step trusts what the one before it read from the pull request.
+
+1. **Decide** (`start.py`): the identity, and the options of the newest open command.
+2. **Fetch** (`diff.py`): the head commit and the merge base, into a bare repository outside the
+   workspace. Git runs without any configuration.
+3. **Measure** (`bundle.py`): excluded files are left out, and a change that is still too large, or
+   has nothing left to review, ends here with a notice. An automatic run posts that notice once, and
+   a command always gets one.
+4. **Stage** (`staging.py`): every regular file of the head commit, as a plain file under `head/`.
+   Links, submodules and very large files are left out and listed. A name that Claude Code or git
+   could take for configuration gets the suffix `.inert`.
+5. **Prompt** (`bundle.py`, `prompts/review-full.md`): only our own text and the default branch's
+   review rules. The title, the description, the commit messages and the diff are files in the data
+   folder.
+6. **Run Claude** (`review/`), and compare the session with the expected one (`session.py`).
+7. **Check the answer** (`contract.py`, `leaks.py`): it must match the schema, and it is discarded
+   when it contains a token or a credential. A finding whose lines the diff does not show goes to
+   the summary.
+8. **Publish** (`publish.py`, `render.py`, `text.py`): the result is the stricter one of Claude's own
+   verdict and the one computed from the severities. Mentions, HTML and hidden data in Claude's text
+   are made harmless. When GitHub refuses the inline comments, everything goes into the summary.
+
+Claude Code repeats a request that was refused for a short rate limit by itself. When the plan has no
+usage left, the notice says so, with the time it is back.
 
 ## Order and cancellation
 
@@ -57,14 +81,13 @@ input out.
 | `gate-delay` | the gate waits 100 seconds after authorising |
 | `review-delay` | the review waits 120 seconds before Claude |
 | `review-fail` | the review job fails |
-| `claude-hang` | the fake Claude API does not answer, for the timeout |
 | `publish-delay` | publish waits 60 seconds inside its group |
 | `publish-stop` | publish ends after posting, before it closes the record |
 | `resolve-all` | publish hands all of the App's open threads to `resolve.yaml` |
 
-### Sandbox results
+### Wiring results
 
-Run on 2026-12-23 against the fake Claude API.
+Run on 2026-12-23, with a fake Claude API in place of the real one.
 
 | Case | Result |
 | --- | --- |
