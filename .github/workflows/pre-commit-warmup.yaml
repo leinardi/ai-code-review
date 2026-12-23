@@ -1,0 +1,34 @@
+name: Pre-commit Cache Warm-up
+
+# Keeps a main-branch cache of the pre-commit hook environments for the pre-commit-all job in
+# ci.yaml to restore under the same key (pre-commit|<OS>|<resolved Python version>|<hash of
+# .pre-commit-config.yaml>), so both name the same exact Python release.
+# The weekly schedule is eviction insurance: GitHub evicts a cache nobody restored for 7 days.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .pre-commit-config.yaml
+      - .github/workflows/pre-commit-warmup.yaml
+  schedule:
+    - cron: "37 3 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: pre-commit-warmup-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  warm-pre-commit-cache:
+    # actions: write lets the reusable workflow's prune job delete the older caches.
+    permissions:
+      contents: read
+      actions: write
+    uses: leinardi/gh-reusable-workflows/.github/workflows/pre-commit-warmup.yaml@2635363c6cdbba761accc2a3d4a756787d1f911d # v1.8.0
+    with:
+      # The release ci.yaml sets up: it is part of the cache key.
+      python_version: "3.15.3"
