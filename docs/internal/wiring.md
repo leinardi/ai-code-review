@@ -182,7 +182,8 @@ A finding that is withdrawn because a reply is right was not tried there; the un
 
 ### Approval results
 
-Run on 2026-12-23 with Sonnet, on branches with a ruleset as the README describes it.
+Run on 2026-12-23 with Sonnet, on branches with a ruleset as the README describes it. The last case
+ran with the App at `contents: write`, the others at `contents: read` and with no required approval.
 
 | Case | Result |
 | --- | --- |
@@ -200,6 +201,7 @@ Run on 2026-12-23 with Sonnet, on branches with a ruleset as the README describe
 | A push while the review is being published | a comment for the old commit, which gets no check; the new one is reviewed and approved |
 | A workflow that reports a check of the same name, while the review fails | does not count: the App's own check is red, blocked |
 | A Dependabot pull request | a comment, the check green, still blocked until the code owner approves |
+| The standard ruleset: one approval, code owners, the approval of the last push, and nobody may bypass it | the merge is refused before the review, and works after the App's approval |
 
 Not tried there: a fork, and a push in the moment between an approval and the look after it. The unit
 tests cover both.

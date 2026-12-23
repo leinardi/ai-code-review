@@ -25,7 +25,7 @@ Under **Repository permissions**, set these and leave everything else at "No acc
 
 | Permission | Access | Why |
 | --- | --- | --- |
-| Contents | Read-only | Read code. It stays read-only, see below |
+| Contents | Read-only, or Read and write for approvals | Read code; see below |
 | Issues | Read and write | The reaction on the pull request |
 | Pull requests | Read and write | Reviews, inline comments, the findings record |
 | Checks | Read and write | The check `ai-code-review (<branch>)`, with `approve` on |
@@ -39,15 +39,19 @@ A permission added later has to be accepted on each installation, under
 
 A ruleset names the App by its **App ID**, a number on the App's page. It is not the client ID.
 
-### No contents: write
+### Contents: write only for approvals
 
-GitHub refuses to resolve a review thread without it, as the
-[sandbox tests](brainstorm.md#test-results) showed. That is no reason to give it to the App, whose
-key would then be able to push code, and to approve and merge a stranger's pull request. The
-optional `resolve.yaml` workflow uses the repository's own short-lived `GITHUB_TOKEN` for it instead.
+GitHub counts an approval towards a ruleset only from an account that can write to the repository, as
+the [sandbox tests](brainstorm.md#test-results) showed. So where approvals are switched on and the
+ruleset requires one, the App needs **Contents: Read and write**. Everywhere else it stays read-only.
 
-It has a price: GitHub does not count the App's approval towards the approvals a ruleset requires. The
-required check does that job, see [Approvals](../../README.md#approvals).
+The key can then push code, and approve and merge a stranger's pull request. That risk is accepted
+for repositories with approvals. It is kept small in two ways: every token the jobs ask for stays at
+`contents: read`, so a job that goes wrong cannot use the permission, and there is one App per trust
+boundary. If a key may have leaked, delete it on the App's page first.
+
+GitHub also wants write access to resolve a review thread. The optional `resolve.yaml` workflow uses
+the repository's own short-lived `GITHUB_TOKEN` for that, not the App.
 
 ## 2. Create the private key
 
