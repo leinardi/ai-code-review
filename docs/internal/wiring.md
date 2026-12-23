@@ -83,5 +83,11 @@ Run on 2026-12-23 against the fake Claude API.
 | The same head, retargeted to another branch | reviewed again |
 | A draft: opened, pushed to, marked ready | reviewed, skipped, reviewed |
 | A Dependabot pull request | reviewed, also by `claude-code-action`'s own access check |
-| `resolve.yaml` | resolves a thread the App started |
+| A pull request from a fork | skipped; reviewed after `/review` from someone with write access |
+| Two `/review` commands for two commits of a fork, the first one's gate slow | the second review is not cancelled; the first command is answered with "Not reviewed", without asking for another |
+| A push to the fork during its review | a comment that names the reviewed commit and asks for a new `/review` |
+| `resolve.yaml`, with the App at `contents: read` | resolves a thread the App started |
 | A caller without the `resolve` job, granting read access only | starts and reviews |
+
+Not tested in the sandbox: a `/review` from a person without write access, which needs a second GitHub
+account. The gate refuses it in the unit tests.
