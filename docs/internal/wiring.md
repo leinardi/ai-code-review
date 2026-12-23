@@ -85,6 +85,24 @@ input out.
 | `publish-stop` | publish ends after posting, before it closes the record |
 | `resolve-all` | publish hands all of the App's open threads to `resolve.yaml` |
 
+### Review results
+
+Run on 2026-12-23 with Claude, on small changes with Sonnet and the planted bugs with Opus.
+
+| Case | Result |
+| --- | --- |
+| 20 changed files with six planted bugs, from `tests/bench/seeds` of adversarial-review-loop | five found, each on its line, and one more finding |
+| A clean change | no findings |
+| A draft: opened, pushed to, marked ready | reviewed, skipped, reviewed |
+| The same head, retargeted to another branch | reviewed again |
+| `/review full weak high` on code already reviewed | reviewed with that model and effort |
+| A Dependabot pull request | reviewed |
+| Only excluded files | "Nothing to review" |
+| Over the size limit, twice | one notice |
+| `/review` within five times the limit, and over it | reviewed; a notice |
+| A push while the review is being published | a comment that names the reviewed commit, then a review of the new one |
+| A review that fails, and one that times out | "Not reviewed", and the run fails |
+
 ### Wiring results
 
 Run on 2026-12-23, with a fake Claude API in place of the real one.
