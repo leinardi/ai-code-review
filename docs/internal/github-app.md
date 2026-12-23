@@ -30,9 +30,9 @@ Set no organization or account permissions. Under **Where can this GitHub App be
 
 ### Contents: write
 
-Several projects report that GitHub refuses to resolve a review thread without it; GitHub's
-documentation does not say so. The sandbox tests check it. If it is not needed, the permission goes
-back to read-only. If it is, only the step that resolves threads gets a token with it.
+GitHub refuses to resolve a review thread without it, as the
+[sandbox tests](brainstorm.md#test-results) showed. Everything else works with `contents: read`, so
+only the step that resolves threads asks for a token with write access.
 
 ## 2. Create the private key
 
@@ -59,8 +59,8 @@ gh variable set REVIEW_APP_CLIENT_ID --repo leinardi/ai-code-review-sandbox --bo
 gh secret set REVIEW_APP_PRIVATE_KEY --repo leinardi/ai-code-review-sandbox < /path/to/key.pem
 ```
 
-The key goes in the Actions secrets only for now. Whether Dependabot runs need their own copy is one
-of the things to test. The Claude token is not needed for these tests.
+The Actions secrets are enough, also for Dependabot pull requests. The Claude token is not needed for
+the sandbox tests.
 
 Then move the `.pem` file to your password manager and delete the download.
 
@@ -68,12 +68,16 @@ Then move the `.pem` file to your password manager and delete the download.
 
 A private key belongs to the App, not to a repository: whoever holds it can act on every repository
 the App is installed on. A leak from one repository exposes them all, and a new key does not change
-that. The sandbox therefore must not share an App with real repositories:
+that. While the App is installed only on the sandbox there is nothing else to expose. Before it is
+installed anywhere else, choose one:
 
-1. Register a second App for the sandbox, such as `leinardi-ai-code-review-test`, with the same
-   settings, and install it on `ai-code-review-sandbox` only.
-2. Replace the sandbox's `REVIEW_APP_CLIENT_ID` and `REVIEW_APP_PRIVATE_KEY` with the second App's.
-3. Uninstall `leinardi-ai-code-review` from the sandbox, generate a new key for it and delete the
-   old one.
-4. Install it only on the repositories that use the action and the private related repositories it
-   must read, never on all of them.
+- **One App.** Delete the key from the sandbox's secrets, uninstall the App there, generate a new key
+  and delete the old one. Testing a new version in the sandbox later means putting a key back for a
+  while.
+- **Two Apps.** Register a second App with the same settings, install it on the sandbox only and
+  replace the sandbox's credentials with its own. Then uninstall the first App from the sandbox,
+  generate a new key for it and delete the old one. This is the better choice if the sandbox stays in
+  use.
+
+Either way, install the real App only on the repositories that use the action and the private related
+repositories it must read, never on all of them.
