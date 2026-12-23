@@ -1,0 +1,74 @@
+name: Publish
+description: >-
+  Posts the result of a review job as the App, once, on the commit that was reviewed.
+
+inputs:
+  app-client-id:
+    description: The client ID of the reviewer's GitHub App.
+    required: true
+  app-private-key:
+    description: The private key of the reviewer's GitHub App.
+    required: true
+  request:
+    description: The gate's request, as JSON.
+    required: true
+  review-result:
+    description: The review job's result (success, failure, cancelled or skipped).
+    required: true
+  plan:
+    description: The review job's plan, as JSON. Empty if it ended before making one.
+    required: true
+  text:
+    description: The text of the review.
+    required: true
+  stop-after-post:
+    description: Ends the run between posting and closing the command's record. For sandbox tests.
+    required: false
+    default: "false"
+  list-threads:
+    description: Lists the App's open threads in the threads output. For sandbox tests.
+    required: false
+    default: "false"
+
+outputs:
+  threads:
+    description: The review threads to resolve, as a JSON list of IDs.
+    value: ${{ steps.threads.outputs.threads || '[]' }}
+
+runs:
+  using: composite
+  steps:
+    - name: Create the App token
+      id: app
+      uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+      with:
+        client-id: ${{ inputs.app-client-id }}
+        private-key: ${{ inputs.app-private-key }}
+        permission-contents: read
+        permission-issues: write
+        permission-pull-requests: write
+
+    - name: Publish
+      shell: bash
+      env:
+        GH_TOKEN: ${{ steps.app.outputs.token }}
+        APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        REQUEST: ${{ inputs.request }}
+        REVIEW_RESULT: ${{ inputs.review-result }}
+        PLAN: ${{ inputs.plan }}
+        REVIEW_TEXT: ${{ inputs.text }}
+        STOP_AFTER_POST: ${{ inputs.stop-after-post }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        RUN: ${{ github.action_path }}/../run.py
+      run: python3 -I "${RUN}" publish
+
+    - name: List the App's open threads
+      id: threads
+      if: inputs.list-threads == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ steps.app.outputs.token }}
+        APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        REQUEST: ${{ inputs.request }}
+        RUN: ${{ github.action_path }}/../run.py
+      run: python3 -I "${RUN}" list-threads

@@ -1,0 +1,31 @@
+name: Resolve threads
+description: >-
+  Resolves review threads that the App started. Runs no model and gets neither the App's key nor the
+  Claude token: GitHub wants contents write for this, so it uses the job's own short-lived token.
+
+inputs:
+  github-token:
+    description: The job's token, with contents and pull-requests write.
+    required: true
+  app-slug:
+    description: The App's name. Threads somebody else started are left alone.
+    required: true
+  pr:
+    description: The number of the pull request.
+    required: true
+  threads:
+    description: The threads to resolve, as a JSON list of IDs.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        APP_SLUG: ${{ inputs.app-slug }}
+        PR: ${{ inputs.pr }}
+        THREADS: ${{ inputs.threads }}
+        RUN: ${{ github.action_path }}/../run.py
+      run: python3 -I "${RUN}" resolve

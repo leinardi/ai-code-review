@@ -4,8 +4,10 @@
 
 A GitHub Action that reviews pull requests with Claude, built on
 [`anthropics/claude-code-action`](https://github.com/anthropics/claude-code-action), for public and
-private repositories. **Nothing is implemented yet**: [docs/internal/](docs/internal/) holds the
-requirements and decisions ([brainstorm.md](docs/internal/brainstorm.md)) and the GitHub App's setup
+private repositories. **Only the wiring exists yet**: the review job talks to a fake Claude API and
+publishes a fixed text. [docs/internal/](docs/internal/) holds the requirements and decisions
+([brainstorm.md](docs/internal/brainstorm.md)), how the jobs work together
+([wiring.md](docs/internal/wiring.md)) and the GitHub App's setup
 ([github-app.md](docs/internal/github-app.md)). Experiments run in
 [ai-code-review-sandbox](https://github.com/leinardi/ai-code-review-sandbox), never here.
 
@@ -14,15 +16,16 @@ requirements and decisions ([brainstorm.md](docs/internal/brainstorm.md)) and th
 ```bash
 make check               # pre-commit on all files: the local gate, as CI's pre-commit-all
 make check-stage         # pre-commit on the staged files only
+make test                # the unit tests: no network, no token
 make pre-commit-install  # installs the pre-commit and commit-msg hooks
 make mk-common-update    # refresh the shared .mk snippets from leinardi/make-common@v1
 make help                # lists every target
 ```
 
-Before calling a change done, run `make check`: checkmake, actionlint, markdownlint, shellcheck,
-prettier, the license headers and yamllint. In CI, `ci-result` is the one required check: it needs
-`pre-commit-all` and `conventional-commits` (`ci.yaml`); the reviewdog jobs only annotate pull
-requests.
+Before calling a change done, run `make check` (checkmake, mypy, ruff, actionlint, markdownlint,
+shellcheck, prettier, the license headers and yamllint) and `make test`. In CI, `ci-result` is the
+one required check: it needs `pre-commit-all`, `conventional-commits`, `unit-tests` and
+`isolation-test` (`ci.yaml`); the reviewdog jobs only annotate pull requests.
 
 The Makefile pulls shared snippets from `leinardi/make-common@v1` into `.mk/` on first run. Project
 targets live in the local `.mk/*.mk` files listed in `MK_LOCAL_FILES`, never as recipes in the
@@ -33,7 +36,13 @@ Makefile.
 | Path | What lives there |
 | --- | --- |
 | `Makefile`, `.mk/`, `scripts/bootstrap-mk-common.sh` | make-common: shared snippets in `MK_COMMON_FILES`, local ones in `MK_LOCAL_FILES` |
-| `.github/workflows/ci.yaml` | `pre-commit-all`, `conventional-commits` and the `ci-result` aggregator; the reviewdog jobs on pull requests |
+| `.github/workflows/review.yaml`, `resolve.yaml` | the reusable workflows callers use; `examples/ai-review.yaml` is the caller |
+| `gate/`, `review/`, `publish/`, `resolve/` | thin composite actions, one per job, each with a README |
+| `run.py`, `reviewer/` | the scripts behind them: standard library only, Python 3.12 or later, run with `python3 -I` |
+| `prompts/` | the schema of Claude's answer |
+| `tests/unit/` | pytest, with a fake GitHub in `fakes.py` |
+| `tests/isolation/` | the fake Claude API and the check behind `isolation-test` |
+| `.github/workflows/ci.yaml` | `pre-commit-all`, `conventional-commits`, `unit-tests`, `isolation-test` and the `ci-result` aggregator; the reviewdog jobs on pull requests |
 | `.github/workflows/release.yaml` | the **Release** workflow, on gh-reusable-workflows' `simple-tag-and-release` |
 | `.github/workflows/pre-commit-warmup.yaml` | refreshes the pre-commit cache on `main` (hook config change, weekly) and prunes the older entries; the only writer of that cache ([GitHub conventions](#github-conventions)) |
 | `.license-headers.conf` | which files carry the MIT header ([License headers](#license-headers)) |
@@ -52,6 +61,11 @@ Makefile.
   (`@<sha> # vX.Y.Z`).
 - Give every workflow a top-level `permissions: contents: read`, and widen it only on the job that
   needs more.
+- No job holds both the App's key and the Claude token, and the job that runs Claude can write
+  nothing (`tests/unit/test_workflows.py`). Whatever a pull request says reaches a script through the
+  API or the event file, never through a command line.
+- A pin of `claude-code-action` also fixes the Claude Code version. The flags in
+  `review/action.yaml` are the isolation: a change to either needs `isolation-test` to pass.
 - Pass `${{ }}` expressions into `run:` scripts through `env:`, never inline them in the script.
 - Name workflow files `.yaml`, except a file whose name a trusted publisher (PyPI, npm) is bound to.
 - A new gating CI job is added to `ci-result`'s `needs`. A hook that needs a system tool gets that
@@ -143,6 +157,10 @@ Run before considering an edit done. `make check` applies to every row.
 | You edited | Run |
 | --- | --- |
 | `.github/workflows/**`, `.github/dependabot.yml` | `pre-commit run actionlint --all-files`; reason through each trigger the workflow has (pull request, push, dispatch, schedule) |
+| `reviewer/**`, `run.py`, `tests/unit/**` | `make test`; a security rule gets a test that fails without it |
+| `review/action.yaml`, `tests/isolation/**` | the `isolation-test` CI job; it needs a pull request or a dispatch |
+| `review.yaml`, `resolve.yaml`, the actions | the sandbox cases in [wiring.md](docs/internal/wiring.md) that the change can affect |
+| `requirements-dev.txt` | `make test`; the mypy hook in `.pre-commit-config.yaml` repeats the pytest version |
 | `.pre-commit-config.yaml` | `make check`; a hook that needs a system tool also gets it in `ci.yaml`'s `pre-commit-all` |
 | `Makefile`, the `.mk/*.mk` files in `MK_LOCAL_FILES` | `make check` (checkmake), `make help` |
 | `scripts/bootstrap-mk-common.sh`, the make-common `.mk` files | never by hand: port the change to make-common, then `make mk-common-update` and `make help` |

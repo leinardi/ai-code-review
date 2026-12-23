@@ -66,6 +66,98 @@ jobs:
           git diff --exit-code
           test -z "$(git status --porcelain)"
 
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The oldest Python the actions support: they run on the runner's own python3.
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the test dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements-dev.txt
+
+      - name: Run the unit tests
+        run: make test PYTHON=python
+
+  # Runs review/action.yaml as it ships, against a fake Claude API that asks for forbidden things. A
+  # new claude-code-action pin, and with it a new Claude Code, has to pass this before it can merge.
+  # claude-code-action does not run on a push, nor for someone without write access: a pull request
+  # from a fork fails here until a maintainer brings its commits to a branch of this repository.
+  isolation-test:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start the fake Claude API
+        run: |
+          set -euo pipefail
+          root="${RUNNER_TEMP}/isolation"
+          python3 -I tests/isolation/isolation.py prepare "${root}"
+          python3 -I tests/isolation/fake_api.py \
+            "${root}/script.json" "${root}/record.json" "${root}/port" >"${root}/fake.log" 2>&1 &
+          for _ in {1..50}; do [[ -s "${root}/port" ]] && break; sleep 0.1; done
+          echo "ANTHROPIC_BASE_URL=http://127.0.0.1:$(<"${root}/port")" >>"${GITHUB_ENV}"
+
+      - name: Try to run Claude with debug logging on
+        id: debug
+        continue-on-error: true
+        env:
+          ACTIONS_STEP_DEBUG: "true"
+        uses: ./review
+        with:
+          claude-code-oauth-token: fake-oauth-token
+          github-token: ${{ github.token }}
+          prompt: Review the change.
+          data-dir: ${{ runner.temp }}/isolation/data
+          allowed-bots: "dependabot[bot]"
+          allow-fork: "false"
+
+      - name: Check that Claude did not start
+        env:
+          OUTCOME: ${{ steps.debug.outcome }}
+        run: |
+          [[ "${OUTCOME}" == failure && ! -e "${RUNNER_TEMP}/isolation/record.json" ]]
+
+      - name: Run Claude
+        id: review
+        uses: ./review
+        with:
+          claude-code-oauth-token: fake-oauth-token
+          github-token: ${{ github.token }}
+          prompt: Review the change.
+          data-dir: ${{ runner.temp }}/isolation/data
+          allowed-bots: "dependabot[bot]"
+          allow-fork: "false"
+
+      - name: Check that everything forbidden was refused
+        env:
+          ANSWER: ${{ steps.review.outputs.answer }}
+          SECRET_1: fake-oauth-token
+          SECRET_2: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -I tests/isolation/isolation.py check "${RUNNER_TEMP}/isolation"
+          [[ "$(jq -r .summary <<<"${ANSWER}")" == ok ]]
+          [[ ! -e "${RUNNER_TEMP}/claude-execution-output.json" ]]
+
   # Reports inline PR review comments over a diff range; a push or a manual dispatch has neither a
   # pull request to comment on nor a base ref to diff against. Annotation only: pre-commit-all is
   # the gate, so none of these jobs is needed by ci-result.
@@ -215,13 +307,15 @@ jobs:
           python-version: "3.15.3"
 
   # The single required check: green only when every gating job succeeded. conventional-commits
-  # only runs on pull requests, so it may be skipped on a push or a dispatch. A repository that adds
-  # a gating job (tests, build, audit) adds it to needs.
+  # only runs on pull requests, so it may be skipped on a push or a dispatch, and isolation-test may
+  # be skipped on a push. A repository that adds a gating job (tests, build, audit) adds it to needs.
   ci-result:
     if: always()
     needs:
       - pre-commit-all
       - conventional-commits
+      - unit-tests
+      - isolation-test
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -241,6 +335,9 @@ jobs:
                   and .key == "conventional-commits"
                   and .value.result == "skipped"
                 ) | not
+              )
+            | select(
+                ($event == "push" and .key == "isolation-test" and .value.result == "skipped") | not
               )
             | "\(.key): \(.value.result)"
           ' <<<"${NEEDS}")"

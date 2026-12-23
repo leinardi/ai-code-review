@@ -1,0 +1,47 @@
+name: Resolve threads
+
+# Optional second half of review.yaml: resolves the review threads it found fixed. Separate because
+# GitHub wants contents: write for it, and a reusable workflow that asks for more than its caller
+# grants does not start at all.
+on:
+  workflow_call:
+    inputs:
+      pr:
+        description: "The pr output of review.yaml"
+        required: true
+        type: string
+      app-slug:
+        description: "The app-slug output of review.yaml"
+        required: true
+        type: string
+      threads:
+        description: "The resolve-threads output of review.yaml"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout this workflow's own version
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ai-code-review
+          persist-credentials: false
+
+      - name: Resolve
+        uses: ./.ai-code-review/resolve
+        with:
+          github-token: ${{ github.token }}
+          app-slug: ${{ inputs.app-slug }}
+          pr: ${{ inputs.pr }}
+          threads: ${{ inputs.threads }}

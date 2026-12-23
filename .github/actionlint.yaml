@@ -1,0 +1,8 @@
+# Syntax GitHub accepts and actionlint 1.7.12 does not know yet. Drop an entry once it does.
+paths:
+  .github/workflows/re{view,solve}.yaml:
+    ignore:
+      # A reusable workflow's own repository and commit.
+      - 'property "workflow_(repository|sha)" is not defined in object type'
+      # Keeps every waiting run instead of only the newest.
+      - 'unexpected key "queue" for "concurrency" section'

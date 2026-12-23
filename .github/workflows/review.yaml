@@ -1,0 +1,201 @@
+name: Review
+
+# The reusable workflow a repository calls to have its pull requests reviewed; examples/ai-review.yaml
+# is the caller. No job holds both secrets: gate and publish act as the App and never see the Claude
+# token, and review holds the Claude token, a read-only token and nothing that can post.
+#
+# Phase 0: the review job talks to the fake Claude API of the isolation test, and publish posts a
+# fixed text.
+on:
+  workflow_call:
+    inputs:
+      app-client-id:
+        description: "The client ID of the reviewer's GitHub App"
+        required: true
+        type: string
+      allowed-bots:
+        description: "Bots whose pull requests are reviewed, separated by commas. Empty for none"
+        required: false
+        default: "dependabot[bot]"
+        type: string
+      claude-timeout-minutes:
+        description: "How long Claude may take. More than 40 counts as 40"
+        required: false
+        default: 20
+        type: number
+      sandbox-faults:
+        description: "Delays and failures to inject. For the sandbox's tests only"
+        required: false
+        default: ""
+        type: string
+    secrets:
+      app-private-key:
+        description: "The private key of the reviewer's GitHub App"
+        required: true
+    outputs:
+      pr:
+        description: "The number of the pull request"
+        value: ${{ jobs.gate.outputs.pr }}
+      app-slug:
+        description: "The App's name"
+        value: ${{ jobs.gate.outputs.app-slug }}
+      resolve-threads:
+        description: "The review threads to resolve, as a JSON list of IDs"
+        value: ${{ jobs.publish.outputs.threads }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Not in the review's concurrency group: whoever is refused here has cancelled nothing. A command's
+  # own group keeps two runs for the same comment from both writing its record.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ai-code-review-gate-${{ github.event.comment.id || github.run_id }}
+      cancel-in-progress: false
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+      group: ${{ steps.gate.outputs.group }}
+      fork: ${{ steps.gate.outputs.fork }}
+      pr: ${{ steps.gate.outputs.pr }}
+      request: ${{ steps.gate.outputs.request }}
+      app-slug: ${{ steps.gate.outputs.app-slug }}
+    steps:
+      - name: Checkout this workflow's own version
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ai-code-review
+          persist-credentials: false
+
+      - name: Gate
+        id: gate
+        uses: ./.ai-code-review/gate
+        with:
+          app-client-id: ${{ inputs.app-client-id }}
+          app-private-key: ${{ secrets.app-private-key }}
+          allowed-bots: ${{ inputs.allowed-bots }}
+
+      - name: "Sandbox: a slow gate"
+        if: contains(inputs.sandbox-faults, 'gate-delay')
+        run: sleep 100
+
+  review:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: read
+    concurrency:
+      group: ai-code-review-${{ needs.gate.outputs.group }}
+      cancel-in-progress: true
+    outputs:
+      plan: ${{ steps.start.outputs.plan }}
+    steps:
+      # The default branch, never the pull request: claude-code-action wants a repository to run in,
+      # and Claude may read it.
+      - name: Checkout the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Checkout this workflow's own version
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ai-code-review
+          persist-credentials: false
+
+      - name: Decide what to review
+        id: start
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_SLUG: ${{ needs.gate.outputs.app-slug }}
+          REQUEST: ${{ needs.gate.outputs.request }}
+        run: python3 -I .ai-code-review/run.py start
+
+      - name: "Sandbox: a slow review"
+        if: contains(inputs.sandbox-faults, 'review-delay') && steps.start.outputs.status == 'run'
+        run: sleep 120
+
+      - name: "Sandbox: a failing review"
+        if: contains(inputs.sandbox-faults, 'review-fail') && steps.start.outputs.status == 'run'
+        run: exit 1
+
+      - name: Start the fake Claude API
+        if: steps.start.outputs.status == 'run'
+        env:
+          HANG: ${{ contains(inputs.sandbox-faults, 'claude-hang') }}
+        run: |
+          set -euo pipefail
+          work="${RUNNER_TEMP}/ai-code-review"
+          mkdir -p "${work}/data"
+          echo "Nothing to review yet." >"${work}/data/README.txt"
+          jq -n '[{name: "StructuredOutput", input: {summary: "ok", findings: []}}]' >"${work}/script.json"
+          if [[ "${HANG}" == true ]]; then
+            jq -n '[{hang: 600}]' >"${work}/script.json"
+          fi
+          python3 -I .ai-code-review/tests/isolation/fake_api.py \
+            "${work}/script.json" "${work}/record.json" "${work}/port" >"${work}/fake.log" 2>&1 &
+          for _ in {1..50}; do [[ -s "${work}/port" ]] && break; sleep 0.1; done
+          echo "ANTHROPIC_BASE_URL=http://127.0.0.1:$(<"${work}/port")" >>"${GITHUB_ENV}"
+
+      # Shorter than the job's limit, so that a timeout is a failure and not a cancellation.
+      - name: Review
+        id: review
+        if: steps.start.outputs.status == 'run'
+        timeout-minutes: ${{ inputs.claude-timeout-minutes > 40 && 40 || inputs.claude-timeout-minutes }}
+        uses: ./.ai-code-review/review
+        with:
+          claude-code-oauth-token: fake-token
+          github-token: ${{ github.token }}
+          prompt: Review the pull request.
+          data-dir: ${{ runner.temp }}/ai-code-review/data
+          allowed-bots: ${{ inputs.allowed-bots }}
+          allow-fork: ${{ needs.gate.outputs.fork }}
+
+  # Also runs after a review that failed or was cancelled, and one at a time per pull request. None is
+  # dropped while it waits (queue: max): each looks at the pull request when its turn comes.
+  publish:
+    needs: [gate, review]
+    if: always() && needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ai-code-review-publish-${{ needs.gate.outputs.pr }}
+      cancel-in-progress: false
+      queue: max
+    outputs:
+      threads: ${{ steps.publish.outputs.threads }}
+    steps:
+      - name: Checkout this workflow's own version
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ai-code-review
+          persist-credentials: false
+
+      - name: "Sandbox: a slow publish"
+        if: contains(inputs.sandbox-faults, 'publish-delay')
+        run: sleep 60
+
+      - name: Publish
+        id: publish
+        uses: ./.ai-code-review/publish
+        with:
+          app-client-id: ${{ inputs.app-client-id }}
+          app-private-key: ${{ secrets.app-private-key }}
+          request: ${{ needs.gate.outputs.request }}
+          review-result: ${{ needs.review.result }}
+          plan: ${{ needs.review.outputs.plan }}
+          text: "Wiring test: nothing was reviewed."
+          stop-after-post: ${{ contains(inputs.sandbox-faults, 'publish-stop') }}
+          list-threads: ${{ contains(inputs.sandbox-faults, 'resolve-all') }}

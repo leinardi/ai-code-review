@@ -1,0 +1,51 @@
+# MIT License
+#
+# Copyright (c) 2026 Roberto Leinardi
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+#
+"""Which job of review.yaml can hold which secret, read from the file."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def jobs(name: str) -> dict[str, str]:
+    text = (ROOT / ".github/workflows" / name).read_text(encoding="utf-8").split("\njobs:\n")[1]
+    parts = re.split(r"^  ([a-z-]+):$", text, flags=re.MULTILINE)
+    return dict(zip(parts[1::2], parts[2::2], strict=True))
+
+
+def test_no_job_holds_both_secrets() -> None:
+    found = {name: set(re.findall(r"secrets\.([a-z-]+)", text)) for name, text in jobs("review.yaml").items()}
+    assert found == {"gate": {"app-private-key"}, "review": set(), "publish": {"app-private-key"}}
+
+
+def test_the_whole_secrets_context_is_never_used() -> None:
+    for path in (ROOT / ".github/workflows").glob("re*.yaml"):
+        assert not re.search(r"secrets\s*\)|secrets\s*\[|secrets:\s*inherit", path.read_text(encoding="utf-8"))
+
+
+def test_review_can_write_nothing() -> None:
+    assert ": write" not in jobs("review.yaml")["review"]
+    assert "secrets." not in jobs("resolve.yaml")["resolve"]
