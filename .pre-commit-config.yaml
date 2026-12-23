@@ -59,6 +59,11 @@ repos:
         additional_dependencies: ["prettier@3.9.9"]
         files: \.(yml|yaml)$
         args: ["--write"]
+  # Every code file carries the MIT header: .license-headers.conf names the files and the text.
+  - repo: https://github.com/leinardi/make-common
+    rev: v1.21.0
+    hooks:
+      - id: check-license-headers
   - repo: https://github.com/adrienverge/yamllint
     rev: v1.38.0
     hooks:

@@ -2,10 +2,12 @@
 
 ## What this is
 
-The default template for `leinardi/*` repositories: the shared scaffolding (Makefile, pre-commit
-hooks, CI, release, GitHub settings files, docs, skills) with no language or stack yet. Repositories
-created from it copy these files once; a change here reaches only the repositories created
-afterwards, so a fix that existing repositories need is ported to them separately.
+A GitHub Action that reviews pull requests with Claude, built on
+[`anthropics/claude-code-action`](https://github.com/anthropics/claude-code-action), for public and
+private repositories. **Nothing is implemented yet**: [docs/internal/](docs/internal/) holds the
+requirements and decisions ([brainstorm.md](docs/internal/brainstorm.md)) and the GitHub App's setup
+([github-app.md](docs/internal/github-app.md)). Experiments run in
+[ai-code-review-sandbox](https://github.com/leinardi/ai-code-review-sandbox), never here.
 
 ## Common commands
 
@@ -18,8 +20,9 @@ make help                # lists every target
 ```
 
 Before calling a change done, run `make check`: checkmake, actionlint, markdownlint, shellcheck,
-prettier and yamllint. In CI, `ci-result` is the one required check: it needs `pre-commit-all` and
-`conventional-commits` (`ci.yaml`); the reviewdog jobs only annotate pull requests.
+prettier, the license headers and yamllint. In CI, `ci-result` is the one required check: it needs
+`pre-commit-all` and `conventional-commits` (`ci.yaml`); the reviewdog jobs only annotate pull
+requests.
 
 The Makefile pulls shared snippets from `leinardi/make-common@v1` into `.mk/` on first run. Project
 targets live in the local `.mk/*.mk` files listed in `MK_LOCAL_FILES`, never as recipes in the
@@ -33,7 +36,8 @@ Makefile.
 | `.github/workflows/ci.yaml` | `pre-commit-all`, `conventional-commits` and the `ci-result` aggregator; the reviewdog jobs on pull requests |
 | `.github/workflows/release.yaml` | the **Release** workflow, on gh-reusable-workflows' `simple-tag-and-release` |
 | `.github/workflows/pre-commit-warmup.yaml` | refreshes the pre-commit cache on `main` (hook config change, weekly) and prunes the older entries; the only writer of that cache ([GitHub conventions](#github-conventions)) |
-| `.license-headers.conf` | which files carry which license header, off until the repository has a license ([License headers](#license-headers)) |
+| `.license-headers.conf` | which files carry the MIT header ([License headers](#license-headers)) |
+| `docs/internal/` | requirements, decisions and maintainer guides |
 | `.agents/skills/` | project skills; `.claude/skills` is a symlink to it |
 
 ### Generated or vendored: never hand-edit
@@ -57,7 +61,7 @@ Makefile.
 
 ## GitHub conventions
 
-Shared by every `leinardi/*` repository; a repository created from this template keeps them.
+Shared by every `leinardi/*` repository.
 
 - **Jobs:** every job sets `timeout-minutes` (a composite action cannot time out its own steps).
   Every checkout that pushes nothing sets `persist-credentials: false`.
@@ -83,40 +87,16 @@ Shared by every `leinardi/*` repository; a repository created from this template
   and separate production and development groups; the others use `chore(deps)`. GitHub Actions
   pins ship only where callers run them (an `action.yaml`, a reusable workflow): those directories
   get their own `fix(deps)` entry, and the repository's own workflows stay `chore(deps)`.
-- **Issue and pull request templates:** keep the Step 1/2/3 structure. A repository fills in the
-  `slot:` comments (project name, version command, the environment block as a whole, the snippet
-  language, extra checkboxes) and removes the comments. The pull request checklist always keeps
-  the Conventional Commits and validation-matrix items.
+- **Issue and pull request templates:** keep the Step 1/2/3 structure. The pull request checklist
+  always keeps the Conventional Commits and validation-matrix items.
 
 ## License headers
 
-The template has no `LICENSE`, so nothing checks headers here. `.license-headers.conf` is ready for
-the repository that picks one: it configures the `check-license-headers` pre-commit hook of
-[make-common](https://github.com/leinardi/make-common), whose README documents every keyword. The
-hook refuses the file while it names no license. To enable it:
-
-1. Add the `LICENSE`, and uncomment the block of that license in `.license-headers.conf` (MIT; its
-   comments hold the lines to ask for under Apache-2.0 and GPL-3.0-or-later). Add a `govern` line
-   for each kind of code file in the stack, and exempt generated and vendored files with `exempt`
-   lines above the block, each for a reason.
-2. Wire the hook into `.pre-commit-config.yaml`, at the latest make-common release:
-
-   ```yaml
-   - repo: https://github.com/leinardi/make-common
-     rev: v1.21.0
-     hooks:
-       - id: check-license-headers
-   ```
-
-3. Run `pre-commit run check-license-headers --all-files`, and add the header to every file it lists
-   (after the shebang), with the year the file was first committed:
-   `git log --diff-filter=A --follow --format=%ad --date=format:%Y -- <file> | tail -1`. An
-   IntelliJ copyright profile in `.idea/copyright/` (which `.gitignore` tracks) keeps new files
-   right.
-4. Rewrite this section to say what the check enforces, and its validation matrix row to run it.
-
-Governed by the block as it ships: shell scripts, the Makefile and the repo-local `.mk` fragments.
-Never YAML, JSON or Markdown. The make-common files are skipped: they carry make-common's own header.
+The repository is MIT-licensed (`LICENSE`). The `check-license-headers` pre-commit hook, from
+`leinardi/make-common` and configured in `.license-headers.conf`, fails on any tracked shell or
+Python script, the Makefile or a repo-local `.mk` fragment whose first lines lack the MIT notice
+with Roberto Leinardi's copyright. Never YAML, JSON or Markdown. The make-common files are exempt:
+they carry make-common's own header. A new file takes the year it was first committed.
 
 ## Markdown
 
@@ -166,7 +146,7 @@ Run before considering an edit done. `make check` applies to every row.
 | `.pre-commit-config.yaml` | `make check`; a hook that needs a system tool also gets it in `ci.yaml`'s `pre-commit-all` |
 | `Makefile`, the `.mk/*.mk` files in `MK_LOCAL_FILES` | `make check` (checkmake), `make help` |
 | `scripts/bootstrap-mk-common.sh`, the make-common `.mk` files | never by hand: port the change to make-common, then `make mk-common-update` and `make help` |
-| `.license-headers.conf` | once it names a license, `pre-commit run check-license-headers --all-files`, and see a file without the header fail it |
+| `.license-headers.conf` | `pre-commit run check-license-headers --all-files`, and see a file without the header fail it |
 | `**/*.md`, `.agents/skills/**` | `make check` (markdownlint); prose wrapped at 100 columns |
 
 ## Project skills

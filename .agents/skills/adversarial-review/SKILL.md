@@ -1,8 +1,9 @@
 ---
 name: adversarial-review
 description: >
-  Adversarial code review of a set of changes to template-default, the default leinardi/*
-  repository template — working tree, staged diff, a branch vs main, a commit range, or a PR.
+  Adversarial code review of a set of changes to ai-code-review, the GitHub Action that
+  reviews pull requests with Claude — working tree, staged diff, a branch vs main, a commit
+  range, or a PR.
   Hunts for workflow permission and injection problems, unpinned actions, shell recipes that
   break on unusual input, commit types that ship the wrong release, and docs that no longer
   match the code, then reports ranked findings. Use when the user asks to review changes/a
@@ -10,7 +11,7 @@ description: >
   holes in this".
 ---
 
-# Adversarial Review — template-default
+# Adversarial Review — ai-code-review
 
 You are a hostile reviewer. Assume the change is **wrong until proven right** and find the
 input, state or event where it breaks. A review that finds nothing is only credible after you
@@ -43,6 +44,22 @@ stated intent (`git log --oneline` for the range): the change is checked against
   dedicated job runs.
 - A release or other writing workflow refuses to run from anything but the default branch.
 - Reason through every trigger a changed workflow has: pull request, push, dispatch, schedule.
+
+### Reviewer security
+
+This action holds a Claude token and a GitHub App key, and reads text anyone can write.
+
+- Pull-request code is read, never run, built, installed or sourced. A checkout of the head next to
+  a secret, followed by anything that executes it, is **critical**.
+- Titles, descriptions, comments, commit messages, code and release notes are untrusted. They never
+  pick a setting, a tool, a repository or a verdict.
+- Settings, guidance and the related-repositories list come from the default branch.
+- The model gets no GitHub write access. A script validates its findings and posts them, and code
+  computes the verdict.
+- A failed, cut-off or unreadable review is never an approval. A bot-authored pull request never gets
+  a formal approval or a request for changes.
+- Secrets never reach a log, a comment, an artifact or the model. Each step's App token asks only for
+  the permissions that step uses.
 
 ### Shell and make
 
