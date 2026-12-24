@@ -1,0 +1,206 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/leinardi/ai-code-review/main/schema/settings.schema.json",
+  "title": "Settings of ai-code-review",
+  "description": "The file .ai-code-review.yaml in the root of the default branch. Every setting is optional.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "approve": {
+      "description": "Approve or request changes, and report the check ai-code-review (branch). See the README first.",
+      "type": "boolean",
+      "default": false
+    },
+    "allowed-bots": {
+      "description": "Bots whose pull requests are reviewed. An empty list for none.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,98}(\\[bot\\])?$"
+      },
+      "default": [
+        "dependabot[bot]"
+      ]
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "effort": {
+          "description": "How hard the model thinks, unless /review says otherwise.",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "default": "medium"
+        },
+        "max-changed-lines": {
+          "description": "A larger change gets a notice instead of a review. /review allows five times as much.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000000,
+          "default": 4000
+        },
+        "timeout-minutes": {
+          "description": "How long Claude may take.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 40,
+          "default": 20
+        }
+      }
+    },
+    "models": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "strong": {
+          "description": "The model that strong stands for, here and in /review strong.",
+          "$ref": "#/definitions/model",
+          "default": "opus"
+        },
+        "weak": {
+          "description": "The model that weak stands for, here and in /review weak.",
+          "$ref": "#/definitions/model",
+          "default": "sonnet"
+        },
+        "full": {
+          "description": "Which of the two reviews a whole pull request.",
+          "$ref": "#/definitions/tier",
+          "default": "strong"
+        },
+        "incremental": {
+          "description": "Which of the two reviews what is new since the last round.",
+          "$ref": "#/definitions/tier",
+          "default": "strong"
+        }
+      }
+    },
+    "exclude": {
+      "description": "Changed files that are not reviewed, as glob patterns. Replaces the default.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/path"
+      },
+      "default": [
+        "**/*.lock",
+        "**/*.min.css",
+        "**/*.min.js",
+        "**/*.snap",
+        "**/go.sum",
+        "**/npm-shrinkwrap.json",
+        "**/package-lock.json",
+        "**/pnpm-lock.yaml",
+        "**/node_modules/**",
+        "**/vendor/**"
+      ]
+    },
+    "guidance": {
+      "description": "Files with the repository's review rules, the most important one first. Replaces the default.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/path"
+      },
+      "default": [
+        ".agents/skills/adversarial-review/SKILL.md"
+      ]
+    },
+    "instructions": {
+      "description": "More instructions for the reviewer.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "default": []
+    },
+    "related": {
+      "description": "Repositories this one depends on, for the reviewer to read.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "why"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "repo"
+            ]
+          },
+          {
+            "required": [
+              "repos"
+            ]
+          }
+        ],
+        "properties": {
+          "repo": {
+            "$ref": "#/definitions/repository"
+          },
+          "repos": {
+            "description": "Several with the same reason.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/definitions/repository"
+            }
+          },
+          "why": {
+            "description": "What is there, and when to look.",
+            "type": "string",
+            "minLength": 1
+          },
+          "clone": {
+            "description": "eager: copied before every review. on-demand: fetched when the reviewer asks for it.",
+            "enum": [
+              "eager",
+              "on-demand"
+            ],
+            "default": "eager"
+          }
+        }
+      },
+      "default": []
+    },
+    "allow-private-related": {
+      "description": "Lets a public repository's reviews read private related ones. Their code can then show up in public.",
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "definitions": {
+    "model": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$"
+    },
+    "tier": {
+      "enum": [
+        "strong",
+        "weak"
+      ]
+    },
+    "path": {
+      "description": "A path or a glob pattern from the root of the repository. Quote one that begins with an asterisk.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[^/!]"
+    },
+    "repository": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$"
+    }
+  }
+}

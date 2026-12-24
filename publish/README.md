@@ -13,10 +13,12 @@ whether another run already posted this result and whether the pull request has 
   a request for changes when none is in force.
 - What a run left unfinished is finished first, also when this run has nothing to post.
 - With `approve` on, the review approves or requests changes, if the rules of the target branch make
-  that safe. The check on the commit is set last. An approval is withdrawn when the pull request
-  changed meanwhile.
+  that safe. The check on the commit is set last. An approval is withdrawn when the pull request or
+  the settings changed meanwhile.
+- It reads the settings itself, before it starts and around everything it approves. Those of the review
+  can be older.
 - After a failed or timed-out review the summary says "Not reviewed", and the run fails.
 - After a cancellation nothing new is posted, and a `/review` stays open for the next run.
 
-The inputs and outputs are described in [action.yaml](action.yaml). Its App token asks for contents
-read, issues write and pull-requests write, and with `approve` on for checks write.
+The inputs and outputs are described in [action.yaml](action.yaml). Its App token is that of
+[gate](../gate/README.md).

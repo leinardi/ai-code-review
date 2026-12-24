@@ -27,8 +27,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from reviewer import bundle
-
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -48,15 +46,15 @@ def test_no_job_holds_both_secrets() -> None:
     }
 
 
-def test_the_default_guidance_is_the_one_that_may_be_missing() -> None:
+def test_settings_come_from_the_file_alone() -> None:
+    """An input would be a second place for them, and only the gate's version may reach a review."""
     text = (ROOT / ".github/workflows/review.yaml").read_text(encoding="utf-8")
-    assert re.findall(r"^      guidance-file:\n(?:        .*\n)*?        default: (.*)$", text, re.MULTILINE) == [bundle.DEFAULT_GUIDANCE]
-
-
-def test_every_round_uses_the_strong_model_by_default() -> None:
-    text = (ROOT / ".github/workflows/review.yaml").read_text(encoding="utf-8")
-    found = dict(re.findall(r"^      ([a-z]+-(?:model|review)):\n(?:        .*\n)*?        default: (.*)$", text, re.MULTILINE))
-    assert found == {"strong-model": "opus", "weak-model": "sonnet", "full-review": "strong", "incremental-review": "strong"}
+    assert set(re.findall(r"inputs\.([a-z-]+)", text)) == {"app-client-id", "sandbox-faults"}
+    assert re.findall(r"SETTINGS: (.*)", text) == ["${{ needs.gate.outputs.settings }}"]
+    for name in ("gate", "publish", "reconcile"):
+        action = (ROOT / name / "action.yaml").read_text(encoding="utf-8")
+        assert re.findall(r"run: (.*)", action)[0] == 'python3 -I "${RUN}" settings', name
+        assert "SETTINGS: ${{ steps.settings.outputs.settings }}" in action, name
 
 
 def test_the_whole_secrets_context_is_never_used() -> None:
@@ -75,7 +73,7 @@ def test_app_tokens_cannot_write_code() -> None:
     assert {path.parent.name for path in holders} == {"gate", "publish", "reconcile"}
     for path in holders:
         # Without any permission, a token gets everything the App has.
-        assert re.findall(r"permission-contents: (.*)", path.read_text(encoding="utf-8")) == ["read"], path
+        assert re.findall(r"permission-contents: (.*)", path.read_text(encoding="utf-8")) == ["read", "read"], path
 
 
 def test_the_unchecked_answer_is_never_a_variable() -> None:

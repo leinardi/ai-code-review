@@ -29,16 +29,17 @@ from typing import Any
 
 import pytest
 
-from fakes import APP, APP_ID, FORK, OWNER, REPO, FakeGitHub, pull
+from fakes import APP, APP_ID, APPROVING, BASIS, FORK, OWNER, REPO, RULES, FakeGitHub, pull
 from reviewer import approval, bundle, checks, gate, ledger, notes, publish, records, start, verdict
 from reviewer.bundle import Meta
 from reviewer.contract import Account, Answer, Finding
 from reviewer.identity import Identity
+from reviewer.settings import FILE, Reader, Settings
 from reviewer.start import Plan, Request
 
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 NAME = "ai-code-review (main)"
-META = Meta(bundle.REVIEW, 10, 100, 2, (), "opus", "medium")
+META = Meta(bundle.REVIEW, 10, 100, 2, (), "opus", "medium", basis=BASIS)
 BUG = Finding("a.py", 3, 0, "RIGHT", "high", "correctness", "Title", "Problem", "Impact", "Fix", None, is_inline=True)
 CLEAN = Answer("Fine.", "approve", ())
 WRONG = Answer("One.", "request_changes", (BUG,))
@@ -58,16 +59,17 @@ def rules(*, dismiss: bool = True, strict: bool = True, app: int | None = APP_ID
 
 def github(*pulls: dict[str, Any]) -> FakeGitHub:
     fake = FakeGitHub(*(pulls or (pull(),)))
+    fake.files[FILE] = APPROVING
     fake.rules = {"main": rules(), "dev": rules(name="ai-code-review (dev)")}
     return fake
 
 
 def context(fake: FakeGitHub, number: int = 7) -> publish.Context:
-    return publish.Context(fake, REPO, APP, Request("auto", "synchronize", number, 0, ""), approve=True)
+    return publish.Context(fake, REPO, APP, Request("auto", "synchronize", number, 0, ""), RULES, Reader(fake))
 
 
 def begin(fake: FakeGitHub, number: int = 7) -> Plan:
-    return start.plan(fake, REPO, APP, context(fake, number).request, approve=True)
+    return start.plan(fake, REPO, APP, context(fake, number).request, BASIS)
 
 
 def end(fake: FakeGitHub, plan: Plan, answer: Answer | None = CLEAN, meta: Meta = META, result: str = "success") -> None:
@@ -92,7 +94,7 @@ def states(fake: FakeGitHub) -> list[str]:
 
 
 def event(fake: FakeGitHub, action: str, number: int = 7, **more: Any) -> int:
-    return checks.after_event(fake, REPO, APP, {"action": action, "pull_request": fake.pulls[number], **more})
+    return checks.after_event(fake, REPO, APP, {"action": action, "pull_request": fake.pulls[number], **more}, BASIS)
 
 
 @pytest.mark.parametrize(
@@ -144,13 +146,13 @@ def test_bots_and_forks_get_no_verdict(item: dict[str, Any], reason: str) -> Non
 
 def test_switched_off_there_is_neither_verdict_nor_check() -> None:
     fake = github()
-    off = replace(context(fake), approve=False)
+    off = replace(context(fake), policy=Settings())
     publish.publish(off, publish.Job("success", begin(fake), META, CLEAN, ""))
     assert (states(fake), fake.checks) == ([], [])
     # Switched on later, the version that is reviewed already gets its approval without a new review.
     plan = begin(fake)
     assert plan.status == start.RUN
-    end(fake, plan, None, Meta(bundle.UNCHANGED, 0, 0, since=A))
+    end(fake, plan, None, Meta(bundle.UNCHANGED, 0, 0, basis=BASIS, since=A))
     assert states(fake) == ["APPROVED"]
     assert check(fake) == checks.GREEN
 
@@ -262,7 +264,7 @@ def test_retarget_takes_the_approval_away_and_the_way_back_returns_it() -> None:
     event(fake, "edited", changes={"base": {"ref": {"from": "dev"}}})
     plan = begin(fake)
     assert plan.status == start.RUN
-    end(fake, plan, None, Meta(bundle.UNCHANGED, 0, 0, since=A))
+    end(fake, plan, None, Meta(bundle.UNCHANGED, 0, 0, basis=BASIS, since=A))
     assert states(fake) == ["DISMISSED", "APPROVED"]
     assert begin(fake).status == start.SKIP
 
@@ -316,7 +318,7 @@ def test_new_state_of_the_target_branch_ends_the_approval_and_needs_a_review() -
 def test_late_event_does_not_take_a_newer_approval_away() -> None:
     fake = github(pull(head=B))
     review(fake)
-    checks.after_event(fake, REPO, APP, {"action": "synchronize", "pull_request": pull(head=A), "before": C})
+    checks.after_event(fake, REPO, APP, {"action": "synchronize", "pull_request": pull(head=A), "before": C}, BASIS)
     assert states(fake) == ["APPROVED"]
 
 
@@ -325,7 +327,7 @@ def test_amended_message_keeps_the_verdict_without_a_review() -> None:
     review(fake)
     fake.pulls[7] = pull(head=B)
     event(fake, "synchronize", before=A)
-    end(fake, begin(fake), None, Meta(bundle.UNCHANGED, 0, 0, since=A))
+    end(fake, begin(fake), None, Meta(bundle.UNCHANGED, 0, 0, basis=BASIS, since=A))
     assert states(fake) == ["DISMISSED", "APPROVED"]
     assert fake.reviews[1]["commit"] == B
     assert check(fake, B) == checks.GREEN
@@ -337,37 +339,37 @@ def test_amended_message_does_not_approve_what_has_open_findings() -> None:
     fake = github()
     review(fake, WRONG)
     fake.pulls[7] = pull(head=B)
-    end(fake, begin(fake), None, Meta(bundle.UNCHANGED, 0, 0, since=A))
+    end(fake, begin(fake), None, Meta(bundle.UNCHANGED, 0, 0, basis=BASIS, since=A))
     assert states(fake) == ["CHANGES_REQUESTED"]
     assert check(fake, B) == checks.RED
 
 
 def test_rebase_skipped_without_approvals_does_not_count_as_looked_at() -> None:
     fake = github()
-    off = replace(context(fake), approve=False)
+    off = replace(context(fake), policy=Settings())
     publish.publish(off, publish.Job("success", begin(fake), META, CLEAN, ""))
     fake.pulls[7] = pull(head=B)
     fake.merge_bases[("main", B)] = "n" * 40
     plan = start.plan(fake, REPO, APP, off.request)
-    publish.publish(off, publish.Job("success", plan, Meta(bundle.UNCHANGED, 0, 0, since=A), None, ""))
+    publish.publish(off, publish.Job("success", plan, Meta(bundle.UNCHANGED, 0, 0, basis=BASIS, since=A), None, ""))
     assert start.plan(fake, REPO, APP, off.request).status == start.SKIP
     current = ledger.read(notes.load(fake, REPO, 7, APP))
     assert current is not None
     assert current.checked == Identity(A, "main", "m" * 40)
     # With approvals switched on, it is no approved version.
-    assert not checks.settle(fake, REPO, APP, 7)
-    assert not start.is_reviewed(notes.load(fake, REPO, 7, APP), current.reviewed, approve=True)
+    assert not checks.settle(fake, REPO, APP, 7, Reader(fake))
+    assert not start.is_reviewed(notes.load(fake, REPO, 7, APP), current.reviewed, BASIS)
     # Nor after another round without approvals, which has not looked at the target branch either.
     fake.pulls[7] = pull(head=C)
     fake.merge_bases[("main", C)] = "n" * 40
     plan = start.plan(fake, REPO, APP, off.request)
     publish.publish(off, publish.Job("success", plan, replace(META, since=B, is_complete=False), CLEAN, ""))
-    assert not checks.settle(fake, REPO, APP, 7)
+    assert not checks.settle(fake, REPO, APP, 7, Reader(fake))
 
 
 def test_result_of_newer_code_does_not_approve_an_older_version() -> None:
     fake = github()
-    off = replace(context(fake), approve=False)
+    off = replace(context(fake), policy=Settings())
 
     def step(head: str, base: str, answer: Answer | None, meta: Meta) -> None:
         fake.pulls[7] = pull(head=head)
@@ -375,29 +377,29 @@ def test_result_of_newer_code_does_not_approve_an_older_version() -> None:
         publish.publish(off, publish.Job("success", start.plan(fake, REPO, APP, off.request), meta, answer, ""))
 
     step(A, "m", WRONG, META)
-    step(B, "n", None, Meta(bundle.UNCHANGED, 0, 0, since=A))
+    step(B, "n", None, Meta(bundle.UNCHANGED, 0, 0, basis=BASIS, since=A))
     fixed = replace(CLEAN, earlier=(Account("r1.1", "fixed", "Gone."),))
     step(C, "n", fixed, replace(META, since=B, is_complete=False))
     # Approvals are switched on, and the branch goes back to the version with the bug.
     fake.pulls[7] = pull(head=A)
-    assert not start.is_reviewed(notes.load(fake, REPO, 7, APP), Identity(A, "main", "m" * 40), approve=True)
-    end(fake, begin(fake), None, Meta(bundle.UNCHANGED, 0, 0, since=A))
+    assert not start.is_reviewed(notes.load(fake, REPO, 7, APP), Identity(A, "main", "m" * 40), BASIS)
+    end(fake, begin(fake), None, Meta(bundle.UNCHANGED, 0, 0, basis=BASIS, since=A))
     assert "APPROVED" not in states(fake)
     assert check(fake) != checks.GREEN
 
 
 def test_skipped_excluded_file_carries_no_approval() -> None:
     fake = github()
-    off = replace(context(fake), approve=False)
+    off = replace(context(fake), policy=Settings())
     publish.publish(off, publish.Job("success", begin(fake), META, CLEAN, ""))
     fake.pulls[7] = pull(head=B)
     plan = start.plan(fake, REPO, APP, off.request)
-    publish.publish(off, publish.Job("success", plan, Meta(bundle.UNCHANGED, 0, 0, since=A, is_complete=False), None, ""))
+    publish.publish(off, publish.Job("success", plan, Meta(bundle.UNCHANGED, 0, 0, basis=BASIS, since=A, is_complete=False), None, ""))
     current = ledger.read(notes.load(fake, REPO, 7, APP))
     assert current is not None
     assert current.checked is not None
     assert (current.reviewed.head, current.checked.head) == (B, A)
-    assert not checks.settle(fake, REPO, APP, 7)
+    assert not checks.settle(fake, REPO, APP, 7, Reader(fake))
 
 
 def test_edited_approval_is_dismissed() -> None:
@@ -413,7 +415,7 @@ def test_ledger_of_an_older_release_carries_no_approval() -> None:
     fake = github()
     old = {"kind": notes.LEDGER, "round": 1, "result": verdict.CLEAN, "entries": [], **Identity(A, "main", "m" * 40).as_dict()}
     fake.write(fake.comments, notes.hide(old))
-    assert not checks.settle(fake, REPO, APP, 7)
+    assert not checks.settle(fake, REPO, APP, 7, Reader(fake))
     assert begin(fake).status == start.RUN
     assert start.plan(fake, REPO, APP, context(fake).request).status == start.SKIP
 
@@ -422,11 +424,11 @@ def test_edited_ledger_or_a_person_s_review_carries_no_approval() -> None:
     fake = github()
     review(fake)
     fake.comments[0]["editor"] = fake.actor("somebody", "User")
-    assert not checks.settle(fake, REPO, APP, 7)
+    assert not checks.settle(fake, REPO, APP, 7, Reader(fake))
     fake.comments[0]["editor"] = None
     fake.reviews[0]["author"] = fake.actor(OWNER, "User")
     assert approval.formal(fake, REPO, 7, APP) == []
-    assert not checks.settle(fake, REPO, APP, 7)
+    assert not checks.settle(fake, REPO, APP, 7, Reader(fake))
 
 
 def test_check_of_another_app_is_left_alone() -> None:

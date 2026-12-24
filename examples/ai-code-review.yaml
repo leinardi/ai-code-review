@@ -1,0 +1,43 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/leinardi/ai-code-review/<commit>/schema/settings.schema.json
+#
+# Copy to .ai-code-review.yaml in the root of the default branch, and keep only what differs from the
+# defaults, which are shown here. Put a pattern that begins with an asterisk in quotes: YAML gives it
+# another meaning.
+
+# Lets the App approve and request changes. The target branch needs the rules in the README first.
+approve: false
+
+allowed-bots:
+  - "dependabot[bot]"
+
+review:
+  effort: medium
+  max-changed-lines: 4000
+  timeout-minutes: 20
+
+models:
+  strong: opus
+  weak: sonnet
+  full: strong
+  incremental: strong
+
+exclude:
+  - "**/*.lock"
+  - "**/*.min.css"
+  - "**/*.min.js"
+  - "**/*.snap"
+  - "**/go.sum"
+  - "**/npm-shrinkwrap.json"
+  - "**/package-lock.json"
+  - "**/pnpm-lock.yaml"
+  - "**/node_modules/**"
+  - "**/vendor/**"
+
+guidance:
+  - .agents/skills/adversarial-review/SKILL.md
+# instructions:
+#   - text: Report every new setting that is missing in config.example.toml.
+# related:
+#   - repo: owner/shared-library
+#     why: The parser this project builds on.
+allow-private-related: false

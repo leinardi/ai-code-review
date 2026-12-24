@@ -36,6 +36,7 @@ from reviewer.bundle import Meta
 from reviewer.contract import Account, Answer, Finding, parse
 from reviewer.diff import Change
 from reviewer.identity import Identity
+from reviewer.settings import Settings
 from reviewer.start import Request
 
 A, B, C = "a" * 40, "b" * 40, "c" * 40
@@ -51,7 +52,7 @@ def finding(title: str = "Title", severity: str = "high", **changes: Any) -> Fin
 def review(github: FakeGitHub, head: str, answer: Answer, meta: Meta = FULL) -> list[str]:
     """One whole round. Returns the conversations to resolve."""
     github.pulls[7] = pull(head=head)
-    context = publish.Context(github, REPO, APP, PUSH)
+    context = publish.Context(github, REPO, APP, PUSH, Settings(), Settings)
     plan = start.plan(github, REPO, APP, PUSH)
     assert publish.publish(context, publish.Job("success", plan, meta, answer, "https://run.test"))
     return publish.finished_threads(context)
@@ -170,7 +171,7 @@ def test_nothing_new_moves_the_ledger_on() -> None:
     # The comparison was with a version that is not the last one any more.
     github.pulls[7] = pull(head=C)
     publish.publish(
-        publish.Context(github, REPO, APP, PUSH),
+        publish.Context(github, REPO, APP, PUSH, Settings(), Settings),
         publish.Job("success", start.plan(github, REPO, APP, PUSH), Meta(bundle.UNCHANGED, 0, 0, since=A), None, ""),
     )
     assert known(github).reviewed.head == B
@@ -178,7 +179,7 @@ def test_nothing_new_moves_the_ledger_on() -> None:
 
 def test_run_that_ended_before_the_ledger_is_repaired() -> None:
     github = FakeGitHub(pull(head=A))
-    context = publish.Context(github, REPO, APP, PUSH)
+    context = publish.Context(github, REPO, APP, PUSH, Settings(), Settings)
     job = publish.Job("success", start.plan(github, REPO, APP, PUSH), FULL, Answer("One.", "approve", (finding(),)), "")
     publish.publish(context, job)
     github.comments.clear()
@@ -275,7 +276,7 @@ def test_late_finding_does_not_block_in_the_next_round_either() -> None:
 @pytest.mark.parametrize("other", [pull(head=B), pull(head=A, base="dev")])
 def test_going_back_to_an_older_version_is_a_new_round(other: dict[str, Any]) -> None:
     github = FakeGitHub(pull(head=A))
-    context = publish.Context(github, REPO, APP, PUSH)
+    context = publish.Context(github, REPO, APP, PUSH, Settings(), Settings)
     fixed = Answer("Fixed.", "approve", (), (Account("r1.1", "fixed", "Gone."),))
     for state, answer in (
         (pull(head=A), Answer("Bug.", "approve", (finding(),))),
@@ -299,7 +300,7 @@ def test_result_for_older_code_still_counts_the_open_findings() -> None:
     plan = start.plan(github, REPO, APP, PUSH)
     github.pulls[7] = pull(head=C)
     answer = replace(CLEAN, earlier=(Account("r1.1", "open", "Still there."),))
-    publish.publish(publish.Context(github, REPO, APP, PUSH), publish.Job("success", plan, later(A), answer, ""))
+    publish.publish(publish.Context(github, REPO, APP, PUSH, Settings(), Settings), publish.Job("success", plan, later(A), answer, ""))
     body = github.comments[-1]["body"]
     assert "The pull request has changed since" in body
     assert "#### Last review, of `bbbbbbb`: 🔴 Changes needed" in body

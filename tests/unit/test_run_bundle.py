@@ -25,7 +25,6 @@
 from __future__ import annotations
 
 import json
-import re
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -36,15 +35,20 @@ from test_git import Repo, numbered
 from test_scope import PullRequest
 
 from fakes import APP, REPO, FakeGitHub, pull
-from reviewer import bundle, cli, ledger, notes, related, verdict
+from reviewer import bundle, cli, ledger, notes, related, settings, verdict
 from reviewer.command import Options
 from reviewer.contract import Answer
 from reviewer.identity import Identity
+from reviewer.settings import DEFAULT_EXCLUDE, Settings
 from reviewer.start import RUN, Plan
 
 
 def record(github: FakeGitHub, known: ledger.Ledger) -> None:
     github.write(github.comments, notes.hide(ledger.finished(known)))
+
+
+# Small, and without review rules.
+SETTINGS = Settings(max_changed_lines=10, exclude=("*.lock",), incremental_review="weak", guidance=())
 
 
 class Round:
@@ -56,23 +60,25 @@ class Round:
         self.github = FakeGitHub(pull(title="T", body="D"))
         self.root = root
         self.count = 0
+        self.related: tuple[related.Entry, ...] = ()
         self.monkeypatch = monkeypatch
         monkeypatch.setattr(cli, "_api", lambda: self.github)
         monkeypatch.chdir(root)
 
-    def reviewed(self, *, checked: Identity | None, entries: tuple[ledger.Entry, ...] = ()) -> None:
+    def reviewed(self, *, checked: Identity | None, entries: tuple[ledger.Entry, ...] = (), basis: str = SETTINGS.basis) -> None:
         now = Identity(self.change.reviewed, "main", self.change.base)
-        record(self.github, ledger.Ledger(1, now, verdict.CLEAN, entries, checked=checked))
+        record(self.github, ledger.Ledger(1, now, verdict.CLEAN, entries, checked=checked, basis=basis))
 
     @property
     def first(self) -> Identity:
         return Identity(self.change.reviewed, "main", self.change.base)
 
-    def run(self, base: str, *, approve: bool, **more: str) -> dict[str, Any]:
+    def run(self, base: str, *, approve: bool, **more: Any) -> dict[str, Any]:
         self.count += 1
         temp = self.root / f"temp{self.count}"
         temp.mkdir()
         plan = Plan(RUN, "", Identity(self.change.repo.git("rev-parse", "HEAD"), "main", base))
+        known = replace(SETTINGS, approve=settings.ON if approve else settings.OFF, related=self.related, **more)
         values = {
             "RUNNER_TEMP": str(temp),
             "GITHUB_OUTPUT": str(temp / "output"),
@@ -80,23 +86,10 @@ class Round:
             "GITHUB_REPOSITORY": REPO,
             "GH_TOKEN": "token",
             "APP_SLUG": APP,
-            "APPROVE": "true" if approve else "false",
             "PLAN": json.dumps(plan.as_dict()),
             "REQUEST": json.dumps({"trigger": "auto", "action": "synchronize", "pr": 7, "command": 0, "target": ""}),
-            "MAX_CHANGED_LINES": "10",
-            "EXCLUDE": "*.lock",
-            "STRONG_MODEL": "opus",
-            "WEAK_MODEL": "sonnet",
-            "FULL_REVIEW": "strong",
-            "INCREMENTAL_REVIEW": "weak",
-            "EFFORT": "medium",
-            "GUIDANCE_FILE": "",
-            "EXTRA_PROMPT": "",
-            "RELATED_FILE": "related.yaml",
+            "SETTINGS": json.dumps(known.as_dict()),
             "RELATED_TOKEN": "",
-            "ALLOW_PRIVATE_RELATED": "false",
-            "CLAUDE_TIMEOUT": "20",
-            **more,
         }
         for name, value in values.items():
             self.monkeypatch.setenv(name, value)
@@ -156,7 +149,7 @@ def test_model_of_a_round(  # noqa: PLR0913, PLR0917
 ) -> None:
     read = cli._plan
     monkeypatch.setattr(cli, "_plan", lambda: replace(read(), options=Options(tier=tier)))
-    inputs = {"FULL_REVIEW": full, "INCREMENTAL_REVIEW": incremental}
+    inputs = {"full_review": full, "incremental_review": incremental}
     first = rounds.run(rounds.change.base, approve=False, **inputs)["meta"]
     rounds.reviewed(checked=rounds.first)
     rounds.change.repo.commit({"b.txt": "new\n"})
@@ -197,11 +190,11 @@ def test_amended_message_needs_no_review(rounds: Round, approve: bool) -> None:
 
 
 def test_new_excluded_file_is_not_nothing_new_for_an_approval(rounds: Round) -> None:
-    rounds.reviewed(checked=rounds.first)
+    rounds.reviewed(checked=rounds.first, basis=Settings(exclude=("*.min.js",)).basis)
     rounds.change.repo.commit({"x.min.js": "new\n"})
-    skipped = rounds.run(rounds.change.base, approve=False, EXCLUDE="*.min.js")["meta"]
+    skipped = rounds.run(rounds.change.base, approve=False, exclude=("*.min.js",))["meta"]
     assert (skipped["status"], skipped["is_complete"]) == (bundle.UNCHANGED, False)
-    done = rounds.run(rounds.change.base, approve=True, EXCLUDE="*.min.js")
+    done = rounds.run(rounds.change.base, approve=True, exclude=("*.min.js",))
     assert (done["meta"]["status"], done["meta"]["excluded"]) == (bundle.REVIEW, ["x.min.js"])
     assert "locks" not in done["data"]
 
@@ -211,7 +204,7 @@ def test_round_after_a_skipped_rebase_knows_that_something_is_missing(rounds: Ro
     old = rounds.first
     rounds.change.repo.git("rebase", "--quiet", "main-line")
     moved = Identity(rounds.change.repo.git("rev-parse", "HEAD"), "main", base)
-    record(rounds.github, ledger.Ledger(1, moved, verdict.CLEAN, checked=old))
+    record(rounds.github, ledger.Ledger(1, moved, verdict.CLEAN, checked=old, basis=SETTINGS.basis))
     rounds.change.repo.commit({"b.txt": "new\n"})
     assert not rounds.run(base, approve=False)["meta"]["is_complete"]
     done = rounds.run(base, approve=True)
@@ -250,13 +243,13 @@ def test_update_in_a_lock_file_alone_is_reviewed_for_a_bot(rounds: Round, author
 
 
 def test_new_version_in_a_lock_file_is_a_new_round_for_a_bot(rounds: Round) -> None:
-    rounds.reviewed(checked=rounds.first)
+    rounds.reviewed(checked=rounds.first, basis=Settings(exclude=("*.pins",)).basis)
     # A lock file under a name that only the bot's update tells.
     rounds.change.repo.commit({"x.pins": "new\n"})
     update(rounds, {"login": "owner", "type": "User"})
-    assert rounds.run(rounds.change.base, approve=False, EXCLUDE="*.pins")["meta"]["status"] == bundle.UNCHANGED
+    assert rounds.run(rounds.change.base, approve=False, exclude=("*.pins",))["meta"]["status"] == bundle.UNCHANGED
     update(rounds, BOT)
-    done = rounds.run(rounds.change.base, approve=False, EXCLUDE="*.pins")
+    done = rounds.run(rounds.change.base, approve=False, exclude=("*.pins",))
     # What breaks is in old code, and is no late finding.
     assert (done["meta"]["status"], done["state"]["is_all_new"]) == (bundle.REVIEW, True)
 
@@ -286,10 +279,9 @@ def test_lock_file_alone_is_a_new_round(rounds: Round) -> None:
     """By a person, with nothing else in the push and without approvals."""
     rounds.change.repo.commit({"Cargo.lock": LOCK.format("1.0.0"), "old.py": "parser.read()\n"})
     rounds.change.reviewed = rounds.change.repo.git("rev-parse", "HEAD")
-    rounds.reviewed(checked=rounds.first)
+    rounds.reviewed(checked=rounds.first, basis=Settings().basis)
     rounds.change.repo.commit({"Cargo.lock": LOCK.format("2.0.0")})
-    exclude = dict(re.findall(r"^      (exclude):\n(?:        .*\n)*?        default: \|\n((?: {10}.*\n)+)", workflow(), re.MULTILINE))["exclude"]
-    done = rounds.run(rounds.change.base, approve=False, EXCLUDE=exclude)
+    done = rounds.run(rounds.change.base, approve=False, exclude=DEFAULT_EXCLUDE)
     assert (done["meta"]["status"], done["meta"]["excluded"], done["state"]["is_all_new"]) == (bundle.REVIEW, ["Cargo.lock"], False)
     assert "locks" in done["data"]
     assert "name every file that it lists as cut or left out under `not_judged`" in done["prompt"]
@@ -310,10 +302,6 @@ def test_new_version_in_a_manifest_can_break_old_code(rounds: Round) -> None:
     assert "put the finding on the line that\nbrings the version" in done["prompt"]
     assert result(rounds, ("Cargo.toml", 1)) == verdict.CHANGES
     assert result(rounds, ("old.py", 1)) == verdict.NITS
-
-
-def workflow() -> str:
-    return (Path(__file__).parents[2] / ".github/workflows/review.yaml").read_text(encoding="utf-8")
 
 
 def test_action_a_person_updates_in_a_later_round_can_break_old_code(rounds: Round) -> None:
@@ -346,7 +334,7 @@ def relate(rounds: Round, *, is_eager: bool, **changes: Any) -> None:
         rounds.github.others["/repos/o/shared/pulls/3"] = {"state": "open", "merged": False, "head": {"sha": head}}
         rounds.github.others["/repos/o/shared/pulls/3/files"] = [{"status": "added", "filename": "shared.txt"}]
     rounds.github.pulls[7] = pull(**{"title": "T", "body": "Depends-On: shared#3", **changes})
-    rounds.monkeypatch.setattr(related, "load", lambda _: [related.Entry(("o/shared",), "The parser.", is_eager)])
+    rounds.related = (related.Entry(("o/shared",), "The parser.", is_eager),)
 
 
 def test_pull_request_it_depends_on_is_copied(rounds: Round) -> None:
@@ -390,7 +378,7 @@ def test_private_related_repository_needs_a_private_one_or_an_opt_in(rounds: Rou
     relate(rounds, is_eager=True, body="")
     rounds.github.others["/repos/o/shared"] = {"private": True}
     assert "related" not in rounds.run(rounds.change.base, approve=True)["data"]
-    done = rounds.run(rounds.change.base, approve=True, ALLOW_PRIVATE_RELATED="true")
+    done = rounds.run(rounds.change.base, approve=True, allow_private_related=True)
     assert "related" in done["data"]
     assert "never quote or describe its code" in done["prompt"]
     rounds.github.others[f"/repos/{REPO}"] = {"private": True}
@@ -401,40 +389,63 @@ def test_private_related_repository_needs_a_private_one_or_an_opt_in(rounds: Rou
 
 def test_review_rules(rounds: Round) -> None:
     (rounds.root / "AGENTS.md").write_text("Be careful.\n", encoding="utf-8")
-    done = rounds.run(rounds.change.base, approve=False, GUIDANCE_FILE="AGENTS.md\nAGENT.md\n")
+    done = rounds.run(rounds.change.base, approve=False, guidance=("AGENTS.md", "AGENT.md"))
     assert '<rules file="AGENTS.md">\nBe careful.\n</rules>' in done["prompt"]
     assert done["meta"]["unread_rules"] == ["AGENT.md: there is no such file on the default branch"]
 
 
-@pytest.mark.parametrize(
-    ("name", "value", "accepted"),
-    [
-        *(("effort", value, "low, medium or high") for value in ("hgih", "", "High", "max", "low\n")),
-        *((name, value, "strong or weak") for name in ("full-review", "incremental-review") for value in ("", "opus", "Weak")),
-    ],
-)
-def test_wrong_input_ends_before_anything_is_fetched(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], name: str, value: str, accepted: str
-) -> None:
-    inputs = {"effort": "low", "full-review": "strong", "incremental-review": "weak", name: value}
-    for key, given in inputs.items():
-        monkeypatch.setenv(key.upper().replace("-", "_"), given)
-    # Nothing else is set, so any further step would raise.
-    monkeypatch.delenv("PLAN", raising=False)
-    assert cli.main(["bundle"]) == 1
-    [line] = capsys.readouterr().out.splitlines()
-    assert line == f"::error::The input {name} is {json.dumps(value)}, but it has to be {accepted}."
+GOOD, BAD = '{"approve": true}', '{"aprove": true}'
 
 
-def test_long_list_is_read_to_its_end(rounds: Round) -> None:
-    """Unlike the review rules, which are cut."""
-    seen: list[str] = []
+@pytest.mark.parametrize("how", ["plain", "excluded", "too large", "nothing else"])
+@pytest.mark.parametrize("approve", [True, False])
+def test_settings_that_a_pull_request_breaks(rounds: Round, how: str, approve: bool) -> None:
+    changes: dict[str, Any] = {}
+    if how in ("excluded", "nothing else"):
+        changes = {"exclude": ("*.yaml",)}
+    basis = Settings(exclude=("*.yaml",)).basis
+    if how == "nothing else":
+        rounds.reviewed(checked=rounds.first, basis=basis)
+    rounds.change.repo.commit({settings.FILE: BAD, **({"big.txt": numbered(30)} if how == "too large" else {})})
+    done = rounds.run(rounds.change.base, approve=approve, **changes)
+    assert done["meta"]["wrong_settings"] == ["aprove: there is no such setting"]
+    assert done["meta"]["status"] == (bundle.TOO_LARGE if how == "too large" else bundle.REVIEW)
+    # It is checked and not used.
+    assert (done["meta"]["problems"], done["meta"]["basis"]) == ([], basis if changes else SETTINGS.basis)
 
-    def load(text: str) -> list[related.Entry]:
-        seen.append(text)
-        return []
 
-    rounds.monkeypatch.setattr(related, "load", load)
-    (rounds.root / "related.yaml").write_text("x" * (bundle.LONGEST_GUIDANCE + 1), encoding="utf-8")
-    rounds.run(rounds.change.base, approve=False)
-    assert len(seen[0]) == bundle.LONGEST_GUIDANCE + 1
+def test_settings_that_a_pull_request_only_changes(rounds: Round) -> None:
+    rounds.change.repo.commit({settings.FILE: GOOD})
+    assert rounds.run(rounds.change.base, approve=True)["meta"]["wrong_settings"] == []
+    rounds.change.repo.git("rm", "--quiet", settings.FILE)
+    rounds.change.repo.commit({"b.txt": "x\n"})
+    assert rounds.run(rounds.change.base, approve=True)["meta"]["wrong_settings"] == []
+
+
+def test_old_mistake_is_not_the_pull_requests(rounds: Round) -> None:
+    base = rounds.change.move_main({settings.FILE: BAD})
+    rounds.change.repo.git("rebase", "--quiet", "main-line")
+    assert rounds.run(base, approve=False)["meta"]["wrong_settings"] == []
+
+
+def test_settings_as_a_link(rounds: Round) -> None:
+    (rounds.change.repo.root / settings.FILE).symlink_to("a.txt")
+    rounds.change.repo.commit({"b.txt": "x\n"})
+    assert rounds.run(rounds.change.base, approve=True)["meta"]["wrong_settings"] == ["it is no regular file"]
+
+
+@pytest.mark.parametrize("approve", [True, False])
+def test_other_settings_than_in_the_last_round_mean_a_full_review(rounds: Round, approve: bool) -> None:
+    rounds.reviewed(checked=rounds.first)
+    rounds.change.repo.commit({"b.txt": "new\n"})
+    done = rounds.run(rounds.change.base, approve=approve, exclude=())
+    assert (done["meta"]["status"], done["meta"]["since"]) == (bundle.REVIEW, "")
+    # A version nobody has touched since is no exception.
+    rounds.change.repo.git("reset", "--quiet", "--hard", rounds.change.reviewed)
+    assert rounds.run(rounds.change.base, approve=approve, exclude=())["meta"]["status"] == bundle.REVIEW
+
+
+def test_mistakes_reach_the_result(rounds: Round) -> None:
+    done = rounds.run(rounds.change.base, approve=False, problems=("x: y",), instructions=("Be kind.", "Be brief."))
+    assert done["meta"]["problems"] == ["x: y"]
+    assert "Be kind.\n\nBe brief." in done["prompt"]

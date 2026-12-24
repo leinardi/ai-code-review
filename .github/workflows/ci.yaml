@@ -88,6 +88,16 @@ jobs:
       - name: Run the unit tests
         run: make test PYTHON=python
 
+      # With the runner's own yq. A mistake in this repository's settings would switch its approvals off,
+      # and the App reviews with the released version, which may not know the file yet.
+      - name: Check the settings files
+        run: |
+          set -euo pipefail
+          for file in examples/ai-code-review.yaml .ai-code-review.yaml; do
+            [[ -e "${file}" ]] || continue
+            python3 -I run.py check-settings "${file}"
+          done
+
   # Runs review/action.yaml as it ships, against a fake Claude API that asks for forbidden things. A
   # new claude-code-action pin, and with it a new Claude Code, has to pass this before it can merge.
   # claude-code-action does not run on a push, nor for someone without write access: a pull request

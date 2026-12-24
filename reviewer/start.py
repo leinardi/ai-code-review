@@ -75,14 +75,14 @@ class Plan:
         return cls(data["status"], data["reason"], reviewed, data["command"], Options(**data["options"]))
 
 
-def is_reviewed(found: list[Note], wanted: Identity, *, approve: bool = False) -> bool:
+def is_reviewed(found: list[Note], wanted: Identity, basis: str | None = None) -> bool:
     """Whether exactly this code needs no other review. A comment about an outdated one is none.
 
     With a ledger, only the last version counts: after a push back to an older one, its findings and
     their state are those of the version in between.
     """
     current = ledger.read(found)
-    return (current is not None and current.newest(approve=approve) == wanted) or unrecorded(found, wanted) is not None
+    return (current is not None and current.newest(basis) == wanted) or unrecorded(found, wanted) is not None
 
 
 def unrecorded(found: list[Note], wanted: Identity) -> Note | None:
@@ -96,7 +96,8 @@ def unrecorded(found: list[Note], wanted: Identity) -> Note | None:
     return None
 
 
-def plan(api: Api, repo: str, app: str, request: Request, *, approve: bool = False) -> Plan:
+def plan(api: Api, repo: str, app: str, request: Request, basis: str | None = None) -> Plan:
+    """basis is that of the settings, or None when nothing can be approved."""
     pull = api.get(f"pulls/{request.pr}")
     if pull["state"] != "open":
         return Plan(SKIP, "the pull request is not open any more")
@@ -112,7 +113,7 @@ def plan(api: Api, repo: str, app: str, request: Request, *, approve: bool = Fal
     # A late command that another run has served is no reason to stop: this run may just have
     # cancelled the review of a newer push, and then has to do it itself.
     is_draft = request.trigger == gate.AUTO and pull["draft"] and request.action != "opened"
-    if is_draft or (is_reviewed(found, now, approve=approve) and not (approve and _lacks_approval(api, repo, app, pull, found))):
+    if is_draft or (is_reviewed(found, now, basis) and not (basis and _lacks_approval(api, repo, app, pull, found))):
         return Plan(SKIP, "the pull request is a draft again" if is_draft else "this code is already reviewed")
     return Plan(RUN, "automatic review", now)
 

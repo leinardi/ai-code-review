@@ -9,5 +9,6 @@ them is closed, retargeted or gets a new push, this runs for the other one:
 - Otherwise the App queues a new review, if whoever caused the event may start one. For a fork, or for
   anybody else, it asks for a `/review`.
 
-Used by `review.yaml` when `approve` is on. Its App token asks for checks write, contents read, issues
-write and pull-requests write.
+Used by `review.yaml` when `approve` is on. It reads the settings itself, as
+[publish](../publish/README.md) does, and does nothing when approvals are off by then. Its App token
+is that of [gate](../gate/README.md).

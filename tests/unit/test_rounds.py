@@ -33,6 +33,7 @@ from reviewer import bundle, notes, publish, reactions, records, start
 from reviewer.bundle import Meta
 from reviewer.command import Options
 from reviewer.contract import Account, Answer, Finding
+from reviewer.settings import Settings
 from reviewer.start import Plan, Request
 
 A, B = "a" * 40, "b" * 40
@@ -63,7 +64,7 @@ def end(github: FakeGitHub, plan: Plan | None, request: Request = PUSH, result: 
     }
     if result != "success":
         given["answer"] = None
-    context = publish.Context(github, REPO, APP, request, **more)
+    context = publish.Context(github, REPO, APP, request, Settings(), Settings, **more)
     return publish.publish(context, publish.Job(result, plan, run_url="https://run.test", **given))
 
 

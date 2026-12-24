@@ -42,9 +42,9 @@ Comment `/review` to ask for one, also on a draft, a fork or code that was revie
 ```
 
 `strong` and `weak` choose the model, and the last word sets the effort. What is left out comes from
-the [inputs](#inputs). Without a scope, the command looks at what is new since the last round and at
-the open findings, or at everything when there is neither. `incremental` falls back to a full review
-when there is nothing to compare with. Only people with write access can use the command.
+the [settings](#settings). Without a scope, the command looks at what is new since the last round and
+at the open findings, or at everything when there is neither. `incremental` falls back to a full
+review when there is nothing to compare with. Only people with write access can use the command.
 
 ### The summary
 
@@ -71,6 +71,7 @@ still be open.
 2. Run `claude setup-token` and store the token in the secret `CLAUDE_CODE_OAUTH_TOKEN`.
 3. Copy [examples/ai-review.yaml](examples/ai-review.yaml) to `.github/workflows/` on the default
    branch, and put the commit of a release in place of `<commit>`.
+4. If the defaults do not fit, add a `.ai-code-review.yaml`, see [Settings](#settings).
 
 The example has an optional second job, which marks the conversations about fixed findings as
 resolved. GitHub wants `contents: write` for that, so it uses the repository's own token, runs no
@@ -78,10 +79,10 @@ model and gets no secret. Leave it out to resolve them by hand.
 
 ### Approvals
 
-With `approve: true` the App approves a pull request or requests changes, and reports a check named
-after the target branch, such as `ai-code-review (main)`. An approval alone would be unsafe: GitHub
-can keep it when the target branch changes under the pull request. So the App approves only while the
-active rules of the target branch
+With `approve: true` in the settings, the App approves a pull request or requests changes, and
+reports a check named after the target branch, such as `ai-code-review (main)`. An approval alone
+would be unsafe: GitHub can keep it when the target branch changes under the pull request. So the App
+approves only while the active rules of the target branch
 
 - dismiss approvals when new commits are pushed,
 - require branches to be up to date before merging, and
@@ -92,7 +93,7 @@ When one is missing, there is no approval, and the summary names it. To set appr
 1. Give the App the permissions **Checks: Read and write** and **Contents: Read and write**, and
    accept them on the installation. Without the first, every run with `approve` fails. Without the
    second, GitHub does not count the App's approval towards the approvals a ruleset requires.
-2. Set `approve: true` in the caller, and keep `closed` in its triggers.
+2. Set `approve: true` in the [settings](#settings), and keep `closed` in the caller's triggers.
 3. Add the rules above to the ruleset. GitHub offers the App as the source of the check once it has
    reported there.
 
@@ -149,12 +150,13 @@ it is missing. Worth writing down:
 Leave out what a formatter or linter reports, advice that fits any project, and requests for another
 form of report or for commands to run, which the reviewer ignores. Such lines only use up the limit.
 
-Rules that already live elsewhere need no copy. `guidance-file` takes several files, one per line:
+Rules that already live elsewhere need no copy. `guidance` in the [settings](#settings) takes several
+files:
 
 ```yaml
-guidance-file: |
-  .agents/skills/adversarial-review/SKILL.md
-  AGENTS.md
+guidance:
+  - .agents/skills/adversarial-review/SKILL.md
+  - AGENTS.md
 ```
 
 Together they can have 40,000 characters, and the first ones go first. When a file is cut, left out
@@ -163,11 +165,11 @@ without one.
 
 ### Related repositories
 
-When a change depends on code in another repository, list that repository in
-`.github/ai-review-related.yaml` on the default branch:
+When a change depends on code in another repository, list that repository in the
+[settings](#settings):
 
 ```yaml
-repositories:
+related:
   - repo: leinardi/rust-common
     why: The crates this project builds on. Their public API is the shared contract.
   - repos: [leinardi/make-common, leinardi/gh-reusable-workflows]
@@ -225,27 +227,78 @@ repositories with **Contents: Read-only** and **Pull requests: Read-only**, and 
 `allow-private-related` is `true`. **Their code can then show up in a public review**: the reviewer
 is told not to quote it, but a pull request can try to talk it into that.
 
-### Inputs
+### Settings
 
-All are optional, except `app-client-id`.
+The settings are in one file, `.ai-code-review.yaml` in the root of the default branch. The file and
+everything in it are optional. [examples/ai-code-review.yaml](examples/ai-code-review.yaml) shows all
+of it with the defaults:
 
-| Input | Default | Meaning |
+```yaml
+approve: true
+review:
+  effort: high
+exclude:
+  - "**/*.lock"
+  - art/prototype/**
+guidance:
+  - AGENTS.md
+```
+
+| Setting | Default | Meaning |
 | --- | --- | --- |
-| `app-client-id` |  | the App's client ID |
-| `allowed-bots` | `dependabot[bot]` | bots whose pull requests are reviewed, separated by commas; `""` for none |
-| `strong-model` | `opus` | the model that `strong` stands for |
-| `weak-model` | `sonnet` | the model that `weak` stands for |
-| `full-review` | `strong` | which of the two reviews a whole pull request |
-| `incremental-review` | `strong` | which of the two reviews what is new since the last round; `weak` uses less of the plan |
-| `effort` | `medium` | `low`, `medium` or `high`; the review fails with any other value |
-| `exclude` | lock files, minified and vendored files | changed files that are not reviewed, one glob pattern per line; the summary lists them |
-| `max-changed-lines` | `4000` | a larger change gets a notice instead of a review; `/review` allows five times as much |
-| `guidance-file` | `.agents/skills/adversarial-review/SKILL.md` | the files with the repository's [review rules](#review-rules), one path per line, read from the default branch |
-| `extra-prompt` |  | more instructions for the reviewer |
-| `related-file` | `.github/ai-review-related.yaml` | the list of [related repositories](#related-repositories), read from the default branch |
-| `allow-private-related` | `false` | let the reviews of a public repository read private related ones |
 | `approve` | `false` | approve or request changes, and report the check; see [Approvals](#approvals) |
-| `claude-timeout-minutes` | `20` | how long Claude may take, at most 40 |
+| `allowed-bots` | `dependabot[bot]` | bots whose pull requests are reviewed; `[]` for none |
+| `review.effort` | `medium` | `low`, `medium` or `high` |
+| `review.max-changed-lines` | `4000` | a larger change gets a notice instead of a review; `/review` allows five times as much |
+| `review.timeout-minutes` | `20` | how long Claude may take, at most 40 |
+| `models.strong` | `opus` | the model that `strong` stands for |
+| `models.weak` | `sonnet` | the model that `weak` stands for |
+| `models.full` | `strong` | which of the two reviews a whole pull request |
+| `models.incremental` | `strong` | which of the two reviews what is new since the last round; `weak` uses less of the plan |
+| `exclude` | lock files, minified and vendored files | changed files that are not reviewed, as glob patterns; the summary lists them |
+| `guidance` | `.agents/skills/adversarial-review/SKILL.md` | the files with the repository's [review rules](#review-rules) |
+| `instructions` |  | more instructions for the reviewer, each one as `text` |
+| `related` |  | the [related repositories](#related-repositories) |
+| `allow-private-related` | `false` | let the reviews of a public repository read private related ones |
+
+A list replaces its default. Put a pattern that begins with an asterisk in quotes, because YAML gives
+it another meaning. With the first line of the example, an editor that knows JSON schemas completes
+and checks the file.
+
+**The file of a pull request never counts for its own review.** Settings are read from the default
+branch, and a change to them counts from the next run on:
+
+- It starts nothing in open pull requests. An approval and a green check stay until the next run
+  there. A pull request into the default branch has to be updated before the merge anyway, which
+  starts one. One into another branch, such as a release branch, does not: comment `/review` there if
+  the new settings matter.
+- After a change to `exclude`, the next review of an open pull request is a full one, because
+  something can count now that was left out before.
+
+**A mistake in the file** is never ignored quietly. What is wrong is not used, and the summary names
+it. Unless the file clearly says `approve: false`, nothing is approved and the check is red until the
+file is repaired. The repair has to be merged with a bypass then, because its own settings do not
+count for it. So it is better to catch a mistake before the merge:
+
+- The review of a pull request that brings one says so and asks for a change. That blocks the merge
+  only with approvals on and the check required, and not in the pull request that adds the reviewer.
+- The same check runs in CI, on a checkout of this repository in the version you pin:
+
+  ```yaml
+  - uses: actions/checkout@<commit>
+    with:
+      repository: leinardi/ai-code-review
+      ref: <commit>
+      path: .ai-code-review
+      persist-credentials: false
+  - run: python3 -I .ai-code-review/run.py check-settings .ai-code-review.yaml
+  ```
+
+When GitHub does not give the file, nothing is approved either, and the job fails. Run it again.
+
+The workflow itself has one input, `app-client-id`, and three secrets: `app-private-key`,
+`claude-code-oauth-token` and, for [private related repositories](#related-repositories),
+`related-token`.
 
 ## Security
 

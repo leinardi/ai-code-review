@@ -1,7 +1,7 @@
 name: Gate
 description: >-
-  Decides whether an event starts a review, and records an authorised /review command on the pull
-  request. The only job that authorises.
+  Reads the repository's settings, decides whether an event starts a review, and records an authorised
+  /review command on the pull request. The only job that authorises.
 
 inputs:
   app-client-id:
@@ -9,12 +9,6 @@ inputs:
     required: true
   app-private-key:
     description: The private key of the reviewer's GitHub App.
-    required: true
-  allowed-bots:
-    description: Bots whose pull requests are reviewed, separated by commas. Empty for none.
-    required: true
-  approve:
-    description: Whether approvals and the check are on (true or false).
     required: true
 
 outputs:
@@ -35,7 +29,13 @@ outputs:
     value: ${{ steps.gate.outputs.request }}
   app-slug:
     description: The App's name, which marks what it wrote.
-    value: ${{ steps.app.outputs.app-slug }}
+    value: ${{ steps.app.outputs.app-slug || steps.app-without-checks.outputs.app-slug }}
+  settings:
+    description: The repository's settings for this run, as JSON.
+    value: ${{ steps.settings.outputs.settings }}
+  timeout-minutes:
+    description: How long Claude may take.
+    value: ${{ steps.settings.outputs.timeout-minutes }}
   allowed-bots:
     description: The bots whose events may reach Claude in this run.
     value: ${{ steps.gate.outputs.allowed-bots }}
@@ -49,13 +49,35 @@ outputs:
 runs:
   using: composite
   steps:
+    # As they are now, on the default branch. Before the App token, whose permissions depend on them.
+    - name: Read the settings
+      id: settings
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RUN: ${{ github.action_path }}/../run.py
+      run: python3 -I "${RUN}" settings
+
+    # While nobody can say what the settings are (blocked), the App may be one without checks.
     - name: Create the App token
       id: app
+      continue-on-error: ${{ steps.settings.outputs.approve == 'blocked' }}
       uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
       with:
         client-id: ${{ inputs.app-client-id }}
         private-key: ${{ inputs.app-private-key }}
-        permission-checks: ${{ inputs.approve == 'true' && 'write' || '' }}
+        permission-checks: ${{ steps.settings.outputs.approve != 'off' && 'write' || '' }}
+        permission-contents: read
+        permission-issues: write
+        permission-pull-requests: write
+
+    - name: Create an App token without checks
+      id: app-without-checks
+      if: steps.app.outcome == 'failure'
+      uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+      with:
+        client-id: ${{ inputs.app-client-id }}
+        private-key: ${{ inputs.app-private-key }}
         permission-contents: read
         permission-issues: write
         permission-pull-requests: write
@@ -64,9 +86,9 @@ runs:
       id: gate
       shell: bash
       env:
-        GH_TOKEN: ${{ steps.app.outputs.token }}
-        APPROVE: ${{ inputs.approve }}
-        APP_SLUG: ${{ steps.app.outputs.app-slug }}
-        ALLOWED_BOTS: ${{ inputs.allowed-bots }}
+        GH_TOKEN: ${{ steps.app.outputs.token || steps.app-without-checks.outputs.token }}
+        HAS_CHECKS: ${{ steps.app.outcome == 'success' }}
+        SETTINGS: ${{ steps.settings.outputs.settings }}
+        APP_SLUG: ${{ steps.app.outputs.app-slug || steps.app-without-checks.outputs.app-slug }}
         RUN: ${{ github.action_path }}/../run.py
       run: python3 -I "${RUN}" gate

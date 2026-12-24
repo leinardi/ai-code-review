@@ -2,7 +2,8 @@ name: Review
 
 # The reusable workflow a repository calls to have its pull requests reviewed; examples/ai-review.yaml
 # is the caller. No job holds both secrets: gate and publish act as the App and never see the Claude
-# token, and review holds the Claude token, a read-only token and nothing that can post.
+# token, and review holds the Claude token, a read-only token and nothing that can post. The settings of
+# the calling repository are in its .ai-code-review.yaml, which the gate reads, and not in inputs.
 on:
   workflow_call:
     inputs:
@@ -10,86 +11,6 @@ on:
         description: "The client ID of the reviewer's GitHub App"
         required: true
         type: string
-      allowed-bots:
-        description: "Bots whose pull requests are reviewed, separated by commas. Empty for none"
-        required: false
-        default: "dependabot[bot]"
-        type: string
-      strong-model:
-        description: "The model that strong stands for, here and in /review strong"
-        required: false
-        default: opus
-        type: string
-      weak-model:
-        description: "The model that weak stands for, here and in /review weak"
-        required: false
-        default: sonnet
-        type: string
-      full-review:
-        description: "Which of the two reviews a whole pull request: strong or weak"
-        required: false
-        default: strong
-        type: string
-      incremental-review:
-        description: "Which of the two reviews what is new since the last round: strong or weak"
-        required: false
-        default: strong
-        type: string
-      effort:
-        description: "How hard the model thinks (low, medium or high), unless /review says otherwise"
-        required: false
-        default: medium
-        type: string
-      exclude:
-        description: "Changed files that are not reviewed, one glob pattern per line"
-        required: false
-        default: |
-          **/*.lock
-          **/*.min.css
-          **/*.min.js
-          **/*.snap
-          **/go.sum
-          **/npm-shrinkwrap.json
-          **/package-lock.json
-          **/pnpm-lock.yaml
-          **/node_modules/**
-          **/vendor/**
-        type: string
-      max-changed-lines:
-        description: "A larger change gets a notice instead of a review. /review allows five times as much"
-        required: false
-        default: 4000
-        type: number
-      guidance-file:
-        description: "Files with the repository's review rules on the default branch, one path per line"
-        required: false
-        default: .agents/skills/adversarial-review/SKILL.md
-        type: string
-      extra-prompt:
-        description: "More instructions for the reviewer"
-        required: false
-        default: ""
-        type: string
-      related-file:
-        description: "The list of related repositories, read from the default branch. Fine if it is missing"
-        required: false
-        default: .github/ai-review-related.yaml
-        type: string
-      allow-private-related:
-        description: "Lets a public repository's reviews read private related ones. Their code can then show up in public"
-        required: false
-        default: false
-        type: boolean
-      approve:
-        description: "Approve or request changes, and report the check ai-code-review (branch). See the README first"
-        required: false
-        default: false
-        type: boolean
-      claude-timeout-minutes:
-        description: "How long Claude may take. More than 40 counts as 40"
-        required: false
-        default: 20
-        type: number
       sandbox-faults:
         description: "Delays and failures to inject. For the sandbox's tests only"
         required: false
@@ -136,6 +57,8 @@ jobs:
       request: ${{ steps.gate.outputs.request }}
       app-slug: ${{ steps.gate.outputs.app-slug }}
       allowed-bots: ${{ steps.gate.outputs.allowed-bots }}
+      settings: ${{ steps.gate.outputs.settings }}
+      timeout-minutes: ${{ steps.gate.outputs.timeout-minutes }}
       unshared: ${{ steps.gate.outputs.unshared }}
       may-review: ${{ steps.gate.outputs.may-review }}
     steps:
@@ -153,8 +76,6 @@ jobs:
         with:
           app-client-id: ${{ inputs.app-client-id }}
           app-private-key: ${{ secrets.app-private-key }}
-          allowed-bots: ${{ inputs.allowed-bots }}
-          approve: ${{ inputs.approve }}
 
       - name: "Sandbox: a slow gate"
         if: contains(inputs.sandbox-faults, 'gate-delay')
@@ -172,9 +93,8 @@ jobs:
       group: ai-code-review-${{ needs.gate.outputs.group }}
       cancel-in-progress: true
     env:
-      APPROVE: ${{ inputs.approve }}
-      EXCLUDE: ${{ inputs.exclude }}
-      MAX_CHANGED_LINES: ${{ inputs.max-changed-lines }}
+      # As the gate has read them, so that a review does not change its rules halfway.
+      SETTINGS: ${{ needs.gate.outputs.settings }}
     outputs:
       plan: ${{ steps.start.outputs.plan }}
       meta: ${{ steps.bundle.outputs.meta }}
@@ -221,24 +141,14 @@ jobs:
           APP_SLUG: ${{ needs.gate.outputs.app-slug }}
           PLAN: ${{ steps.start.outputs.plan }}
           REQUEST: ${{ needs.gate.outputs.request }}
-          STRONG_MODEL: ${{ inputs.strong-model }}
-          WEAK_MODEL: ${{ inputs.weak-model }}
-          FULL_REVIEW: ${{ inputs.full-review }}
-          INCREMENTAL_REVIEW: ${{ inputs.incremental-review }}
-          EFFORT: ${{ inputs.effort }}
-          GUIDANCE_FILE: ${{ inputs.guidance-file }}
-          EXTRA_PROMPT: ${{ inputs.extra-prompt }}
-          RELATED_FILE: ${{ inputs.related-file }}
-          ALLOW_PRIVATE_RELATED: ${{ inputs.allow-private-related }}
           RELATED_TOKEN: ${{ secrets.related-token }}
-          CLAUDE_TIMEOUT: ${{ inputs.claude-timeout-minutes }}
         run: python3 -I .ai-code-review/run.py bundle
 
       # Shorter than the job's limit, so that a timeout is a failure and not a cancellation.
       - name: Review
         id: review
         if: steps.bundle.outputs.status == 'review'
-        timeout-minutes: ${{ inputs.claude-timeout-minutes > 40 && 40 || inputs.claude-timeout-minutes }}
+        timeout-minutes: ${{ fromJSON(needs.gate.outputs.timeout-minutes) }}
         uses: ./.ai-code-review/review
         with:
           claude-code-oauth-token: ${{ secrets.claude-code-oauth-token }}
@@ -294,7 +204,6 @@ jobs:
         with:
           app-client-id: ${{ inputs.app-client-id }}
           app-private-key: ${{ secrets.app-private-key }}
-          approve: ${{ inputs.approve }}
           request: ${{ needs.gate.outputs.request }}
           review-result: ${{ needs.review.result }}
           plan: ${{ needs.review.outputs.plan }}

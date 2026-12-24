@@ -33,11 +33,16 @@ from reviewer.bundle import Meta
 from reviewer.contract import FIXED, WITHDRAWN, Answer, Finding
 from reviewer.identity import Identity
 from reviewer.ledger import Entry, Ledger, Notice, Report
+from reviewer.settings import FILE
 
 MOST_NITS = 5
 MOST_LISTED = 20
 LONGEST_PATH = 300
 OFF = "approvals are switched off"
+BLOCKED = f"the settings in `{FILE}` on the default branch cannot be used as they are"
+OTHER_SETTINGS = "the settings have changed since this review started"
+WRONG_SETTINGS = f"This pull request brings mistakes into `{FILE}`. They have to go before the merge:"
+UNUSED_SETTINGS = f"Mistakes in `{FILE}` on the default branch. What is wrong there was not used:"
 LGTM = "LGTM ✅"
 LGTM_AGAIN = f"{LGTM} Nothing new since the last review."
 # In a later round these go into the summary, so that they start no new conversations.
@@ -171,6 +176,12 @@ def _alert(kind: str, title: str, items: Sequence[str] = ()) -> str:
     return "\n".join([f"> [!{kind}]", f"> {title}", *([">"] if items else []), *(f"> - {item}" for item in items)])
 
 
+def _about_settings(found: Report | Meta) -> list[str]:
+    """The mistakes in the settings file, that of the pull request and that of the default branch."""
+    texts = ((WRONG_SETTINGS, found.wrong_settings), (UNUSED_SETTINGS, found.problems))
+    return [_alert("WARNING", title, _codes(problems)) for title, problems in texts if problems]
+
+
 def _warnings(now: Ledger) -> list[str]:
     """What needs a person. Mostly found by a script, so it is here whatever Claude says about it."""
     report = now.report
@@ -188,6 +199,7 @@ def _warnings(now: Ledger) -> list[str]:
     if report.unmerged and report.needs_release:
         needed = [text.line(item) for item in report.needs_release]
         parts.append(_alert("WARNING", "This works only once the change it depends on is released:", needed))
+    parts += _about_settings(report)
     if report.unread_rules:
         parts.append(_alert("WARNING", "Not all review rules of this repository were used:", _codes(report.unread_rules)))
     return parts
@@ -327,10 +339,14 @@ def _footer(now: Ledger, *, is_record: bool = True) -> str:
 def notice(meta: Meta, version: Identity | None, *, is_command: bool) -> Notice:
     """For a pull request that is not reviewed because of its size or its files."""
     head = version.head if version else ""
+    # Nothing else says so when there is no review.
+    wrong = "".join(f"\n\n{alert}" for alert in _about_settings(meta))
     if meta.status == bundle.NOTHING:
         listed = "\n".join(f"- {item}" for item in _codes([path[:LONGEST_PATH] for path in meta.excluded[:MOST_LISTED]]))
         more = f"\n- and {len(meta.excluded) - MOST_LISTED} more" if len(meta.excluded) > MOST_LISTED else ""
         content = "Every changed file is excluded by configuration.\n\n" + _details(f"Excluded ({len(meta.excluded)})", listed + more)
-        return Notice(f"Nothing to review in {head[:7]}", content, meta.status, version)
+        return Notice(f"Nothing to review in {head[:7]}", content + wrong, meta.status, version)
     again = "Split the pull request." if is_command else "Comment `/review` to have it reviewed anyway."
-    return Notice(f"Not reviewed: {head[:7]}", f"{meta.size} changed lines are more than the limit of {meta.limit}. {again}", meta.status, version)
+    return Notice(
+        f"Not reviewed: {head[:7]}", f"{meta.size} changed lines are more than the limit of {meta.limit}. {again}{wrong}", meta.status, version
+    )

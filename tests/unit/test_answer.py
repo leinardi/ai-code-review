@@ -388,7 +388,7 @@ def test_unread_rules_are_a_warning_and_change_nothing() -> None:
 
 
 def test_review_with_many_unread_rules_can_be_posted(tmp_path: Path) -> None:
-    _, problems = bundle.guidance(tmp_path, "\n".join(f"{number}{'x' * 5000}" for number in range(300)))
+    _, problems = bundle.guidance(tmp_path, [f"{number}{'x' * 5000}" for number in range(300)])
     body, _ = fitted(answer(), replace(META, unread_rules=problems))
     assert len(body) <= summary.LONGEST
     assert "and 295 more" in body

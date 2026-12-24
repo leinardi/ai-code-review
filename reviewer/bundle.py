@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
@@ -40,6 +41,7 @@ from reviewer.diff import Change, Git
 from reviewer.github import Api
 from reviewer.identity import Identity
 from reviewer.locks import Locked
+from reviewer.settings import DEFAULT_GUIDANCE
 from reviewer.staging import Staged
 
 if TYPE_CHECKING:
@@ -63,14 +65,12 @@ FETCH_PART = "fetch"
 DEPENDS_PART = "depends"
 LOCKS_PART = "locks"
 CHUNK = 40_000
-# As in review.yaml. Most repositories have no such file, so only another one is missed.
-DEFAULT_GUIDANCE = ".agents/skills/adversarial-review/SKILL.md"
 # For all files with review rules together.
 LONGEST_GUIDANCE = 40_000
 MOST_PROBLEMS = 5
 LONGEST_NAME = 200
 MOST_LISTED = 200
-LISTS = ("excluded", "wrong_pins", "unknown_pins", "unmerged", "unused", "unread_rules")
+LISTS = ("excluded", "wrong_pins", "unknown_pins", "unmerged", "unused", "unread_rules", "problems", "wrong_settings")
 
 
 @dataclass(frozen=True)
@@ -81,7 +81,9 @@ class Meta:
     round looks at what the target branch gained. wrong_pins are the actions whose commit is not the
     one of the version next to it, and unknown_pins those that could not be compared. unmerged are the pull requests
     elsewhere that this one depends on, and unused what its Depends-On lines name without effect.
-    unread_rules are the files with review rules that Claude did not get, or not in full.
+    unread_rules are the files with review rules that Claude did not get, or not in full. problems is what
+    is wrong in the settings this round had, and wrong_settings what would be wrong in them after the
+    merge. basis stands for those that decide what is left out, see Settings.
     """
 
     status: str
@@ -99,21 +101,26 @@ class Meta:
     unmerged: tuple[str, ...] = ()
     unused: tuple[str, ...] = ()
     unread_rules: tuple[str, ...] = ()
+    problems: tuple[str, ...] = ()
+    wrong_settings: tuple[str, ...] = ()
+    basis: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {**self.__dict__, **{name: list(getattr(self, name)[:MOST_LISTED]) for name in LISTS}}
+
+    @property
+    def is_basis(self) -> bool:
+        """Whether an approval can build on this round. With a mistake in the settings, something can be left
+        out that they want reviewed.
+        """
+        return self.is_complete and not self.problems
 
     @classmethod
     def read(cls, data: dict[str, Any]) -> Meta:
         return cls(**{**data, **{name: tuple(data[name]) for name in LISTS}})
 
 
-def patterns(text: str) -> list[str]:
-    """One pattern per line; empty lines and # comments do not count."""
-    return [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
-
-
-def measure(git: Git, reviewed: Identity, excluded: list[str], limit: int, since: str = "") -> tuple[Meta, list[Change]]:
+def measure(git: Git, reviewed: Identity, excluded: Sequence[str], limit: int, since: str = "") -> tuple[Meta, list[Change]]:
     """What is to review, and the lines of the whole change unless there is nothing or too much.
 
     With since, the tree of the last round's version, only the difference to it counts.
@@ -127,7 +134,7 @@ def measure(git: Git, reviewed: Identity, excluded: list[str], limit: int, since
     return Meta(status, size, limit, len(kept), left_out), changes
 
 
-def excluded_files(git: Git, base: str, head: str, excluded: list[str]) -> list[str]:
+def excluded_files(git: Git, base: str, head: str, excluded: Sequence[str]) -> list[str]:
     kept = {change.path for change in diff.files(git, base, head, excluded)}
     return [change.path for change in diff.files(git, base, head) if change.path not in kept]
 
@@ -214,15 +221,15 @@ def _chunks(changes: list[Change]) -> list[str]:
     return [*parts, "\n".join(current)]
 
 
-def guidance(workspace: Path, names: str) -> tuple[str, tuple[str, ...]]:
+def guidance(workspace: Path, names: Sequence[str]) -> tuple[str, tuple[str, ...]]:
     """The repository's own review rules, and which of its files are missing in them, with the reason.
 
-    names has one path per line, the most important one first: together they have one limit.
+    The most important one comes first: together they have one limit.
     """
     parts, problems = [], []
     seen: set[Path] = set()
     left = LONGEST_GUIDANCE
-    for name in filter(None, map(str.strip, names.splitlines())):
+    for name in names:
         path = _own_path(workspace, name)
         if path is None:
             if PurePosixPath(name) != PurePosixPath(DEFAULT_GUIDANCE):
@@ -248,12 +255,6 @@ def guidance(workspace: Path, names: str) -> tuple[str, tuple[str, ...]]:
 def _whole_lines(text: str) -> str:
     """Without the last line, which is cut, unless it is the only one."""
     return (text.rpartition("\n")[0] or text).rstrip()
-
-
-def own_file(workspace: Path, name: str) -> str:
-    """A file of the checkout of the default branch. Empty if there is none."""
-    path = _own_path(workspace, name)
-    return path.read_text(encoding="utf-8", errors="replace") if path else ""
 
 
 def _own_path(workspace: Path, name: str) -> Path | None:
