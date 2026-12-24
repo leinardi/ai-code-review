@@ -336,7 +336,7 @@ def test_text_never_exceeds_githubs_limit() -> None:
     assert (len(known.open), known.is_short) == (50, False)
     many = Meta(bundle.REVIEW, 10, 100, 1, tuple(f"{number}{'ö' * 900}" for number in range(200)))
     assert len(fitted(answer(), many)[0]) <= summary.LONGEST
-    assert len(render.notice(Meta(bundle.NOTHING, 0, 1, 0, many.excluded), head="a" * 40, is_command=False).text) <= summary.LONGEST
+    assert len(render.notice(Meta(bundle.NOTHING, 0, 1, 0, many.excluded), None, is_command=False).text) <= summary.LONGEST
 
 
 def test_findings_without_a_conversation_keep_their_text_longest() -> None:
@@ -424,7 +424,7 @@ def test_model_text_cannot_fake_hidden_data() -> None:
         made = answer(item(title=fake, path=fake, sketch=fake, **dict.fromkeys(PARTS, fake)), **texts)
         meta = Meta(bundle.REVIEW, 10, 100, 1, (fake,))
         assert notes.MARKER.search(summary_of(made, meta, inline=False)) is None
-        assert notes.MARKER.search(render.notice(Meta(bundle.NOTHING, 0, 1, 0, (fake,)), head="a" * 40, is_command=False).text) is None
+        assert notes.MARKER.search(render.notice(Meta(bundle.NOTHING, 0, 1, 0, (fake,)), None, is_command=False).text) is None
 
 
 def test_answer_in_the_transcript() -> None:
