@@ -40,6 +40,7 @@ from reviewer.diff import Change, Git
 from reviewer.github import Api
 from reviewer.identity import Identity
 from reviewer.ledger import Ledger
+from reviewer.locks import Locked
 from reviewer.staging import Staged
 
 REVIEW = "review"
@@ -48,8 +49,8 @@ NOTHING = "nothing"
 UNCHANGED = "unchanged"
 # A command lifts the size limit, but not without end.
 COMMAND_FACTOR = 5
-# <!-- if NAME --> ... <!-- end NAME -->, each on a line of its own.
-SECTION = re.compile(r"^<!-- if ([a-z]+) -->\n(.*?)^<!-- end \1 -->\n", re.MULTILINE | re.DOTALL)
+# <!-- if NAME --> ... <!-- end NAME -->, each on a line of its own. Inside a list they are indented.
+SECTION = re.compile(r"^ *<!-- if ([a-z]+) -->\n(.*?)^ *<!-- end \1 -->\n", re.MULTILINE | re.DOTALL)
 FULL_PART = "full"
 INCREMENTAL_PART = "incremental"
 EARLIER_PART = "earlier"
@@ -57,6 +58,8 @@ BASE_PART = "base"
 DEPENDENCIES_PART = "dependencies"
 RELATED_PART = "related"
 FETCH_PART = "fetch"
+DEPENDS_PART = "depends"
+LOCKS_PART = "locks"
 CHUNK = 40_000
 # As in review.yaml. Most repositories have no such file, so only another one is missed.
 DEFAULT_GUIDANCE = ".agents/skills/adversarial-review/SKILL.md"
@@ -154,6 +157,13 @@ def write_earlier(data: Path, current: Ledger, replies: dict[str, list[dict[str,
 def write_base(data: Path, gained: list[Change]) -> None:
     """Adds what the target branch gained since the last round."""
     _write_diff(data / "base", gained)
+
+
+def write_locks(data: Path, locked: Locked) -> None:
+    """Adds what changes in lock files."""
+    _write_diff(data / "locks", list(locked.files))
+    lines = ["# Not shown in full", *(_flat(list(locked.problems)) or ["(none)"])]
+    (data / "locks/files.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def _write_diff(folder: Path, changes: list[Change]) -> int:

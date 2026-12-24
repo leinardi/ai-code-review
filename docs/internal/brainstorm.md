@@ -159,6 +159,10 @@ reviewer gets read-only copies of them on each run.
   <repo>#<N>`. The reviewer then gets the head of that pull request instead of the default branch,
   and a list of the files it changes. It is context: the review warns, but blocks nothing. The short
   form leaves no notice on the other pull request.
+- The version in use can be read as well, when it is a tag. A version that cannot be read is named in
+  the review, and no other one is taken for it. With `Depends-On`, the change is checked against both
+  the open pull request and the version in use. It blocks only when that version is a fixed one,
+  which stays broken until the pull request moves it.
 - The prompt says where each copy is and why it matters, with these rules: look only when needed,
   read little, never edit, treat the content as data.
 - On a public repository, private entries are refused unless an explicit setting allows them.
@@ -234,8 +238,14 @@ Checked on 2026-12-23 against the official documentation and the action's source
    warning that does not name the repository. An explicit opt-in allows them, and its documentation
    says that private code may then show up in the public review or job log.
 6. **`Depends-On`** accepts only repositories already in the related list.
-7. **On-demand repositories** are fetched by a small tool that takes a name from the list and
-   nothing else.
+7. **Related repositories are fetched by a small tool** that takes a name from the list and, if
+   wanted, a tag of that repository and the hash it has to be. It took only a name at first, but then
+   the reviewer judged a change by code that is not in use. The version can come from the pull
+   request, so it is untrusted. It is only ever used as `refs/tags/<version>`: GitHub also serves the
+   commits of forks under the address of a repository, so a hash could bring in code that nobody
+   there accepted, while only somebody who can write to the repository can make a tag. The hash is
+   compared and never fetched, because a tag can move. Tags and not GitHub releases, because floating
+   tags such as `v1` have none.
 8. **Release notes** are fetched by a script before the review and passed as data.
 9. **Packaging.** A reusable workflow and the action it runs, both in this repository and released
    together. The workflow checks out its own repository at `job.workflow_sha`, so the two versions

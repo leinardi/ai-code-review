@@ -46,6 +46,7 @@ from reviewer import (
     gate,
     leaks,
     ledger,
+    locks,
     notes,
     publish,
     reactions,
@@ -62,10 +63,13 @@ from reviewer.diff import Change, Git
 from reviewer.github import Api, GitHub, GitHubError
 from reviewer.identity import Identity
 from reviewer.ledger import Ledger
+from reviewer.locks import Locked
 from reviewer.start import Plan, Request
 
 FALLBACK_API = "https://api.github.com"
 ROOT = Path(__file__).resolve().parent.parent
+# As in review.yaml, which cuts claude-timeout-minutes.
+MOST_MINUTES = 40
 
 
 class InvalidSetting(Exception):
@@ -176,13 +180,15 @@ def _url() -> str:
 def _compared(git: Git, before: Identity | None, reviewed: Identity, *, is_update: bool) -> tuple[str | None, bool, bool]:
     """The last version to compare with, whether something is new, and whether the target branch is.
 
-    is_update: a bot updates dependencies, which can be all in lock files that are left out otherwise.
+    is_update: a bot updates dependencies. Its lock files count under any name.
     """
     last = rounds.last_version(git, _url(), os.environ["GH_TOKEN"], before, reviewed)
     if last is None or before is None:
         return None, False, False
     if not _is_approving():
-        return last, bool(diff.files(git, last, reviewed.head, () if is_update else _excluded())), False
+        has_news = bool(diff.files(git, last, reviewed.head, () if is_update else _excluded()))
+        # Another version in a lock file can break code that nobody touched.
+        return last, has_news or bool(locks.changed(git, last, reviewed.head, _excluded())), False
     # An approval counts only for a look at the new state of the target branch too: that can break the
     # change. And it is given again only when nothing at all is new, not even an excluded file.
     has_new_base = before.merge_base != reviewed.merge_base
@@ -235,19 +241,19 @@ def _related(api: Api, about: dict[str, Any]) -> tuple[related.Found, bool]:
 
 def _copy_related(work: Path, data: Path, found: related.Found, *, is_public: bool) -> tuple[str, str]:
     """Gets the related repositories. Returns the text for the prompt, and the configuration of the
-    tool for those that are fetched only when Claude asks. Both are empty when there are none.
+    tool that fetches any of them, also at a tag. Both are empty when there are none.
     """
     if not found.repos:
         return "", ""
     states = related.copy_all(found.repos, work / related.FOLDER, data)
     print(f"Related repositories: {list(states.values()).count(related.EAGER)} copied, {len(found.repos)} in all")
     listed = related.text(found, states, fetcher.TOOL, data, is_public=is_public)
-    sources = [repo.source for repo in found.repos if states.get(repo.source.name) == related.ON_DEMAND]
-    if not sources:
-        return listed, ""
+    # Also those that are there already: the version that is used can be another one.
+    sources = [repo.source for repo in found.repos]
     # Both are outside the data folder, so Claude cannot read them.
     state, config = work / "related.json", work / "mcp.json"
-    related.save(state, sources, work / related.FOLDER, data)
+    budget = related.Budget.of_review(min(float(os.environ["CLAUDE_TIMEOUT"]), MOST_MINUTES))
+    related.save(state, sources, work / related.FOLDER, data, budget)
     config.write_text(json.dumps(fetcher.config(ROOT / "run.py", state)), encoding="utf-8")
     return listed, str(config)
 
@@ -274,6 +280,18 @@ def _rules() -> tuple[str, tuple[str, ...]]:
     for problem in problems:
         print(f"::warning::Review rules: {problem}")
     return rules, problems
+
+
+def _write_updates(data: Path, report: dependencies.Report, locked: Locked) -> set[str]:
+    """What is known about new versions. Returns the sections of the prompt about it."""
+    parts = set()
+    if report:
+        dependencies.write(data / "dependencies", report)
+        parts.add(bundle.DEPENDENCIES_PART)
+    if locked.files or locked.problems:
+        bundle.write_locks(data, locked)
+        parts.add(bundle.LOCKS_PART)
+    return parts
 
 
 def _write_prompt(data: Path, parts: set[str], rules: str, listed: str, *, may_fetch: bool) -> None:
@@ -311,8 +329,10 @@ def run_bundle() -> int:
     since = last if last and scope == rounds.INCREMENTAL else ""
     still_open = current.open if current else []
     has_new_base = has_new_base and bool(since)
+    locked = locks.read(git, since or reviewed.merge_base, reviewed.head, _excluded())
     # For check-answer. Outside the data folder, so Claude cannot read it.
-    state = {"since": since, "known": [entry.id for entry in still_open], "is_all_new": has_new_base or is_update or _has_new_pin(git, plan, since)}
+    is_all_new = has_new_base or is_update or _has_new_pin(git, plan, since)
+    state = {"since": since, "known": [entry.id for entry in still_open], "is_all_new": is_all_new, "locked": locked.lines}
     (work / "round.json").write_text(json.dumps(state), encoding="utf-8")
     meta, changes = _measured(git, plan, since)
     if meta.status == bundle.NOTHING and is_update:
@@ -330,14 +350,12 @@ def run_bundle() -> int:
         rules, unread = _rules()
         meta = replace(meta, wrong_pins=report.wrong, unknown_pins=report.unknown, unmerged=repos.unmerged, unused=repos.unused, unread_rules=unread)
         _stage(git, reviewed, data, changes, about, meta)
-        parts = {bundle.INCREMENTAL_PART if since else bundle.FULL_PART}
-        if report:
-            dependencies.write(data / "dependencies", report)
-            parts.add(bundle.DEPENDENCIES_PART)
+        parts = {bundle.INCREMENTAL_PART if since else bundle.FULL_PART, *_write_updates(data, report, locked)}
+        if repos.unmerged:
+            parts.add(bundle.DEPENDS_PART)
         if current:
             _write_earlier(data, current, threads.of(api, repo, pr, app), _news(git, plan, since))
             parts.add(bundle.EARLIER_PART)
-
         if before and has_new_base:
             bundle.write_base(data, diff.read(git, before.merge_base, reviewed.merge_base, _excluded()))
             parts.add(bundle.BASE_PART)
@@ -356,7 +374,8 @@ def run_check_answer() -> int:
     try:
         # With a new state of the target branch or a new dependency, a problem in old code can be new.
         news = None if state["is_all_new"] else _news(git, plan, state["since"])
-        answer = contract.parse(raw, changes, news, state["known"])
+        locked = {(path, side, line) for path, side, line in state["locked"]}
+        answer = contract.parse(raw, changes, news, state["known"], locked)
     except InvalidAnswer as error:
         print(f"::error::Claude's answer cannot be used: {error}")
         return 1
@@ -375,8 +394,7 @@ def run_check_answer() -> int:
 
 def run_serve_related() -> int:
     """Not a step: Claude Code starts it, for the one tool that fetches."""
-    sources, work, data = related.saved(Path(os.environ["RELATED_STATE"]))
-    fetcher.Server(sources, work, data).serve(sys.stdin, sys.stdout)
+    fetcher.Server(*related.saved(Path(os.environ["RELATED_STATE"]))).serve(sys.stdin, sys.stdout)
     return 0
 
 

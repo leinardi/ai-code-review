@@ -30,6 +30,7 @@ execute bit, and whatever Claude Code could take for configuration gets a harmle
 from __future__ import annotations
 
 import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -61,6 +62,7 @@ REGULAR = ("100644", "100755")
 LARGEST_FILE = 1024 * 1024
 LARGEST_TREE = 300 * 1024 * 1024
 LONGEST_NAME = 240
+BLOCK = 4096
 
 
 @dataclass
@@ -100,18 +102,28 @@ def _problem(mode: str, size: str, raw: bytes, staged: Staged) -> str | None:
     return None
 
 
-def stage(git: Git, commit: str, target: Path) -> Staged:
-    """Writes every regular file of the commit under target."""
-    staged = Staged()
+def stage(git: Git, commit: str, target: Path, *, seconds: float | None = None, space: int | None = None) -> Staged:
+    """Writes every regular file of the commit under target.
+
+    seconds is how long that may take, and space how many bytes of the disk it may use. Beyond one of
+    them there is no half copy but an error.
+    """
+    end = None if seconds is None else time.monotonic() + seconds
+    staged, used = Staged(), 0
     target.mkdir(parents=True)
     listing = git.run("ls-tree", "-r", "-z", "--long", commit).split(b"\0")
-    with git.open("cat-file", "--batch") as reader:
+    with git.open("cat-file", "--batch", seconds=seconds) as reader:
         for entry in listing[:-1]:
             info, _, raw = entry.partition(b"\t")
             mode, _, oid, size = info.decode().split()
             if problem := _problem(mode, size, raw, staged):
                 staged.omitted[raw.decode("utf-8", errors="replace")] = problem
                 continue
+            used += -(-int(size) // BLOCK) * BLOCK
+            if space is not None and used > space:
+                raise ValueError("no space is left for the files")
+            if end is not None and time.monotonic() > end:
+                raise TimeoutError("no time is left for the files")
             _write(target / inert(raw.decode("utf-8")), _blob(reader, oid))
             staged.count += 1
             staged.size += int(size)
@@ -123,8 +135,10 @@ def _blob(reader: subprocess.Popen[bytes], oid: str) -> bytes:
         raise ValueError("git was started without pipes")
     reader.stdin.write(f"{oid}\n".encode())
     reader.stdin.flush()
-    size = int(reader.stdout.readline().split()[2])
-    content = reader.stdout.read(size)
+    header = reader.stdout.readline().split()
+    content = reader.stdout.read(int(header[2])) if header else b""
+    if not header or len(content) != int(header[2]):
+        raise ValueError("git ended too early")
     reader.stdout.read(1)
     return content
 

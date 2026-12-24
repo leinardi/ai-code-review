@@ -27,6 +27,9 @@ from __future__ import annotations
 import io
 import json
 import subprocess
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -34,11 +37,12 @@ import pytest
 from test_git import Repo
 
 from fakes import FakeGitHub
-from reviewer import bundle, fetcher, related, render, verdict
+from reviewer import bundle, dependencies, fetcher, related, render, staging, verdict
 from reviewer.bundle import Meta
-from reviewer.contract import Answer
+from reviewer.contract import Answer, Checked
+from reviewer.diff import Git
 from reviewer.identity import Identity
-from reviewer.related import Access, Entry, Source, Wanted
+from reviewer.related import Access, Budget, Entry, Source, Wanted
 
 SERVER = "https://github.test"
 EAGER = Entry(("o/eager",), "The parser.")
@@ -227,13 +231,15 @@ def origin(tmp_path: Path) -> Source:
 def test_copy_is_inert_and_made_once(origin: Source, tmp_path: Path) -> None:
     data = tmp_path / "data"
     data.mkdir()
-    place = related.copy(origin, tmp_path / "work", data)
+    done = related.copy(origin, tmp_path / "work", data)
+    place = done.place
     assert place == data / "related/o/.claude.inert"
+    assert (len(done.commit), done.size > 0) == (40, True)
     names = sorted(str(path.relative_to(place)) for path in place.rglob("*") if path.is_file())
     assert names == [".claude.inert/skills/x/SKILL.md", "CLAUDE.md.inert", "shared.txt"]
-    before = len(list((tmp_path / "work").iterdir()))
-    assert related.copy(origin, tmp_path / "work", data) == place
-    assert len(list((tmp_path / "work").iterdir())) == before
+    # Git's objects are gone again.
+    assert list((tmp_path / "work").iterdir()) == []
+    assert related.copy(origin, tmp_path / "work", data) == related.Copy(place)
 
 
 def test_what_cannot_be_copied_is_said(origin: Source, tmp_path: Path) -> None:
@@ -250,8 +256,9 @@ def test_what_cannot_be_copied_is_said(origin: Source, tmp_path: Path) -> None:
     good, bad, later = related.text(related.Found(repos), states, "tool", data, is_public=True).split("\n")
     assert good.startswith("- `o/.claude`, in `related/o/.claude.inert/`. Good. With its pull request #3")
     assert "never quote" in good
-    assert bad == "- `o/gone`, could not be fetched. Gone."
-    assert later == "- `o/later`, not there yet, `tool` gets it. Later."
+    # It is worth another try, and so are its versions.
+    assert bad == "- `o/gone`, the default branch is not there yet, `tool` gets it. Gone."
+    assert later == "- `o/later`, the default branch is not there yet, `tool` gets it. Later."
     assert "never quote" not in related.text(related.Found(repos), states, "tool", data, is_public=False)
 
 
@@ -268,8 +275,8 @@ def test_copy_has_a_time_limit(origin: Source, monkeypatch: pytest.MonkeyPatch, 
     assert f"`{repo.listing}` lists the files" in related.text(related.Found((repo,)), states, "tool", tmp_path, is_public=True)
 
 
-def ask(server: fetcher.Server, name: Any) -> tuple[bool, str]:
-    params = {"name": "fetch", "arguments": {"name": name}}
+def ask(server: fetcher.Server, name: Any, **more: Any) -> tuple[bool, str]:
+    params = {"name": "fetch", "arguments": {"name": name, **more}}
     answer = server.answer({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
     assert answer is not None
     return answer["result"]["isError"], answer["result"]["content"][0]["text"]
@@ -280,7 +287,7 @@ def test_fetch_tool(origin: Source, tmp_path: Path) -> None:
     data.mkdir()
     state = tmp_path / "state.json"
     gone = Source("o/gone", f"file://{tmp_path}/gone", "SECRET")
-    related.save(state, [origin, gone], tmp_path / "work", data)
+    related.save(state, [origin, gone], tmp_path / "work", data, Budget())
     assert state.stat().st_mode & 0o777 == 0o600
     server = fetcher.Server(*related.saved(state))
     names: list[Any] = ["o/other", origin.url, "../x", None, ["o/.claude"], {}]
@@ -291,6 +298,233 @@ def test_fetch_tool(origin: Source, tmp_path: Path) -> None:
     is_error, text = ask(server, "o/gone")
     assert is_error
     assert "SECRET" not in text
+
+
+@pytest.fixture
+def tagged(tmp_path: Path) -> tuple[Source, dict[str, str]]:
+    """A repository with versions, and the commit of each of its refs. Any commit can be fetched, as from
+    GitHub.
+    """
+    repo = Repo(tmp_path / "origin")
+    commits = {}
+    for version in ("v1.0.0", "v1.1.0", "pkg/v2.0.0"):
+        commits[version] = repo.commit({"shared.txt": f"{version}\n"})
+        repo.git("tag", *(["-a", "-m", "x"] if version == "v1.1.0" else []), version)
+    repo.git("tag", "v1", "v1.0.0")
+    repo.git("branch", "side")
+    commits["loose"] = repo.commit({"shared.txt": "from a fork\n"})
+    repo.git("update-ref", "refs/pull/1/head", "HEAD")
+    commits["HEAD"] = repo.commit({"shared.txt": "newest\n"})
+    repo.git("config", "uploadpack.allowAnySHA1InWant", "true")
+    return Source("o/a", f"file://{tmp_path / 'origin'}", "SECRET"), commits
+
+
+def server_of(source: Source, root: Path, budget: Budget | None = None) -> fetcher.Server:
+    (root / "data").mkdir(exist_ok=True)
+    return fetcher.Server([source], root / "work", root / "data", budget)
+
+
+def shared(root: Path, folder: str) -> str:
+    return (root / "data/related" / folder / "shared.txt").read_text(encoding="utf-8")
+
+
+def test_versions_are_not_mixed_up(tagged: tuple[Source, dict[str, str]], tmp_path: Path) -> None:
+    source, commits = tagged
+    server = server_of(source, tmp_path)
+    assert ask(server, "o/a")[0] is False
+    for version in ("v1.0.0", "v1.1.0", "pkg/v2.0.0"):
+        is_error, said = ask(server, "o/a", version=version, commit=commits[version])
+        assert not is_error
+        folder = f"a@{version.replace('/', '%2F')}"
+        assert f"`o/a` at the tag `{version}`, commit {commits[version]}, the commit that is pinned. The version is fixed." in said
+        assert f"/related/o/{folder}`" in said
+        assert shared(tmp_path, f"o/{folder}") == f"{version}\n"
+    assert shared(tmp_path, "o/a") == "newest\n"
+    assert list((tmp_path / "work").iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "version",
+    [
+        *("", "side", "refs/heads/side", "heads/side", "refs/pull/1/head", "HEAD", "v1.0.0:refs/heads/x", "+v1.0.0", "v*", "../v1.0.0"),
+        *("a..b", "-v1", "v1 v2", "v9.9.9", "v1.0.0\n", "x" * 101, 1, ["v1.0.0"], {}, "loose", "loose short"),
+    ],
+)
+def test_only_a_tag_can_be_fetched(tagged: tuple[Source, dict[str, str]], tmp_path: Path, version: Any) -> None:
+    source, commits = tagged
+    if version in ("loose", "loose short"):
+        # Git itself gets this commit from there, as it gets a fork's from GitHub.
+        related.copy(Source("o/direct", source.url, "x", commits["loose"]), tmp_path / "direct", tmp_path / "direct")
+        version = commits["loose"][: 40 if version == "loose" else 12]
+    is_error, said = ask(server_of(source, tmp_path), "o/a", version=version)
+    assert is_error
+    assert "No other copy stands for it" in said
+    assert "SECRET" not in said
+    assert list((tmp_path / "data").iterdir()) == []
+
+
+@pytest.mark.parametrize("version", ["a" + "/" * 99, "a" * 100, "a/" * 50, "a/b" * 33])
+def test_long_version_does_not_end_the_tool(tagged: tuple[Source, dict[str, str]], tmp_path: Path, version: str) -> None:
+    server = server_of(tagged[0], tmp_path)
+    assert related.VERSION.fullmatch(version)
+    assert ask(server, "o/a", version=version)[0]
+    assert ask(server, "o/a", version="v1.0.0")[0] is False
+
+
+def test_folder_of_a_version_is_never_too_long(tmp_path: Path) -> None:
+    """An older Python raises an error where a newer one says that there is no such file."""
+    server = server_of(Source("o/a", "x", "SECRET"), tmp_path)
+    assert ask(server, "o/a", version="a" + "/" * 99) == (True, f"This version is too long. {fetcher.WITHOUT}")
+
+
+def test_tag_that_moved_is_not_the_pinned_version(tagged: tuple[Source, dict[str, str]], tmp_path: Path) -> None:
+    source, commits = tagged
+    server = server_of(source, tmp_path)
+    # With the pinned hash first, there is no copy.
+    is_error, said = ask(server, "o/a", version="v1", commit=commits["v1.1.0"])
+    assert is_error
+    assert f"`v1` is commit {commits['v1.0.0']} now, and not {commits['v1.1.0']}" in said
+    assert list((tmp_path / "data").iterdir()) == []
+    # Without one there is, and it still is no answer to the hash.
+    is_error, said = ask(server, "o/a", version="v1")
+    assert not is_error
+    assert "not compared with a pinned commit. The version is floating." in said
+    is_error, said = ask(server, "o/a", version="v1", commit=commits["v1.1.0"])
+    assert is_error
+    assert "is not what this repository uses" in said
+    assert ask(server, "o/a", version="v1", commit=commits["v1.0.0"])[0] is False
+    assert ask(server, "o/a", version="v1.1.0", commit=commits["v1.1.0"])[0] is False
+
+
+@pytest.mark.parametrize("commit", ["", "abc", "V" * 40, 1, "A" * 40])
+def test_hash_that_is_none_is_refused(tagged: tuple[Source, dict[str, str]], tmp_path: Path, commit: Any) -> None:
+    server = server_of(tagged[0], tmp_path)
+    assert ask(server, "o/a", version="v1.0.0", commit=commit)[0]
+    assert ask(server, "o/a", commit=tagged[1]["loose"])[0]
+    assert list((tmp_path / "data").iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [(name, True) for name in ("v1", "1", "v1.2", "name-v1", "@scope/pkg@1", "pkg/v2", "py3-tools-v1", "latest", "Stable", "nightly")]
+    + [(name, False) for name in ("v1.2.3", "1.2.3", "name-1.2.3", "v1.2.3-4", "v1-rc1", "2024-12-01", "2024.12", "20241201", "release", "v1.2.x")],
+)
+def test_floating_tags(version: str, expected: bool) -> None:
+    assert related.VERSION.fullmatch(version)
+    assert related.is_floating(version) == expected
+    assert not (expected and dependencies.EXACT.match(version))
+
+
+def test_budget_of_a_review() -> None:
+    assert Budget.of_review(20).seconds == related.SECONDS_ALL
+    short = Budget.of_review(4)
+    assert (short.seconds, round(short.ends - time.time())) == (60, 180)
+    assert Budget(seconds=100, ends=time.time() + 5).left <= 5
+
+
+@pytest.mark.parametrize("budget", [Budget(seconds=0), Budget(ends=0), Budget(space=0), Budget(versions=0)])
+def test_nothing_is_fetched_without_a_budget(tagged: tuple[Source, dict[str, str]], tmp_path: Path, budget: Budget) -> None:
+    is_error, said = ask(server_of(tagged[0], tmp_path, budget), "o/a", version="v1.0.0")
+    assert is_error
+    assert "Nothing more can be fetched" in said
+
+
+def test_eager_copy_needs_no_budget(tagged: tuple[Source, dict[str, str]], tmp_path: Path) -> None:
+    server = server_of(tagged[0], tmp_path, Budget(seconds=0))
+    related.copy(tagged[0], tmp_path / "work", tmp_path / "data")
+    assert ask(server, "o/a")[0] is False
+
+
+def test_failures_count_and_leave_nothing(tagged: tuple[Source, dict[str, str]], tmp_path: Path) -> None:
+    budget = Budget(versions=2)
+    server = server_of(tagged[0], tmp_path, budget)
+    assert ask(server, "o/a", version="v8.0.0")[0]
+    assert ask(server, "o/a", version="v1.0.0")[0] is False
+    assert (budget.versions, budget.seconds < related.SECONDS_ALL, budget.space < related.SPACE) == (0, True, True)
+    # What is there already is still given.
+    assert ask(server, "o/a", version="v1.0.0")[0] is False
+    assert "Nothing more" in ask(server, "o/a", version="v1.1.0")[1]
+    assert list((tmp_path / "work").iterdir()) == []
+
+
+def test_space_is_for_everything_together(tmp_path: Path) -> None:
+    repo = Repo(tmp_path / "origin")
+    for number in range(1, 4):
+        # Random, so that git cannot make it smaller.
+        text = "".join(f"{time.perf_counter_ns() * 7919 % 10**9:09}" for _ in range(20_000))
+        repo.commit({"big.txt": text})
+        repo.git("tag", f"v{number}.0.0")
+    source = Source("o/a", f"file://{tmp_path / 'origin'}", "x")
+    budget = Budget(space=700_000)
+    server = server_of(source, tmp_path, budget)
+    assert ask(server, "o/a", version="v1.0.0")[0] is False
+    # The first copy stays, so the next one does not fit next to it with the objects of git.
+    assert budget.space < 700_000 - 180_000
+    outcomes = [ask(server, "o/a", version=f"v{number}.0.0")[0] for number in (2, 3)]
+    assert True in outcomes
+    kept = sum(path.lstat().st_blocks * 512 for path in (tmp_path / "data").rglob("*"))
+    assert kept <= 700_000
+    assert list((tmp_path / "work").iterdir()) == []
+
+
+def test_pack_has_a_limit(tagged: tuple[Source, dict[str, str]], tmp_path: Path) -> None:
+    git = Git(tmp_path / "small.git")
+    git.create()
+    with pytest.raises(subprocess.CalledProcessError):
+        git.fetch(tagged[0].url, "x", "refs/tags/v1.0.0", largest=20)
+
+
+def test_small_fetch_is_one_pack(tagged: tuple[Source, dict[str, str]], tmp_path: Path) -> None:
+    loose, packed = Git(tmp_path / "loose.git"), Git(tmp_path / "packed.git")
+    for git, largest in ((loose, None), (packed, 1_000_000)):
+        git.create()
+        git.fetch(tagged[0].url, "x", "refs/tags/v1.0.0", largest=largest)
+    assert (loose.is_one_pack(), packed.is_one_pack()) == (False, True)
+
+
+def test_loose_objects_make_the_attempt_fail(tagged: tuple[Source, dict[str, str]], monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(Git, "is_one_pack", lambda _: False)
+    assert ask(server_of(tagged[0], tmp_path), "o/a", version="v1.0.0")[0]
+    assert list((tmp_path / "data").iterdir()) == list((tmp_path / "work").iterdir()) == []
+
+
+def test_git_that_stalls_is_ended(tagged: tuple[Source, dict[str, str]], monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    opened = Git.open
+
+    @contextmanager
+    def stall(git: Git, *_: str, seconds: float | None = None) -> Iterator[subprocess.Popen[bytes]]:
+        # It takes everything and never answers.
+        monkeypatch.setattr(git, "_base", ["sh", "-c", "exec sleep 60"])
+        with opened(git, seconds=seconds) as process:
+            yield process
+
+    monkeypatch.setattr(Git, "open", stall)
+    start = time.monotonic()
+    assert ask(server_of(tagged[0], tmp_path, Budget(seconds=1.5)), "o/a", version="v1.0.0")[0]
+    assert time.monotonic() - start < 10
+    assert list((tmp_path / "data").iterdir()) == list((tmp_path / "work").iterdir()) == []
+
+
+def test_staging_keeps_to_its_time_and_space(tagged: tuple[Source, dict[str, str]], tmp_path: Path) -> None:
+    git = Git(tmp_path / "origin/.git")
+    with pytest.raises(ValueError, match="space"):
+        staging.stage(git, "HEAD", tmp_path / "one", space=100)
+    with pytest.raises((OSError, ValueError)):
+        staging.stage(git, "HEAD", tmp_path / "two", seconds=0)
+    assert staging.stage(git, "HEAD", tmp_path / "three", seconds=30, space=staging.BLOCK).count == 1
+
+
+def test_what_needs_a_release_is_a_warning() -> None:
+    answer = Answer("Fine.", "approve", (), (), Checked(needs_release=("`v1` has no input `x` yet @you",)))
+    meta = Meta(bundle.REVIEW, 1, 100, 1, unmerged=("a#3",))
+    body = render.body(answer, meta, Identity("a" * 40, "main", "m" * 40), inline=True, remark="")
+    assert f"**Result: {verdict.CLEAN}.**" in body
+    assert (
+        "> [!WARNING]\n> This works only once the change it depends on is released:\n>\n> - `v1` has no input `x` yet @\N{ZERO WIDTH SPACE}you"
+        in body
+    )
+    # Nothing here depends on another pull request, so it means nothing.
+    assert "released" not in render.body(answer, Meta(bundle.REVIEW, 1, 100, 1), Identity("a" * 40, "main", "m" * 40), inline=True)
 
 
 def test_fetch_tool_speaks_the_protocol(tmp_path: Path) -> None:
@@ -306,7 +540,9 @@ def test_fetch_tool_speaks_the_protocol(tmp_path: Path) -> None:
     server.serve([json.dumps({"jsonrpc": "2.0", **message}) for message in messages], out)
     first, tools, unknown, ping = (json.loads(line) for line in out.getvalue().splitlines())
     assert first["result"]["protocolVersion"] == "2024-11-05"
-    assert tools["result"]["tools"][0]["inputSchema"]["properties"]["name"]["enum"] == ["o/a", "o/b"]
+    schema = tools["result"]["tools"][0]["inputSchema"]
+    assert (set(schema["properties"]), schema["required"]) == ({"name", "version", "commit"}, ["name"])
+    assert schema["properties"]["name"]["enum"] == ["o/a", "o/b"]
     assert (unknown["id"], unknown["error"]["code"], ping["result"]) == ("x", -32601, {})
     assert "SECRET" not in out.getvalue()
 

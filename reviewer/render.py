@@ -95,7 +95,7 @@ def body(  # noqa: PLR0913
     found = shown(answer)
     apart = [finding for finding in found if not (inline and _is_inline(finding, meta))]
     head = f"### Review of {text.code(reviewed.head[:7])} against {text.code(reviewed.base)}"
-    start = [head, text.clean(answer.summary), _result(answer, meta, earlier, remark), *_notes(meta)]
+    start = [head, text.clean(answer.summary), _result(answer, meta, earlier, remark), *_notes(meta), *_needs_release(answer, meta)]
     if earlier:
         start.append("\n".join(["#### Earlier findings", "", *(f"- {ledger.line(entry)}" for entry in earlier)]))
     title = "#### Not shown on the diff" if inline else "#### Findings"
@@ -127,6 +127,14 @@ def _checked(answer: Answer) -> list[str]:
     parts = [text.line(checked.examined)] if checked.examined else []
     parts += ["\n".join([title, "", *(f"- {text.line(item)}" for item in items)]) for title, items in lists.items() if items]
     return ["#### What was checked", *parts, "<sub>By reading the code. Nothing was run.</sub>"] if parts else []
+
+
+def _needs_release(answer: Answer, meta: Meta) -> list[str]:
+    """What works with the pull request this one depends on, but not yet with what is used today."""
+    if not meta.unmerged or not answer.checked.needs_release:
+        return []
+    listed = "\n".join(f"> - {text.line(item)}" for item in answer.checked.needs_release)
+    return [f"> [!WARNING]\n> This works only once the change it depends on is released:\n>\n{listed}"]
 
 
 def _notes(meta: Meta) -> list[str]:

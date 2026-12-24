@@ -19,7 +19,7 @@
       ]
     },
     "checked": {
-      "description": "An object with examined (a text), looked_for (a list of texts) and not_judged (a list of texts)"
+      "description": "An object with examined (a text), looked_for (a list of texts), not_judged (a list of texts) and needs_release (a list of texts)"
     },
     "findings": {
       "type": "array",
