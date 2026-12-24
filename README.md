@@ -23,8 +23,9 @@ paid for by a Claude subscription.
   pinned GitHub Action with the tag in its comment, and a wrong commit blocks the pull request.
 - Can look into [related repositories](#related-repositories), such as a shared library, also as
   they are in an open pull request there.
-- Posts one review with inline findings, each with a severity, and a small suggested change where one
-  fits. It also shows a prompt with all findings, to hand to a coding agent.
+- Posts one review with inline findings. Each one says what the problem is, why it matters and how to
+  fix it, with a change to apply with one click where a small one fits, or a sketch of the fix. The
+  review also has a prompt with all findings, to hand to a coding agent.
 - Says briefly what it examined, what it looked for without finding it, and what it could not judge,
   so that "no findings" says more. This does not change the result.
 - Reacts to the pull request: 👀 while it works, then 👍 (nothing found), 😕 (remarks only) or

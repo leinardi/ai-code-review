@@ -39,7 +39,7 @@ A, B = "a" * 40, "b" * 40
 PUSH = Request("auto", "synchronize", 7, 0, "")
 STRONG = Options("full", "strong", "high")
 META = Meta(bundle.REVIEW, 10, 100, 2, ("go.sum",), "opus", "medium")
-FINDING = Finding("a.py", 3, 0, "RIGHT", "high", "correctness", "Title", "Body", None, is_inline=True)
+FINDING = Finding("a.py", 3, 0, "RIGHT", "high", "correctness", "Title", "Problem", "Impact", "Fix", None, is_inline=True)
 ANSWER = Answer("Summary.", "approve", (FINDING,))
 
 

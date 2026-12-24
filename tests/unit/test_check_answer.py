@@ -57,7 +57,8 @@ def output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def check(monkeypatch: pytest.MonkeyPatch, checked: Any = None, **changes: str) -> int:
-    finding = {"path": "a.py", "line": 1, "start_line": None, "side": "RIGHT", "severity": "low", "category": "security", "title": "T", "body": "B"}
+    finding = {"path": "a.py", "line": 1, "start_line": None, "side": "RIGHT", "severity": "low", "category": "security", "title": "T"}
+    finding |= {"problem": "P", "impact": "I", "fix": "F", "sketch": None}
     answer = {"summary": "S", "verdict": "approve", "earlier": [], "findings": [{**finding, "suggestion": None, **changes}], "checked": checked}
     path = Path(os.environ["RUNNER_TEMP"]) / "answer.json"
     path.write_text(json.dumps(answer), encoding="utf-8")
@@ -66,11 +67,11 @@ def check(monkeypatch: pytest.MonkeyPatch, checked: Any = None, **changes: str) 
 
 
 def test_ordinary_answer_leaves(output: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    assert check(monkeypatch, body="Line one.\n\nLine two.") == 0
+    assert check(monkeypatch, problem="Line one.\n\nLine two.") == 0
     assert output.read_text(encoding="utf-8").startswith("answer=")
 
 
-@pytest.mark.parametrize("name", ["path", "title", "body", "suggestion"])
+@pytest.mark.parametrize("name", ["path", "title", "problem", "impact", "fix", "sketch", "suggestion"])
 @pytest.mark.parametrize(
     "text",
     [

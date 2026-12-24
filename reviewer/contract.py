@@ -46,6 +46,7 @@ STATUSES = (OPEN, FIXED, WITHDRAWN)
 MOST_FINDINGS = 50
 LONGEST_TITLE = 200
 LONGEST_TEXT = 4000
+LONGEST_PART = 1500
 LONGEST_PATH = 500
 MOST_CHECKED = 5
 LONGEST_EXAMINED = 600
@@ -61,6 +62,9 @@ class Finding:
     """line is 0 when there is none. is_inline: GitHub can attach a comment there.
 
     is_late: an earlier round has already seen this code. id is empty until it is published.
+
+    sketch shows a fix that is no suggestion, as a diff. code is a suggestion that GitHub could not
+    apply at this place, so it is only shown.
     """
 
     path: str
@@ -70,11 +74,24 @@ class Finding:
     severity: str
     category: str
     title: str
-    body: str
+    problem: str
+    impact: str
+    fix: str
     suggestion: str | None
+    sketch: str | None = None
+    code: str | None = None
     is_inline: bool = False
     is_late: bool = False
     id: str = ""
+
+    @property
+    def body(self) -> str:
+        """The three parts as one text, for agents."""
+        return self.joined(LONGEST_PART)
+
+    def joined(self, longest: int) -> str:
+        """The same, with at most this much of each part, so that a long one never costs the fix."""
+        return f"{self.problem[:longest]}\n\nWhy it matters: {self.impact[:longest]}\n\nFix: {self.fix[:longest]}"
 
 
 @dataclass(frozen=True)
@@ -170,15 +187,17 @@ def _path(value: str, changes: dict[str, Change]) -> str:
     return next((form for form in forms if form in changes), forms[-1])
 
 
+def _code(data: dict[str, Any], name: str) -> str | None:
+    """Code that is shown or applied as it is. One that is too long is left out: half of it would mislead."""
+    value = data.get(name)
+    if value is not None and not isinstance(value, str):
+        raise InvalidAnswer(f"{name} is not a text")
+    return value if value is None or len(value) <= LONGEST_TEXT else None
+
+
 def _finding(data: Any, changes: dict[str, Change]) -> Finding:
     if not isinstance(data, dict):
         raise InvalidAnswer("a finding is not an object")
-    suggestion = data.get("suggestion")
-    if suggestion is not None and not isinstance(suggestion, str):
-        raise InvalidAnswer("suggestion is not a text")
-    if suggestion is not None and len(suggestion) > LONGEST_TEXT:
-        # A cut one would delete code.
-        suggestion = None
     return Finding(
         path=_path(_string(data, "path", LONGEST_PATH), changes),
         line=_line(data, "line"),
@@ -187,22 +206,29 @@ def _finding(data: Any, changes: dict[str, Change]) -> Finding:
         severity=_choice(data, "severity", SEVERITIES),
         category=_choice(data, "category", CATEGORIES),
         title=_string(data, "title", LONGEST_TITLE),
-        body=_string(data, "body", LONGEST_TEXT),
-        suggestion=suggestion,
+        problem=_string(data, "problem", LONGEST_PART),
+        impact=_string(data, "impact", LONGEST_PART),
+        fix=_string(data, "fix", LONGEST_PART),
+        suggestion=_code(data, "suggestion"),
+        sketch=_code(data, "sketch"),
     )
 
 
 def _placed(finding: Finding, changes: dict[str, Change]) -> Finding:
-    """Ties a finding to the diff, or marks it as outside. A suggestion only works on new lines."""
+    """Ties a finding to the diff, or marks it as outside.
+
+    A suggestion only works on new lines. Elsewhere its code is still worth showing.
+    """
     change = changes.get(finding.path)
     hunk = change.hunk(finding.side, finding.line) if change else None
     if change is None or hunk is None:
-        return replace(finding, start_line=0, suggestion=None, is_inline=False)
+        return replace(finding, start_line=0, suggestion=None, code=finding.suggestion, is_inline=False)
     start = finding.start_line
     is_range = 0 < start < finding.line and change.hunk(finding.side, start) == hunk
     # With another range, it would replace lines that Claude did not mean.
     can_apply = finding.side == RIGHT and (is_range or start in (0, finding.line))
-    return replace(finding, start_line=start if is_range else 0, suggestion=finding.suggestion if can_apply else None, is_inline=True)
+    usable, code = (finding.suggestion, None) if can_apply else (None, finding.suggestion)
+    return replace(finding, start_line=start if is_range else 0, suggestion=usable, code=code, is_inline=True)
 
 
 def _is_late(finding: Finding, since: dict[str, Change] | None) -> bool:

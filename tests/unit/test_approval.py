@@ -39,7 +39,7 @@ from reviewer.start import Plan, Request
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 NAME = "ai-code-review (main)"
 META = Meta(bundle.REVIEW, 10, 100, 2, (), "opus", "medium")
-BUG = Finding("a.py", 3, 0, "RIGHT", "high", "correctness", "Title", "Body", None, is_inline=True)
+BUG = Finding("a.py", 3, 0, "RIGHT", "high", "correctness", "Title", "Problem", "Impact", "Fix", None, is_inline=True)
 CLEAN = Answer("Fine.", "approve", ())
 WRONG = Answer("One.", "request_changes", (BUG,))
 DEPENDABOT = {"login": "dependabot[bot]", "type": "Bot"}

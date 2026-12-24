@@ -40,7 +40,8 @@ ICONS = {OPEN: "⬜", FIXED: "✅"}
 WITHDRAWN_ICON = "\N{HEAVY MINUS SIGN}"
 # GitHub takes 65536 characters, and the hidden data is percent-encoded.
 LONGEST = 60_000
-LONGEST_BODY = 1_500
+# Of each part of a finding.
+LONGEST_PART = 800
 LONGEST_NOTE = 300
 
 
@@ -152,7 +153,7 @@ def _accounted(entry: Entry, account: Account | None) -> Entry:
 
 def _entry(finding: Finding) -> Entry:
     where = (finding.id, finding.path, finding.line, finding.severity, finding.category)
-    return Entry(*where, finding.title, finding.body[:LONGEST_BODY], verdict.is_blocking(finding))
+    return Entry(*where, finding.title, finding.joined(LONGEST_PART), verdict.is_blocking(finding))
 
 
 def save(api: Api, pr: int, ledger: Ledger) -> None:
