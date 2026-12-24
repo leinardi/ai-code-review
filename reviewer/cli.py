@@ -38,6 +38,7 @@ from typing import Any
 from reviewer import (
     bundle,
     checks,
+    command,
     contract,
     dependencies,
     diff,
@@ -65,6 +66,10 @@ from reviewer.start import Plan, Request
 
 FALLBACK_API = "https://api.github.com"
 ROOT = Path(__file__).resolve().parent.parent
+
+
+class InvalidSetting(Exception):
+    """An input of the workflow with a value it cannot have."""
 
 
 def _api() -> GitHub:
@@ -255,6 +260,14 @@ def _stage(git: Git, reviewed: Identity, data: Path, changes: list[Change], abou
     bundle.write(data, staged, changes, replace(meta, excluded=tuple(left_out)), about)
 
 
+def _check_effort() -> None:
+    """Before anything else: Claude Code's own message about it would be hard to find."""
+    effort = os.environ["EFFORT"]
+    if effort not in command.EFFORTS:
+        *others, last = command.EFFORTS
+        raise InvalidSetting(f"The input effort is {json.dumps(effort)}, but it has to be {', '.join(others)} or {last}.")
+
+
 def _rules() -> tuple[str, tuple[str, ...]]:
     rules, problems = bundle.guidance(Path.cwd(), os.environ["GUIDANCE_FILE"])
     print(f"Review rules: {len(rules)} characters")
@@ -276,6 +289,7 @@ def _is_gapless(current: Ledger | None, reviewed: Identity) -> bool:
 
 
 def run_bundle() -> int:
+    _check_effort()
     plan, work, reviewed = _plan(), _work(), _identity(_plan())
     git = _fetched(work, reviewed)
 
@@ -451,6 +465,6 @@ def main(args: list[str]) -> int:
         return 2
     try:
         return COMMANDS[args[0]]()
-    except GitHubError as error:
+    except (GitHubError, InvalidSetting) as error:
         print(f"::error::{error}")
         return 1

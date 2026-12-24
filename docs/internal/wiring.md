@@ -17,7 +17,7 @@ All of this is in `reviewer/`, and no step trusts what the one before it read fr
 
 1. **Decide** (`start.py`): the identity, and the options of the newest open command.
 2. **Fetch** (`diff.py`): the head commit and the merge base, into a bare repository outside the
-   workspace. Git runs without any configuration.
+   workspace. Git runs without any configuration. The `effort` input is checked right before.
 3. **Choose the scope** (`rounds.py`): see [Rounds](#rounds). An automatic run ends here when nothing
    is new.
 4. **Measure** (`bundle.py`): excluded files are left out, and a change that is still too large, or
@@ -207,6 +207,7 @@ Run on 2026-12-23 with Claude, on small changes with Sonnet and the planted bugs
 | A push while the review is being published | a comment that names the reviewed commit, then a review of the new one |
 | A review that fails, and one that times out | "Not reviewed", and the run fails |
 | Two files with review rules and a third one that does not exist, on 2026-12-24 | the rules of both are followed, and a warning names the third |
+| An `effort` with a typo, on 2026-12-24 | "Not reviewed" before Claude starts; the log names the accepted values |
 
 ### Round results
 
