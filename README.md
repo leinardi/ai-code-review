@@ -105,6 +105,40 @@ What to expect:
   red for both. When one of them is closed or changes, the other one gets its check back, or a new
   review.
 
+### Review rules
+
+A guidance file tells the reviewer what it cannot work out from the change itself. By default that is
+`.agents/skills/adversarial-review/SKILL.md`, read from the default branch, and nothing happens when
+it is missing. Worth writing down:
+
+- conventions and design decisions that new code has to follow;
+- guarantees that the framework or shared code already gives, so that nobody reports them as missing;
+- mistakes that were made here before;
+- what looks wrong but is intentional, each with the reason.
+
+```markdown
+- Every handler runs inside `with_transaction`, which rolls back on an error. A handler without a
+  rollback of its own is correct.
+- Times are stored in UTC and converted only in `views/`. Local time anywhere else is a bug.
+- Look for new settings that are missing in `config.example.toml`. That has happened three times.
+- `legacy_id` is compared as text on purpose: old clients send leading zeros.
+```
+
+Leave out what a formatter or linter reports, advice that fits any project, and requests for another
+form of report or for commands to run, which the reviewer ignores. Such lines only use up the limit.
+
+Rules that already live elsewhere need no copy. `guidance-file` takes several files, one per line:
+
+```yaml
+guidance-file: |
+  .agents/skills/adversarial-review/SKILL.md
+  AGENTS.md
+```
+
+Together they can have 40,000 characters, and the first ones go first. When a file is cut, left out
+or does not exist, the review goes on and shows a warning. Only the default path may be missing
+without one.
+
 ### Related repositories
 
 When a change depends on code in another repository, list that repository in
@@ -162,10 +196,10 @@ All are optional, except `app-client-id`.
 | `allowed-bots` | `dependabot[bot]` | bots whose pull requests are reviewed, separated by commas; `""` for none |
 | `model` | `opus` | the model of a full review, and of `strong` |
 | `late-model` | `sonnet` | the model of the later rounds, and of `weak` |
-| `effort` | `medium` | `low`, `medium` or `high` |
+| `effort` | `medium` | `low`, `medium` or `high`; the review fails with any other value |
 | `exclude` | lock files, minified and vendored files | changed files that are not reviewed, one glob pattern per line; the review lists them |
 | `max-changed-lines` | `4000` | a larger change gets a notice instead of a review; `/review` allows five times as much |
-| `guidance-file` | `.agents/skills/adversarial-review/SKILL.md` | the repository's review rules, read from the default branch |
+| `guidance-file` | `.agents/skills/adversarial-review/SKILL.md` | the files with the repository's [review rules](#review-rules), one path per line, read from the default branch |
 | `extra-prompt` |  | more instructions for the reviewer |
 | `related-file` | `.github/ai-review-related.yaml` | the list of [related repositories](#related-repositories), read from the default branch |
 | `allow-private-related` | `false` | let the reviews of a public repository read private related ones |
