@@ -30,20 +30,21 @@ import json
 import os
 import secrets
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from reviewer import (
+    approval,
     bundle,
     checks,
-    command,
     contract,
     dependencies,
     diff,
     fetcher,
     gate,
+    identity,
     leaks,
     ledger,
     locks,
@@ -53,6 +54,7 @@ from reviewer import (
     related,
     rounds,
     session,
+    settings,
     staging,
     start,
     threads,
@@ -64,16 +66,15 @@ from reviewer.github import Api, GitHub, GitHubError
 from reviewer.identity import Identity
 from reviewer.ledger import Ledger
 from reviewer.locks import Locked
+from reviewer.settings import Settings
 from reviewer.start import Plan, Request
 
 FALLBACK_API = "https://api.github.com"
 ROOT = Path(__file__).resolve().parent.parent
-# As in review.yaml, which cuts claude-timeout-minutes.
-MOST_MINUTES = 40
 
 
-class InvalidSetting(Exception):
-    """An input of the workflow with a value it cannot have."""
+class NoSettings(Exception):
+    """The job that reads the settings has passed on none."""
 
 
 def _api() -> GitHub:
@@ -108,37 +109,96 @@ def _optional(name: str) -> dict[str, Any] | None:
     return data
 
 
-def _is_approving() -> bool:
-    return os.environ.get("APPROVE") == "true"
+def _settings() -> Settings:
+    """The settings this job was given. Defaults in their place could be other ones. GitHub drops an output
+    that contains a secret, for example.
+    """
+    text = os.environ["SETTINGS"]
+    if not text:
+        raise NoSettings("This job got no settings from the one that reads them.")
+    return Settings.read(json.loads(text))
+
+
+def _basis() -> str | None:
+    """What a review has to have in common with the settings to count, or None when nothing is approved."""
+    known = _settings()
+    return known.basis if known.approve == settings.ON else None
+
+
+def _has_checks() -> bool:
+    return os.environ["HAS_CHECKS"] == "true"
 
 
 def _request() -> Request:
     return Request(**json.loads(os.environ["REQUEST"]))
 
 
+def run_settings() -> int:
+    """Never fails: without settings, there is still something to take back."""
+    found = settings.fetch(_api())
+    for problem in found.problems:
+        print(f"::warning file={settings.FILE}::{problem}")
+    _output(settings=found.as_dict(), approve=found.approve, timeout_minutes=found.timeout_minutes)
+    return 0
+
+
+def run_check_settings(name: str) -> int:
+    """For CI: a file with a mistake switches the approvals off once it is on the default branch."""
+    try:
+        problems = settings.parse(Path(name).read_bytes()).problems
+    except OSError as error:
+        problems = (type(error).__name__,)
+    for problem in problems:
+        print(f"::error file={name}::{problem}")
+    print(f"{name}: {len(problems) or 'no'} problems")
+    return 1 if problems else 0
+
+
+def _take_back(api: Api, repo: str, app: str, event: dict[str, Any], known: Settings) -> int:
+    """What the event means for older results, whoever caused it. Returns the pull request whose check needs a
+    new look, if any.
+    """
+    pull = event["pull_request"]
+    if known.approve == settings.OFF:
+        return 0
+    unshared = checks.after_event(api, repo, app, event, known.basis) if _has_checks() else 0
+    if known.approve == settings.BLOCKED and pull["state"] == "open":
+        now = identity.of(api, api.get(f"pulls/{pull['number']}"))
+        if _has_checks():
+            checks.block(api, app, (now.head, now.base), known)
+        else:
+            print("::warning::There is no token for checks, so a green one stays. Run this again if the App may set them.")
+            approval.dismiss_outdated(api, repo, pull["number"], app, now)
+    return unshared
+
+
 def run_gate() -> int:
-    settings = gate.Settings(os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], gate.bot_names(os.environ["ALLOWED_BOTS"]))
+    known = _settings()
+    who = gate.Settings(os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], gate.bot_names(",".join(known.allowed_bots)))
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     api, name = _api(), os.environ["GITHUB_EVENT_NAME"]
-    unshared = 0
-    if _is_approving() and name in gate.PULL_EVENTS:
-        # Whoever caused the event: this only takes a check or an approval away.
-        unshared = checks.after_event(api, settings.repo, settings.app, event)
-    decision = gate.decide(api, settings, name, event)
+    unshared = _take_back(api, who.repo, who.app, event, known) if name in gate.PULL_EVENTS else 0
+    if not known.is_fetched:
+        print(f"::error::GitHub did not give {settings.FILE}. Run this again.")
+        return 1
+    decision = gate.decide(api, who, name, event)
     print(f"{'Review' if decision.run else 'No review'}: {decision.reason}")
     if decision.run:
         reactions.start(api, decision.pr)
+    elif name in gate.PULL_EVENTS and known.approve == settings.ON and not unshared:
+        # No other job of this run would look at it.
+        number = event["pull_request"]["number"]
+        unshared = number if checks.is_held_up(api, who.repo, who.app, number, known.basis) else 0
     request = {name: getattr(decision, name) for name in ("trigger", "action", "pr", "command", "target")}
     _output(run=decision.run, group=decision.group, fork=bool(decision.target), pr=decision.pr, request=request)
     # claude-code-action has a check of its own, and the App may start only what it queued itself.
-    bots = [os.environ["ALLOWED_BOTS"], settings.app if decision.is_own else ""]
-    _output(allowed_bots=",".join(name for name in bots if name.strip()))
-    _output(unshared=unshared or "", may_review=bool(unshared) and gate.may_start(api, settings, event["sender"]))
+    _output(allowed_bots=",".join([*known.allowed_bots, *([who.app] if decision.is_own else [])]))
+    _output(unshared=unshared or "", may_review=bool(unshared) and gate.may_start(api, who, event["sender"]))
     return 0
 
 
 def run_start() -> int:
-    plan = start.plan(_api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], _request(), approve=_is_approving())
+    plan = start.plan(_api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], _request(), _basis())
     print(f"{plan.status}: {plan.reason}. {plan.identity or ''} Options: {plan.options}")
     _output(status=plan.status, plan=plan.as_dict())
     return 0
@@ -154,7 +214,7 @@ def _plan() -> Plan:
 
 
 def _measured(git: Git, plan: Plan, since: str) -> tuple[Meta, list[Change]]:
-    limit = int(os.environ["MAX_CHANGED_LINES"]) * (bundle.COMMAND_FACTOR if plan.command else 1)
+    limit = _settings().max_changed_lines * (bundle.COMMAND_FACTOR if plan.command else 1)
     return bundle.measure(git, _identity(plan), _excluded(), limit, since)
 
 
@@ -164,8 +224,8 @@ def _identity(plan: Plan) -> Identity:
     return plan.identity
 
 
-def _excluded() -> list[str]:
-    return bundle.patterns(os.environ["EXCLUDE"])
+def _excluded() -> Sequence[str]:
+    return _settings().exclude
 
 
 def _news(git: Git, plan: Plan, since: str) -> list[Change] | None:
@@ -185,14 +245,14 @@ def _compared(git: Git, before: Identity | None, reviewed: Identity, *, is_updat
     last = rounds.last_version(git, _url(), os.environ["GH_TOKEN"], before, reviewed)
     if last is None or before is None:
         return None, False, False
-    if not _is_approving():
+    if _basis() is None:
         has_news = bool(diff.files(git, last, reviewed.head, () if is_update else _excluded()))
         # Another version in a lock file can break code that nobody touched.
         return last, has_news or bool(locks.changed(git, last, reviewed.head, _excluded())), False
     # An approval counts only for a look at the new state of the target branch too: that can break the
     # change. And it is given again only when nothing at all is new, not even an excluded file.
     has_new_base = before.merge_base != reviewed.merge_base
-    if has_new_base and diff.size(git, before.merge_base, reviewed.merge_base, _excluded()) > int(os.environ["MAX_CHANGED_LINES"]):
+    if has_new_base and diff.size(git, before.merge_base, reviewed.merge_base, _excluded()) > _settings().max_changed_lines:
         return None, False, False
     return last, bool(diff.files(git, last, reviewed.head)), has_new_base
 
@@ -226,7 +286,8 @@ def _is_private(api: Api) -> bool:
 
 def _related(api: Api, about: dict[str, Any]) -> tuple[related.Found, bool]:
     """The related repositories this run can use, and whether the reviewed one is private."""
-    listed = related.load(bundle.own_file(Path.cwd(), os.environ["RELATED_FILE"]))
+    known = _settings()
+    listed = list(known.related)
     # A bot's description has the release notes of others in it.
     wanted = related.Wanted() if about["author is a bot"] else related.depends(about["description"])
     if not listed and not wanted:
@@ -235,7 +296,7 @@ def _related(api: Api, about: dict[str, Any]) -> tuple[related.Found, bool]:
     access = [related.Access(api, os.environ["GH_TOKEN"])]
     if token := os.environ["RELATED_TOKEN"]:
         access.append(related.Access(_api_with(token), token))
-    may_private = is_private or os.environ["ALLOW_PRIVATE_RELATED"] == "true"
+    may_private = is_private or known.allow_private_related
     return related.look_up(access, listed, wanted, os.environ["GITHUB_SERVER_URL"], may_private=may_private), is_private
 
 
@@ -252,7 +313,7 @@ def _copy_related(work: Path, data: Path, found: related.Found, *, is_public: bo
     sources = [repo.source for repo in found.repos]
     # Both are outside the data folder, so Claude cannot read them.
     state, config = work / "related.json", work / "mcp.json"
-    budget = related.Budget.of_review(min(float(os.environ["CLAUDE_TIMEOUT"]), MOST_MINUTES))
+    budget = related.Budget.of_review(_settings().timeout_minutes)
     related.save(state, sources, work / related.FOLDER, data, budget)
     config.write_text(json.dumps(fetcher.config(ROOT / "run.py", state)), encoding="utf-8")
     return listed, str(config)
@@ -266,23 +327,31 @@ def _stage(git: Git, reviewed: Identity, data: Path, changes: list[Change], abou
     bundle.write(data, staged, changes, replace(meta, excluded=tuple(left_out)), about)
 
 
-def _check_settings() -> None:
-    """Before anything else: Claude Code's own message about one would be hard to find."""
-    for name, values in {"effort": command.EFFORTS, "full-review": command.TIERS, "incremental-review": command.TIERS}.items():
-        value = os.environ[name.upper().replace("-", "_")]
-        if value not in values:
-            *others, last = values
-            raise InvalidSetting(f"The input {name} is {json.dumps(value)}, but it has to be {', '.join(others)} or {last}.")
+def _wrong_settings(git: Git, reviewed: Identity, last: str | None) -> tuple[tuple[str, ...], bool]:
+    """What would be wrong in the settings after the merge, if this pull request changes them, and whether
+    they are new since the last version. No exclusion and no limit applies here.
+    """
+    old, new = (diff.blob(git, tree, settings.FILE) for tree in (reviewed.merge_base, reviewed.head))
+    is_new = last is not None and diff.blob(git, last, settings.FILE) != new
+    mode, name = new
+    if new == old or not name:
+        return (), is_new
+    if mode not in diff.REGULAR:
+        return ("it is no regular file",), is_new
+    if int(git.run("cat-file", "-s", name)) > settings.LARGEST:
+        return ("it is too large",), is_new
+    return settings.parse(git.run("cat-file", "blob", name)).problems, is_new
 
 
 def _model(tier: str | None, *, is_full: bool) -> str:
     """The model for this round. tier is what a command asked for."""
-    chosen = tier or os.environ["FULL_REVIEW" if is_full else "INCREMENTAL_REVIEW"]
-    return os.environ["WEAK_MODEL" if chosen == "weak" else "STRONG_MODEL"]
+    known = _settings()
+    chosen = tier or (known.full_review if is_full else known.incremental_review)
+    return known.weak_model if chosen == "weak" else known.strong_model
 
 
 def _rules() -> tuple[str, tuple[str, ...]]:
-    rules, problems = bundle.guidance(Path.cwd(), os.environ["GUIDANCE_FILE"])
+    rules, problems = bundle.guidance(Path.cwd(), _settings().guidance)
     print(f"Review rules: {len(rules)} characters")
     for problem in problems:
         print(f"::warning::Review rules: {problem}")
@@ -304,34 +373,45 @@ def _write_updates(data: Path, report: dependencies.Report, locked: Locked) -> s
 def _write_prompt(data: Path, parts: set[str], rules: str, listed: str, *, may_fetch: bool) -> None:
     parts |= {name for name, is_wanted in ((bundle.RELATED_PART, listed), (bundle.FETCH_PART, may_fetch)) if is_wanted}
     template = (ROOT / "prompts/review.md").read_text(encoding="utf-8")
-    _long_output("prompt", bundle.prompt(template, data, parts, rules, os.environ["EXTRA_PROMPT"], related=listed))
+    _long_output("prompt", bundle.prompt(template, data, parts, rules, "\n\n".join(_settings().instructions), related=listed))
 
 
 def _is_gapless(current: Ledger | None, reviewed: Identity) -> bool:
     """Without approvals, a round only follows the last one, which may have skipped something."""
+    if _basis() is not None:
+        return True
     seen_all = current.checked if current and current.checked == current.reviewed else None
     return seen_all is not None and seen_all.merge_base == reviewed.merge_base
 
 
+def _before(current: Ledger | None, reviewed: Identity, known: Settings) -> Identity | None:
+    """The version to compare with. One that was reviewed under other settings is none: what they left out
+    would not show up as new.
+    """
+    return current.last(reviewed, _basis()) if current and current.basis == known.basis else None
+
+
 def run_bundle() -> int:
-    _check_settings()
+    known = _settings()
     plan, work, reviewed = _plan(), _work(), _identity(_plan())
     git = _fetched(work, reviewed)
 
     api, repo, app, pr = _api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], _request().pr
     current = ledger.read(notes.load(api, repo, pr, app))
-    before = current.last(reviewed, approve=_is_approving()) if current else None
+    before = _before(current, reviewed, known)
     about = bundle.description(api, pr)
     is_update = about["author is a bot"] and bool(dependencies.updates(about["commit messages"], []))
     last, news, has_new_base = _compared(git, before, reviewed, is_update=is_update)
+    wrong, has_new_settings = _wrong_settings(git, reviewed, last)
+    about_settings: dict[str, Any] = {"problems": known.problems, "wrong_settings": wrong, "basis": known.basis}
 
     repos, is_private = _related(api, about)
-    scope = rounds.scope(plan, current, is_comparable=last is not None, has_news=news or has_new_base)
+    scope = rounds.scope(plan, current, is_comparable=last is not None, has_news=news or has_new_base or has_new_settings)
     print(f"Scope: {scope}{', with a new state of the target branch' if has_new_base else ''}, after round {current.round if current else 0}")
     seen = before.head if before else ""
     if scope == rounds.UNCHANGED:
         is_identical = last is not None and not diff.files(git, last, reviewed.head)
-        _output(status=bundle.UNCHANGED, meta=Meta(bundle.UNCHANGED, 0, 0, since=seen, is_complete=is_identical).as_dict())
+        _output(status=bundle.UNCHANGED, meta=Meta(bundle.UNCHANGED, 0, 0, since=seen, is_complete=is_identical, **about_settings).as_dict())
         return 0
     since = last if last and scope == rounds.INCREMENTAL else ""
     still_open = current.open if current else []
@@ -345,9 +425,14 @@ def run_bundle() -> int:
     if meta.status == bundle.NOTHING and is_update:
         # The release notes are worth a look, also when only lock files change.
         meta = replace(meta, status=bundle.REVIEW)
-    model = _model(plan.options.tier, is_full=not since)
-    meta = replace(meta, model=model, effort=plan.options.effort or os.environ["EFFORT"], since=seen if since else "")
-    meta = replace(meta, is_complete=not since or _is_approving() or _is_gapless(current, reviewed), has_new_base=has_new_base)
+    meta = replace(
+        meta,
+        model=_model(plan.options.tier, is_full=not since),
+        effort=plan.options.effort or known.effort,
+        since=seen if since else "",
+        **about_settings,
+    )
+    meta = replace(meta, is_complete=not since or _is_gapless(current, reviewed), has_new_base=has_new_base)
     print(f"{meta.status}: {meta.count} files, {meta.size} changed lines, {len(meta.excluded)} files excluded")
     data, mcp_config = work / "data", ""
     if meta.status == bundle.REVIEW:
@@ -431,9 +516,23 @@ def run_check_session() -> int:
     return 0
 
 
-def run_publish() -> int:
+def _context(request: Request, look: settings.Reader) -> publish.Context:
     stop = os.environ.get("STOP_AFTER_POST") == "true"
-    context = publish.Context(_api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], _request(), stop, _is_approving())
+    repo, app = os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"]
+    return publish.Context(_api(), repo, app, request, _settings(), look, stop, _has_checks())
+
+
+def _is_read(context: publish.Context, look: settings.Reader) -> bool:
+    """Whether GitHub gave the settings each time. If not, the job fails, so that somebody repeats it."""
+    if context.policy.is_fetched and not look.has_failed:
+        return True
+    print(f"::error::GitHub did not give {settings.FILE}, so nothing is approved. Run this again.")
+    return False
+
+
+def run_publish() -> int:
+    look = settings.Reader(_api())
+    context = _context(_request(), look)
     plan, meta, answer = _optional("PLAN"), _optional("META"), _optional("ANSWER")
     resets = os.environ["LIMIT_RESETS"]
     job = publish.Job(
@@ -452,15 +551,17 @@ def run_publish() -> int:
     _output(threads=publish.finished_threads(context))
     if not is_done:
         print("::error::The review failed, see the review job.")
-    return 0 if is_done else 1
+    return 0 if _is_read(context, look) and is_done else 1
 
 
 def run_reconcile() -> int:
     """For a pull request that shared its check with another one, which is gone."""
     request = Request(gate.AUTO, "", int(os.environ["PR"]), 0, "")
-    context = publish.Context(_api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], request, approve=_is_approving())
-    publish.reconcile(context, may_review=os.environ["MAY_REVIEW"] == "true")
-    return 0
+    look = settings.Reader(_api())
+    context = _context(request, look)
+    if context.is_guarding:
+        publish.reconcile(context, may_review=os.environ["MAY_REVIEW"] == "true")
+    return 0 if _is_read(context, look) else 1
 
 
 def run_resolve() -> int:
@@ -471,6 +572,7 @@ def run_resolve() -> int:
 
 
 COMMANDS: dict[str, Callable[[], int]] = {
+    "settings": run_settings,
     "gate": run_gate,
     "start": run_start,
     "bundle": run_bundle,
@@ -485,11 +587,13 @@ COMMANDS: dict[str, Callable[[], int]] = {
 
 
 def main(args: list[str]) -> int:
+    if args[:1] == ["check-settings"] and len(args) == 2:
+        return run_check_settings(args[1])
     if len(args) != 1 or args[0] not in COMMANDS:
-        print(f"usage: run.py {{{','.join(COMMANDS)}}}", file=sys.stderr)
+        print(f"usage: run.py {{{','.join(COMMANDS)}}} or run.py check-settings FILE", file=sys.stderr)
         return 2
     try:
         return COMMANDS[args[0]]()
-    except (GitHubError, InvalidSetting) as error:
+    except (GitHubError, NoSettings) as error:
         print(f"::error::{error}")
         return 1

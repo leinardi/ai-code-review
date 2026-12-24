@@ -5,7 +5,7 @@ holds both secrets.
 
 | Job | Holds | Does |
 | --- | --- | --- |
-| `gate` | the App's key | authorises, and records a `/review` command |
+| `gate` | the App's key | reads the settings, authorises, and records a `/review` command |
 | `review` | the Claude token, a read-only `GITHUB_TOKEN` and, if set, the read-only `related-token` | runs Claude on inert files |
 | `publish` | the App's key | posts the result, once, on the commit that was reviewed |
 | `reconcile` | the App's key | looks at the check of a pull request again, see [Approvals](#approvals) |
@@ -17,8 +17,8 @@ All of this is in `reviewer/`, and no step trusts what the one before it read fr
 
 1. **Decide** (`start.py`): the identity, and the options of the newest open command.
 2. **Fetch** (`diff.py`): the head commit and the merge base, into a bare repository outside the
-   workspace. Git runs without any configuration. The inputs with
-   a fixed set of values, such as `effort`, are checked right before.
+   workspace. Git runs without any configuration. If the pull request changes the settings file, its
+   version is checked here, before anything can end the run. See [Settings](#settings).
 3. **Choose the scope** (`rounds.py`): see [Rounds](#rounds). An automatic run ends here when nothing
    is new.
 4. **Measure** (`bundle.py`): excluded files are left out, and a change that is still too large, or
@@ -45,6 +45,40 @@ All of this is in `reviewer/`, and no step trusts what the one before it read fr
 
 Claude Code repeats a request that was refused for a short rate limit by itself. When the plan has no
 usage left, the summary says so, with the time it is back.
+
+## Settings
+
+`.ai-code-review.yaml` (`settings.py`) is read from the default branch through the API, and never
+from the pull request. A caller has no other place for a setting, so nothing has to be merged.
+
+- **The gate reads it before it makes the App token,** because the token's permissions depend on it.
+  The review job gets this version as JSON. The file and that JSON are limited to 64 KB each: aliases
+  and escapes can make the second one much longer, and a variable of the runner cannot be of any size.
+  A job that gets nothing fails, because defaults in its place could be other settings.
+- **YAML** is read with the runner's `yq`, since Python has nothing for it. The version of a pull
+  request is untrusted, so `yq` has limits on time, memory and output, and no token.
+- **`approve` has three states.** `on` and `off` are clear. With a mistake anywhere in the file, or
+  without the file from GitHub, it is `blocked`, unless the file clearly says `false`: outdated
+  approvals are dismissed and the check goes red, but nothing is approved. So the right to take
+  something back does not depend on a file that can be read. An App without the permission for checks
+  gets a token without it then, and sets none.
+- **The newest state decides.** A review can take long, and the file can change meanwhile. So `publish`
+  and `reconcile` read it themselves, before and after each approval and each green check, and
+  compare it with what the review had. `checks._turn_green()` is the only place that sets a green
+  check.
+- **The basis of a round** is a hash of the settings that decide what is left out. A round counts for
+  an approval, or as the version to compare with, only while that is the same. Under other settings
+  something can have been left out that would never show up as new. A round with a mistake in its
+  settings never counts for an approval.
+- **A failed read is no decision.** It turns an existing check red, but makes no new one, because a
+  repository without approvals wants none. The next read that works clears it, also in an older run.
+  When that is a gate that starts no review, it has `reconcile` do so. A broken file is broken for
+  everybody.
+- **Changed settings start nothing.** A result from before stays until the next run of its pull
+  request. To take it back, every push to the default branch would need a job with the App's key, and
+  every open pull request a new review.
+- **A pull request that breaks the file** is refused like a wrong pin, whatever Claude says.
+  `check-settings` does the same in CI, which also covers the pull request that adds the file.
 
 ## Rounds
 
@@ -146,7 +180,8 @@ to a full review:
 
 ## Approvals
 
-All of this is only there with `approve` on.
+All of this is only there with `approve` on. While it is `blocked`, only what takes something back is
+left, see [Settings](#settings).
 
 - **When** (`approval.py`): the rules of the target branch are read each time. Without the three the
   README names, there is no formal verdict, and the summary says which one is missing. The App's older
@@ -156,9 +191,9 @@ All of this is only there with `approve` on.
   without it, and with the up-to-date rule the reviewed commit contains the target branch's newest
   code. The App finds its own number, which the rules use, in its own check run: a private App cannot
   be looked up by name.
-- **Order:** the summary, the review with its verdict, a second look at the identity, the summary
-  with its links, and then the check. After it turned green, the duplicates and the identity are
-  looked at once more.
+- **Order:** the summary, the review with its verdict, a second look at the identity and the
+  settings, the summary with its links, and then the check. After it turned green, the duplicates, the
+  identity and the settings are looked at once more.
 - **A new state of the target branch** needs a look, even when the pull request's own diff is the
   same. The round is incremental, and `base/` has what the target branch gained. If that is more than
   `max-changed-lines`, the review is full. A finding in old code is not late in such a round.
@@ -199,8 +234,8 @@ All of this is only there with `approve` on.
 
 ## Related repositories
 
-- **The list** is read from the checkout of the default branch, with the runner's `yq`. An entry that
-  makes no sense is left out with a warning, which gives its number and not its name.
+- **The list** is `related` in the [settings](#settings). An entry that makes no sense is left out,
+  and the problem gives its number and not its name.
 - **Access:** the job's own token first, which sees public repositories. For the rest there is the
   optional secret `related-token`, a fine-grained token that can only read. It is not the App's key:
   that would be in the same job as the Claude token, and the public App would have to be installed on
@@ -278,7 +313,7 @@ record: the next run closes it.
 `review.yaml` has an input, `sandbox-faults`, that slows a job down or makes it fail. In
 [ai-code-review-sandbox](https://github.com/leinardi/ai-code-review-sandbox) the caller takes it from
 the repository variable `REVIEW_FAULTS`. Values can be combined, and real repositories leave the
-input out.
+input out. A test with other settings needs a commit to the sandbox's default branch.
 
 | Value | Effect |
 | --- | --- |
@@ -459,6 +494,23 @@ Run on 2026-12-23, with a fake Claude API in place of the real one.
 | A push to the fork during its review | a comment that names the reviewed commit and asks for a new `/review` |
 | `resolve.yaml`, with the App at `contents: read` | resolves a thread the App started |
 | A caller without the `resolve` job, granting read access only | starts and reviews |
+
+### Settings results
+
+Run on 2026-12-25 with Sonnet, with approvals on a branch of its own.
+
+| Case | Result |
+| --- | --- |
+| A settings file without `approve`, and a pull request with a bug | reviewed with the file's model, a comment |
+| A pull request with `approve: yes` and an unknown key in the file | "Changes needed", both mistakes named, although Claude found nothing |
+| `approve: true` on the default branch, then the pull request reopened | approved without Claude, the check green |
+| A mistake on the default branch, then reopened | the check red, with the mistake |
+| Repaired, then reopened | green without Claude |
+| Another `exclude` | nothing changes until it is reopened, then a full review, approved and green |
+| No file | nothing fails, and a reviewed version is not reviewed again |
+
+Not tested there: a file that GitHub does not give, and an App without the permission for checks. The
+unit tests have both.
 
 Not tested in the sandbox: a `/review` from a person without write access, which needs a second GitHub
 account. The gate refuses it in the unit tests.

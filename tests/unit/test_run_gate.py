@@ -25,13 +25,14 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from fakes import APP, OWNER, REPO, FakeGitHub, pull
-from reviewer import approval, cli, notes
+from fakes import APP, OWNER, REPO, RULES, FakeGitHub, pull
+from reviewer import approval, cli, notes, settings
 
 A, B = "a" * 40, "b" * 40
 QUEUED = f"/review\n\n{notes.hide({'kind': notes.QUEUED})}"
@@ -42,7 +43,7 @@ class Gate:
         self.monkeypatch = monkeypatch
         self.root = root
 
-    def run(self, fake: FakeGitHub, event: dict[str, Any], *, approve: bool = True, bots: str = "dependabot[bot]") -> dict[str, str]:
+    def run(self, fake: FakeGitHub, event: dict[str, Any], *, approve: bool = True, bots: tuple[str, ...] = ("dependabot[bot]",)) -> dict[str, str]:
         output, path = self.root / "output", self.root / "event.json"
         output.write_text("", encoding="utf-8")
         path.write_text(json.dumps(event), encoding="utf-8")
@@ -52,8 +53,8 @@ class Gate:
             "GITHUB_EVENT_PATH": str(path),
             "GITHUB_OUTPUT": str(output),
             "APP_SLUG": APP,
-            "ALLOWED_BOTS": bots,
-            "APPROVE": "true" if approve else "false",
+            "SETTINGS": json.dumps(replace(RULES, allowed_bots=bots, approve=settings.ON if approve else settings.OFF).as_dict()),
+            "HAS_CHECKS": "true",
         }
         for key, value in values.items():
             self.monkeypatch.setenv(key, value)
@@ -132,5 +133,5 @@ def test_the_app_reaches_claude_only_for_what_it_queued(  # noqa: PLR0913, PLR09
 
 
 def test_no_allowed_bots_stays_none(gate: Gate) -> None:
-    assert gate.run(FakeGitHub(pull()), comment(OWNER, "User", "/review"), bots="")["allowed-bots"] == ""
-    assert gate.run(FakeGitHub(pull()), comment(f"{APP}[bot]", "Bot", QUEUED), bots="")["allowed-bots"] == APP
+    assert gate.run(FakeGitHub(pull()), comment(OWNER, "User", "/review"), bots=())["allowed-bots"] == ""
+    assert gate.run(FakeGitHub(pull()), comment(f"{APP}[bot]", "Bot", QUEUED), bots=())["allowed-bots"] == APP

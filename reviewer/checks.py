@@ -28,16 +28,21 @@ therefore says nothing about one pull request, and never turns green while there
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
-from reviewer import approval, identity, ledger, notes, verdict
+from reviewer import approval, identity, ledger, notes, settings, text, verdict
 from reviewer.github import Api, get_all, quote
 from reviewer.identity import Identity
+from reviewer.settings import Settings
 
 GREEN = "success"
 # "neutral" and "skipped" would count as passed.
 RED = "failure"
+UNUSABLE = "The settings cannot be used"
 WAITING = (RED, "Not reviewed yet", "There is no finished review of this commit.")
+# Reads the settings as they are at that moment. A run can have started long before.
+Look = Callable[[], Settings]
 
 
 def _own(api: Api, app: str, code: tuple[str, str]) -> dict[str, Any] | None:
@@ -81,32 +86,85 @@ def is_shared(api: Api, app: str, head: str, base: str) -> bool:
     return True
 
 
-def settle(api: Api, repo: str, app: str, pr: int) -> bool:
-    """Sets the check from the last round, without a new review. False when there is nothing to go by."""
+def settle(api: Api, repo: str, app: str, pr: int, look: Look) -> bool:
+    """Sets the check from the last round, without a new review. False when there is nothing to go by. The
+    settings of now decide, whatever those were that this run has started with.
+    """
     pull = api.get(f"pulls/{pr}")
     if pull["state"] != "open":
         return True
     now = identity.of(api, pull)
     code = (now.head, now.base)
+    rules = look()
+    if rules.approve != settings.ON:
+        if rules.approve == settings.BLOCKED:
+            block(api, app, code, rules)
+        return True
     current = ledger.read(notes.load(api, repo, pr, app))
-    if current is None or current.checked != now:
+    if current is None or current.valid(rules.basis) != now:
+        _take_back(api, app, code)
         return False
     if current.result not in (verdict.CLEAN, verdict.NITS):
         report(api, app, code, (RED, "Changes requested", f"See the review in #{pr}."))
         return True
     if not approval.reason_against(api, app_id(api, app, code), pull) and not approval.is_approved(api, repo, pr, app, now):
+        _take_back(api, app, code)
         return False
     if not is_shared(api, app, *code):
-        _turn_green(api, app, pr, now)
+        _turn_green(api, app, pr, now, rules.basis, look)
     return True
 
 
-def _turn_green(api: Api, app: str, pr: int, now: Identity) -> None:
-    """Looks once more afterwards: whatever came in the meantime has looked before this check was there."""
+def _turn_green(api: Api, app: str, pr: int, now: Identity, basis: str, look: Look) -> None:  # noqa: PLR0913, PLR0917
+    """The only place that does. Looks once more afterwards: whatever came in the meantime has looked before
+    this check was there. basis is that of the review it stands for.
+    """
     code = (now.head, now.base)
     report(api, app, code, (GREEN, "Reviewed without blocking findings", f"See the review in #{pr}."))
-    if not is_shared(api, app, *code) and identity.of(api, api.get(f"pulls/{pr}")) != now:
+    if is_shared(api, app, *code):
+        return
+    rules = look()
+    if rules.approve != settings.ON or rules.basis != basis:
+        if rules.approve == settings.BLOCKED:
+            block(api, app, code, rules)
+        else:
+            report(api, app, code, (RED, "The settings have changed", "A new review is needed."))
+        # It was given under the same settings as the check.
+        approval.dismiss_approvals(api, pr, app, approval.OTHER_SETTINGS)
+    elif identity.of(api, api.get(f"pulls/{pr}")) != now:
         report(api, app, code, (RED, "The pull request has changed", "A new review is needed."))
+
+
+def block(api: Api, app: str, code: tuple[str, str], rules: Settings) -> None:
+    """Nobody can say what the settings are, so nothing counts as reviewed.
+
+    When only GitHub did not give the file, no new check is made: maybe this repository wants none, and a
+    required one that is missing blocks the merge as well.
+    """
+    if not rules.is_fetched and _own(api, app, code) is None:
+        return
+    listed = "\n".join(f"- {text.code(problem)}" for problem in rules.problems)
+    report(api, app, code, (RED, UNUSABLE, f"In `{settings.FILE}` on the default branch:\n\n{listed}"))
+
+
+def is_held_up(api: Api, repo: str, app: str, pr: int, basis: str) -> bool:
+    """Whether the check is red only because the settings could not be used, and the last review counts under
+    those of now.
+    """
+    pull = api.get(f"pulls/{pr}")
+    now = identity.of(api, pull)
+    run = _own(api, app, (now.head, now.base)) if pull["state"] == "open" else None
+    if run is None or run["output"]["title"] != UNUSABLE:
+        return False
+    current = ledger.read(notes.load(api, repo, pr, app))
+    return current is not None and current.valid(basis) == now
+
+
+def _take_back(api: Api, app: str, code: tuple[str, str]) -> None:
+    """A green check stands for a review that counts."""
+    run = _own(api, app, code)
+    if run is not None and run["conclusion"] == GREEN:
+        report(api, app, code, WAITING)
 
 
 def unreviewed(api: Api, app: str, pr: int) -> None:
@@ -117,8 +175,9 @@ def unreviewed(api: Api, app: str, pr: int) -> None:
         report(api, app, code, (RED, "Not reviewed", f"See #{pr} for the reason."))
 
 
-def _reset(api: Api, repo: str, app: str, pr: int, now: Identity) -> None:
-    """Takes back a green check from before, when a pull request returns to an older commit or target.
+def _reset(api: Api, repo: str, app: str, pr: int, now: Identity, basis: str) -> None:  # noqa: PLR0913, PLR0917
+    """Takes back a green check from before, when a pull request returns to an older commit or target, or when
+    its review had other settings.
 
     What a review has found since then can hold there too. The check is read before the ledger, because
     publish writes them the other way round.
@@ -128,12 +187,12 @@ def _reset(api: Api, repo: str, app: str, pr: int, now: Identity) -> None:
     if run is None or run["conclusion"] != GREEN:
         return
     current = ledger.read(notes.load(api, repo, pr, app))
-    if current is None or current.checked != now or current.result == verdict.CHANGES:
+    if current is None or current.valid(basis) != now or current.result == verdict.CHANGES:
         report(api, app, code, WAITING)
 
 
-def after_event(api: Api, repo: str, app: str, event: dict[str, Any]) -> int:
-    """What a changed pull request means for the check and the approvals.
+def after_event(api: Api, repo: str, app: str, event: dict[str, Any], basis: str) -> int:
+    """What a changed pull request means for the check and the approvals. basis is that of the settings.
 
     Returns the pull request that has the code for itself again, or 0. Its check needs a new look.
     """
@@ -146,7 +205,7 @@ def after_event(api: Api, repo: str, app: str, event: dict[str, Any]) -> int:
         # As it is now: the event can be an old one, and must not take a newer approval away.
         now = identity.of(api, api.get(f"pulls/{pull['number']}"))
         if not is_shared(api, app, now.head, now.base):
-            _reset(api, repo, app, pull["number"], now)
+            _reset(api, repo, app, pull["number"], now, basis)
         approval.dismiss_outdated(api, repo, pull["number"], app, now)
     left = [number for number in sharing(api, *old) if number != pull["number"]] if old and old[0] else []
     return left[0] if len(left) == 1 else 0

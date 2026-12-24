@@ -35,8 +35,8 @@ from typing import Any
 
 import pytest
 
-from fakes import APP, APP_ID, OWNER, REPO, FakeGitHub, pull
-from reviewer import approval, bundle, checks, cli, ledger, notes, publish, records, render, rounds, start, summary, verdict
+from fakes import APP, APP_ID, APPROVING, BASIS, OWNER, REPO, RULES, FakeGitHub, pull
+from reviewer import approval, bundle, checks, cli, ledger, notes, publish, records, render, rounds, settings, start, summary, verdict
 from reviewer.bundle import Meta
 from reviewer.command import Options
 from reviewer.contract import Account, Answer, Finding
@@ -46,7 +46,7 @@ from reviewer.start import Request
 
 A, B, C, D = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 NAME = "ai-code-review (main)"
-META = Meta(bundle.REVIEW, 10, 100, 2, (), "opus", "medium")
+META = Meta(bundle.REVIEW, 10, 100, 2, (), "opus", "medium", basis=BASIS)
 BUG = Finding("a.py", 3, 0, "RIGHT", "high", "correctness", "Bug", "It fails.", "Data is lost.", "Do not fail.", None, is_inline=True)
 CLEAN = Answer("Fine.", "approve", ())
 WRONG = Answer("One.", "request_changes", (BUG,))
@@ -68,6 +68,7 @@ class Runs:
         self.monkeypatch = monkeypatch
         self.output = root / "output"
         self.github = FakeGitHub(pull())
+        self.github.files[settings.FILE] = APPROVING
         self.protect()
         monkeypatch.setattr(cli, "_api", lambda: self.github)
         for name, value in {"GITHUB_REPOSITORY": REPO, "APP_SLUG": APP, "GITHUB_OUTPUT": str(self.output), "RUN_URL": "https://run.test"}.items():
@@ -91,7 +92,8 @@ class Runs:
         return notes.load(self.github, REPO, 7, APP)
 
     def plan(self, command: int = 0) -> start.Plan:
-        return start.plan(self.github, REPO, APP, self.request(command), approve=True)
+        known = settings.fetch(self.github)
+        return start.plan(self.github, REPO, APP, self.request(command), known.basis if known.approve == settings.ON else None)
 
     @staticmethod
     def request(command: int) -> Request:
@@ -108,14 +110,20 @@ class Runs:
             "META": json.dumps(meta.as_dict()),
             "ANSWER": json.dumps(answer.as_dict()) if answer else "",
             "LIMIT_RESETS": "",
-            "APPROVE": "true",
+            "SETTINGS": json.dumps(settings.fetch(self.github).as_dict()),
+            "HAS_CHECKS": "true",
         }
         for name, value in values.items():
             self.monkeypatch.setenv(name, value)
         return cli.run_publish()
 
     def reconcile(self) -> None:
-        for name, value in {"PR": "7", "MAY_REVIEW": "false", "APPROVE": "true"}.items():
+        for name, value in {
+            "PR": "7",
+            "MAY_REVIEW": "false",
+            "SETTINGS": json.dumps(settings.fetch(self.github).as_dict()),
+            "HAS_CHECKS": "true",
+        }.items():
             self.monkeypatch.setenv(name, value)
         assert cli.run_reconcile() == 0
 
@@ -265,7 +273,7 @@ def test_approval_of_unchanged_code_is_looked_at_again(runs: Runs) -> None:
     runs.github.reviews[0]["state"] = "DISMISSED"
     runs.github.on_write = lambda path: (_ for _ in ()).throw(Ended()) if is_review(path) else None
     with pytest.raises(Ended):
-        runs.publish(None, meta=Meta(bundle.UNCHANGED, 0, 0, since=A))
+        runs.publish(None, meta=Meta(bundle.UNCHANGED, 0, 0, basis=BASIS, since=A))
     runs.github.on_write = lambda path: None
     assert runs.states == ["DISMISSED", "APPROVED"]
     runs.github.merge_bases[("main", B)] = "n" * 40
@@ -411,7 +419,7 @@ def test_overflow_keeps_the_blockers_and_asks_for_a_full_review(runs: Runs) -> N
     assert render.SHORT in runs.github.summary
     # Nothing to compare with, whether approvals are on or not.
     other = replace(runs.record.reviewed, head=B)
-    assert runs.record.last(other, approve=True) is runs.record.last(other, approve=False) is None
+    assert runs.record.last(other, BASIS) is runs.record.last(other, None) is None
     # The same version is done.
     assert runs.plan().status == start.SKIP
     runs.push(B)
@@ -475,7 +483,7 @@ def test_old_approval_goes_when_blockers_may_be_lost(runs: Runs) -> None:
     runs.protect(is_safe=False)
     runs.publish(replace(WRONG, findings=(replace(BUG, severity="nit"),), verdict="approve"))
     runs.protect()
-    runs.publish(None, meta=Meta(bundle.UNCHANGED, 0, 0, since=A))
+    runs.publish(None, meta=Meta(bundle.UNCHANGED, 0, 0, basis=BASIS, since=A))
     assert runs.states == ["COMMENTED", "APPROVED"]
     runs.github.reviews[0]["editor"] = runs.github.actor(OWNER, "User")
     runs.delete_summary()
@@ -581,11 +589,11 @@ def test_approval_comes_back_after_an_overflow_without_blockers(runs: Runs) -> N
     plan = runs.plan()
     assert (plan.status, plan.identity) == (start.RUN, runs.record.reviewed)
     # An automatic run finds nothing new, and a command gets a full review.
-    assert runs.record.last(runs.record.reviewed, approve=True) == runs.record.reviewed
+    assert runs.record.last(runs.record.reviewed, BASIS) == runs.record.reviewed
     assert rounds.scope(plan, runs.record, is_comparable=True, has_news=False) == rounds.UNCHANGED
     asked = replace(plan, command=50, options=Options("incremental"))
     assert rounds.scope(asked, runs.record, is_comparable=True, has_news=False) == rounds.FULL
-    runs.publish(None, meta=Meta(bundle.UNCHANGED, 0, 0, since=A))
+    runs.publish(None, meta=Meta(bundle.UNCHANGED, 0, 0, basis=BASIS, since=A))
     assert (runs.states, runs.check) == (["DISMISSED", "APPROVED"], checks.GREEN)
 
 
@@ -692,7 +700,7 @@ def test_large_record_drops_the_text_that_a_conversation_has(runs: Runs, is_repa
     if is_repaired:
         plan = start.Plan(start.RUN, "", runs.record.reviewed)
         runs.delete_summary()
-        context = publish.Context(runs.github, REPO, APP, runs.request(0), approve=True)
+        context = publish.Context(runs.github, REPO, APP, runs.request(0), RULES, settings.Reader(runs.github))
         publish.publish(context, publish.Job("success", plan, META, many, "https://run.test"))
     texts = {entry.title: bool(entry.body) for entry in runs.record.open}
     assert len(texts) == 17

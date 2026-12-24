@@ -133,6 +133,8 @@ class Report:
     unmerged: tuple[str, ...] = ()
     unused: tuple[str, ...] = ()
     unread_rules: tuple[str, ...] = ()
+    problems: tuple[str, ...] = ()
+    wrong_settings: tuple[str, ...] = ()
 
     @classmethod
     def of(cls, answer: Answer, meta: Meta, *, remark: str, more_nits: int) -> Report:
@@ -155,6 +157,8 @@ class Report:
             unmerged=_items(meta.unmerged),
             unused=_items(meta.unused),
             unread_rules=_items(meta.unread_rules),
+            problems=_items(meta.problems),
+            wrong_settings=_items(meta.wrong_settings),
         )
 
     @classmethod
@@ -176,6 +180,8 @@ class Report:
             unmerged=self.unmerged[:MOST_BARE],
             needs_release=self.needs_release[:MOST_BARE],
             unread_rules=self.unread_rules[:MOST_BARE],
+            problems=self.problems[:MOST_BARE],
+            wrong_settings=self.wrong_settings[:MOST_BARE],
         )
 
 
@@ -195,7 +201,8 @@ class Ledger:
 
     checked is the version that result and entries are about, looked at together with the state of the
     target branch. It stays behind when something was skipped, and only it can carry an approval. None
-    when a round has built on a skipped version: with approvals, the next review is then full.
+    when a round has built on a skipped version: with approvals, the next review is then full. basis
+    stands for the settings that decided what this round left out, see valid().
 
     command is the last one this record has served. is_short: findings did not fit, so the next review
     has to be full. is_blind: findings that block may be lost, so nothing is ever approved again.
@@ -213,14 +220,21 @@ class Ledger:
     is_blind: bool = False
     is_pending: bool = False
     notice: Notice | None = None
+    basis: str = ""
 
-    def newest(self, *, approve: bool) -> Identity | None:
-        """The version that needs no review."""
-        return self.checked if approve else self.reviewed
+    def valid(self, basis: str) -> Identity | None:
+        """The version that can carry an approval under these settings. Under others, something can have been
+        left out of the review that they want reviewed. Nothing else tells whether checked counts.
+        """
+        return self.checked if self.basis == basis else None
 
-    def last(self, now: Identity, *, approve: bool) -> Identity | None:
+    def newest(self, basis: str | None) -> Identity | None:
+        """The version that needs no review. basis is None when nothing can be approved."""
+        return self.reviewed if basis is None else self.valid(basis)
+
+    def last(self, now: Identity, basis: str | None) -> Identity | None:
         """The version to compare this one with. When findings are missing, that is only the same one."""
-        newest = self.newest(approve=approve)
+        newest = self.newest(basis)
         return newest if newest == now or not self.is_short else None
 
     @property
@@ -233,6 +247,7 @@ class Ledger:
         data["checked"] = self.checked.as_dict() if self.checked else None
         data["entries"] = [_sparse(entry) for entry in self.entries]
         data |= {"report": _sparse(self.report), "command": self.command or None, "short": self.is_short, "blind": self.is_blind}
+        data["basis"] = self.basis
         return data
 
 
@@ -312,7 +327,9 @@ def _plain(data: dict[str, Any]) -> Ledger | None:
     entries = tuple(Entry(**item) for item in data["entries"])
     checked = Identity.read(data.get("checked") or {})
     known = Ledger(int(data["round"]), reviewed, str(data["result"]), entries, checked, Report.read(data.get("report")))
-    return replace(known, command=data.get("command") or 0, is_short=bool(data.get("short")), is_blind=bool(data.get("blind")))
+    return replace(
+        known, command=data.get("command") or 0, is_short=bool(data.get("short")), is_blind=bool(data.get("blind")), basis=str(data.get("basis", ""))
+    )
 
 
 def _is_posted(pending: Ledger, found: list[Note]) -> bool:
@@ -361,7 +378,8 @@ def numbered(answer: Answer, number: int) -> Answer:
 @dataclass(frozen=True)
 class Round:
     """A review that goes into the ledger. is_complete: it knew everything the target branch gained.
-    is_refused: a script has found something that must change. command is the one it serves.
+    is_refused: a script has found something that must change. command is the one it serves. basis is that
+    of the settings it had.
     """
 
     number: int
@@ -371,6 +389,7 @@ class Round:
     is_blind: bool = False
     command: int = 0
     report: Report = Report()
+    basis: str = ""
 
 
 def after(current: Ledger | None, done: Round, answer: Answer, shown: list[Finding]) -> Ledger:
@@ -380,7 +399,7 @@ def after(current: Ledger | None, done: Round, answer: Answer, shown: list[Findi
     entries += [_entry(finding) for finding in shown]
     # Never the older version: the result is not about that one any more.
     checked = done.reviewed if done.is_complete else None
-    new = Ledger(done.number, done.reviewed, "", tuple(entries), checked, done.report, done.command, is_blind=done.is_blind)
+    new = Ledger(done.number, done.reviewed, "", tuple(entries), checked, done.report, done.command, is_blind=done.is_blind, basis=done.basis)
     return replace(new, result=verdict.of(answer, new.open, is_refused=done.is_refused or done.is_blind))
 
 

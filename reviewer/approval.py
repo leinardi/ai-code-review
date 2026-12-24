@@ -38,6 +38,8 @@ from reviewer.identity import Identity
 APPROVED = "APPROVED"
 CHANGES_REQUESTED = "CHANGES_REQUESTED"
 DISMISSED = "DISMISSED"
+MAY_BE_LOST = "Findings that block the merge may be lost, so a person has to decide."
+OTHER_SETTINGS = "The settings changed while it was being approved."
 
 
 def check_name(base: str) -> str:
@@ -125,11 +127,11 @@ def is_requesting(api: Api, pr: int, app: str) -> bool:
     return verdicts[-1:] == [CHANGES_REQUESTED]
 
 
-def dismiss_approvals(api: Api, pr: int, app: str) -> None:
+def dismiss_approvals(api: Api, pr: int, app: str, reason: str = MAY_BE_LOST) -> None:
     """Every one, also for the newest version. A request for changes stays."""
     for review, state in _in_force(api, pr, app).items():
         if state == APPROVED:
-            dismiss(api, pr, app, review, "Findings that block the merge may be lost, so a person has to decide.")
+            dismiss(api, pr, app, review, reason)
 
 
 def dismiss_outdated(api: Api, repo: str, pr: int, app: str, now: Identity) -> None:

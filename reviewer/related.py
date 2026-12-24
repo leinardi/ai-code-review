@@ -35,10 +35,11 @@ import shutil
 import subprocess
 import tempfile
 import time
+import unicodedata
 import urllib.parse
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from reviewer import staging
 from reviewer.diff import Git
@@ -82,6 +83,10 @@ class Entry:
     repos: tuple[str, ...]
     why: str
     is_eager: bool = True
+
+    def as_dict(self) -> dict[str, Any]:
+        """As it is written in the settings."""
+        return {"repos": list(self.repos), "why": self.why, "clone": EAGER if self.is_eager else ON_DEMAND}
 
 
 @dataclass(frozen=True)
@@ -200,39 +205,32 @@ def _warn(text: str) -> None:
     print(f"::warning::Related repositories: {text}")
 
 
-def load(text: str) -> list[Entry]:
-    """The entries of the list, which is YAML. Those that make no sense are left out."""
-    if not text.strip():
-        return []
-    try:
-        # The runner's own yq: Python has nothing for YAML.
-        done = subprocess.run(["yq", "-o=json", ".", "-"], input=text.encode(), check=True, capture_output=True, timeout=SECONDS)
-        data = json.loads(done.stdout)
-    except ERRORS as error:
-        _warn(f"the list cannot be read ({type(error).__name__})")
-        return []
-    return entries(data)
-
-
-def entries(data: Any) -> list[Entry]:
-    items = data.get("repositories") if isinstance(data, dict) else None
-    if not isinstance(items, list):
-        _warn("the list has no repositories")
-        return []
+def entries(items: list[Any]) -> tuple[list[Entry], list[str]]:
+    """The entries of the list in the settings, and what is wrong with those that are left out."""
     found: list[Entry] = []
+    problems: list[str] = []
     left = MOST
     for number, item in enumerate(items, 1):
         try:
             entry = _entry(item)
         except ValueError as error:
-            _warn(f"entry {number} is left out: {error}")
+            problems.append(f"entry {number}: {error}")
             continue
         if len(entry.repos) > left:
-            _warn(f"entry {number} and those after it are left out: more than {MOST} repositories")
+            problems.append(f"entry {number} and those after it: more than {MOST} repositories")
             break
         left -= len(entry.repos)
         found.append(entry)
-    return found
+    return found, problems
+
+
+def is_text(value: Any) -> TypeGuard[str]:
+    """Whether this can be a part of the prompt. That passes through a variable, which cannot hold every
+    character.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return False
+    return not any(unicodedata.category(character) in ("Cc", "Cs") and character not in "\n\t" for character in value)
 
 
 def _entry(item: Any) -> Entry:
@@ -242,8 +240,8 @@ def _entry(item: Any) -> Entry:
     if not isinstance(repos, list) or not repos or not all(isinstance(repo, str) and NAME.fullmatch(repo) for repo in repos):
         raise ValueError("a repository is written as owner/name")
     why = item.get("why")
-    if not isinstance(why, str) or not why.strip():
-        raise ValueError("it does not say why")
+    if not is_text(why):
+        raise ValueError("it does not say why, as text without control characters")
     clone = item.get("clone", EAGER)
     if clone not in (EAGER, ON_DEMAND):
         raise ValueError(f"clone is {EAGER} or {ON_DEMAND}")

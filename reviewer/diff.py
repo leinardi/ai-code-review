@@ -45,6 +45,8 @@ STATUS = {"A": "added", "C": "copied", "D": "deleted", "M": "modified", "R": "re
 DIFF = ("diff", "--find-renames", "--no-ext-diff", "--no-textconv", "--no-color")
 # Claude's Read tool cuts longer lines anyway.
 LONGEST_LINE = 1500
+# The modes of plain files, and not of links and submodules.
+REGULAR = ("100644", "100755")
 RIGHT = "RIGHT"
 LEFT = "LEFT"
 
@@ -138,6 +140,13 @@ def replay(git: Git, change: tuple[str, str], base: str) -> str | None:
         return _text(git.run("merge-tree", "--write-tree", f"--merge-base={start}", base, head)).split("\n")[0]
     except subprocess.CalledProcessError:
         return None
+
+
+def blob(git: Git, tree: str, path: str) -> tuple[str, str]:
+    """The mode and the ID of one file, or nothing twice."""
+    found = _text(git.run("ls-tree", "-z", tree, "--", path)).partition("\t")[0]
+    mode, _, name = found.split(" ") if found else ("", "", "")
+    return mode, name
 
 
 @dataclass

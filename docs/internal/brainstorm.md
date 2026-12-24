@@ -30,18 +30,18 @@ It serves both public and private repositories, so two things matter from the st
 - A new push cancels the review in progress. Only a completed review records its commit as reviewed,
   so the next run also covers what the cancelled one missed.
 - Pull requests and review requests from bots are skipped by default, the action's own included, so
-  it cannot loop. The `allowed_bots` input lists the exceptions. It defaults to `dependabot[bot]`,
-  and `""` allows none.
+  it cannot loop. The setting `allowed-bots` lists the exceptions. It defaults to `dependabot[bot]`,
+  and an empty list allows none.
 
 ### Scope and models
 
 - Two scopes: **full** (the whole pull request) and **incremental** (what changed since the last
   reviewed commit).
 - The first review is full, and follow-up reviews are incremental.
-- There are two models, strong (Opus) and weak (Sonnet). Two more inputs say which of them a full and
-  an incremental review use. Both default to strong: a fix can break as much as the first version, so
-  it deserves the same reviewer. `weak` is there to save usage.
-- `effort` is `medium` by default. All of these are inputs.
+- There are two models, strong (Opus) and weak (Sonnet). Two more settings say which of them a full
+  and an incremental review use. Both default to strong: a fix can break as much as the first version,
+  so it deserves the same reviewer. `weak` is there to save usage.
+- `effort` is `medium` by default. All of these are [settings](#settings).
 - Excluded paths (lockfiles, generated or vendored files) and a size limit keep usage down. The
   review always says what was left out, and a pull request over the limit gets a notice instead of a
   partial review.
@@ -51,7 +51,7 @@ It serves both public and private repositories, so two things matter from the st
 [adversarial-review-loop](https://github.com/leinardi/adversarial-review-loop) (ARL) already solves
 the multi-round problem. The parts that apply here:
 
-- ARL uses a cheaper model for later rounds. Here every round uses the strong one, unless an input
+- ARL uses a cheaper model for later rounds. Here every round uses the strong one, unless a setting
   says otherwise.
 - Every round is a fresh reviewer. It gets the earlier findings as a record, not as a resumed
   session.
@@ -88,13 +88,22 @@ this check is ignored, and the review is full. It stays simple: a record, not a 
 A short rate limit gets one retry. When the plan's quota is gone, the summary says clearly that the
 newest version was not reviewed.
 
+### Settings
+
+- They are in one file, `.ai-code-review.yaml` in the root of the repository, like those of the
+  services this replaces. At first most of them were inputs of the workflow, and only the related
+  repositories had a file.
+- The file is read from the default branch. CodeRabbit, Greptile and Copilot read theirs from the pull
+  request, which could then loosen its own review.
+- A mistake in it is shown and never loosens anything. As long as there is one, nothing is approved.
+
 ### Repository guidance
 
 - Each repository can say what its reviews should look for. By default the action reads the
   repository's `adversarial-review` skill (`.agents/skills/adversarial-review/SKILL.md`), the same
   file ARL uses, so both reviewers follow the same rules.
-- An input can name other files, such as `AGENTS.md`, so that no rule needs a copy that drifts apart.
-  Another input adds an extra prompt.
+- A setting can name other files, such as `AGENTS.md`, so that no rule needs a copy that drifts apart.
+  Another one adds instructions.
 - The guidance is read from the default branch. Without the file, the review uses the built-in
   prompt alone. A configured file that is missing, or rules over the limit, give a warning in the
   review, because its rules would otherwise only seem to be active.

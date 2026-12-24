@@ -63,13 +63,9 @@ def look_up(fake: FakeGitHub, listed: list[Entry], *wanted: tuple[str, int], may
 
 
 def test_entries() -> None:
-    data = {
-        "repositories": [
-            {"repo": "o/a", "why": " The\n parser. "},
-            {"repos": ["o/b", "o/.github"], "why": "x", "clone": "on-demand"},
-        ]
-    }
-    assert related.entries(data) == [Entry(("o/a",), "The parser."), Entry(("o/b", "o/.github"), "x", is_eager=False)]
+    found, problems = related.entries([{"repo": "o/a", "why": " The\n parser. "}, {"repos": ["o/b", "o/.github"], "why": "x", "clone": "on-demand"}])
+    assert (found, problems) == ([Entry(("o/a",), "The parser."), Entry(("o/b", "o/.github"), "x", is_eager=False)], [])
+    assert related.entries([entry.as_dict() for entry in found]) == (found, [])
 
 
 @pytest.mark.parametrize(
@@ -92,32 +88,16 @@ def test_entries() -> None:
     ],
 )
 def test_entry_that_makes_no_sense_is_left_out(item: Any) -> None:
-    assert related.entries({"repositories": [item, {"repo": "o/good", "why": "x"}]}) == [Entry(("o/good",), "x")]
-
-
-@pytest.mark.parametrize("data", [None, [], {}, {"repositories": None}, {"repositories": "o/a"}])
-def test_list_without_repositories(data: Any) -> None:
-    assert related.entries(data) == []
+    found, [problem] = related.entries([item, {"repo": "o/good", "why": "x"}])
+    assert found == [Entry(("o/good",), "x")]
+    assert problem.startswith("entry 1: ")
 
 
 def test_list_has_an_end() -> None:
     many = [{"repo": f"o/r{number}", "why": "x"} for number in range(related.MOST + 5)]
-    assert len(related.entries({"repositories": many})) == related.MOST
-
-
-def test_list_is_read_with_yq(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    tool = tmp_path / "yq"
-    # The runner's yq; another program of that name takes other arguments.
-    tool.write_text('#!/bin/sh\n[ "$*" = "-o=json . -" ] && cat\n', encoding="utf-8")
-    tool.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
-    assert related.load('{"repositories": [{"repo": "o/a", "why": "x"}]}') == [Entry(("o/a",), "x")]
-    assert related.load("no json") == []
-    assert related.load(" \n") == []
-    tool.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-    assert related.load("repositories: []") == []
-    monkeypatch.setenv("PATH", str(tmp_path / "nowhere"))
-    assert related.load("repositories: []") == []
+    found, [problem] = related.entries(many)
+    assert len(found) == related.MOST
+    assert problem.startswith(f"entry {related.MOST + 1} and those after it: ")
 
 
 @pytest.mark.parametrize(

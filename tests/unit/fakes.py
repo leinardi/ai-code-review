@@ -24,6 +24,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import urllib.parse
 from collections.abc import Callable
 from typing import Any
@@ -33,12 +35,17 @@ from reviewer.bundle import Meta
 from reviewer.contract import Answer
 from reviewer.github import GitHubError
 from reviewer.identity import Identity
+from reviewer.settings import ON, Settings
 
 APP = "reviewer-app"
 APP_ID = 77
 REPO = "owner/repo"
 OWNER = "owner"
 HERE = {"id": 1}
+# The settings with approvals on, as the file and as a job gets them, and what makes a review count.
+APPROVING = json.dumps({"approve": True})
+RULES = Settings(approve=ON)
+BASIS = RULES.basis
 FORK = {"id": 2}
 
 
@@ -60,7 +67,7 @@ def summary_of(answer: Answer, meta: Meta, *, inline: bool = True, remark: str =
     known = ledger.numbered(answer, 1)
     found = render.shown(known)
     report = ledger.Report.of(known, meta, remark=remark, more_nits=len(known.findings) - len(found))
-    done = ledger.Round(1, Identity("a" * 40, "main", "m" * 40), is_refused=bool(meta.wrong_pins), report=report)
+    done = ledger.Round(1, Identity("a" * 40, "main", "m" * 40), is_refused=bool(meta.wrong_pins or meta.wrong_settings), report=report)
     links = {finding.id: f"https://github.test/{finding.id}" for finding in found if finding.is_inline and inline}
     return render.summary(ledger.after(None, done, known, found), links)
 
@@ -68,6 +75,9 @@ def summary_of(answer: Answer, meta: Meta, *, inline: bool = True, remark: str =
 class FakeGitHub:
     def __init__(self, *pulls: dict[str, Any]) -> None:
         self.pulls = {item["number"]: item for item in pulls}
+        # On the default branch. outage is the answer to whoever asks for one of them.
+        self.files: dict[str, str] = {}
+        self.outage = 0
         self.permissions = {OWNER: "admin", "writer": "write", "reader": "read"}
         self.merge_bases: dict[tuple[str, str], str] = {}
         self.comments: list[dict[str, Any]] = []
@@ -107,9 +117,8 @@ class FakeGitHub:
         if kind in ("rules", "commits"):
             return self._protection(kind, rest, asked)
 
-        if kind == "compare":
-            base, head = rest[0].split("...")
-            return {"merge_base_commit": {"sha": self.merge_bases.get((base, head), "m" * 40)}}
+        if kind in ("contents", "compare"):
+            return self._code(kind, rest)
         if kind == "collaborators":
             if rest[0] not in self.permissions:
                 raise GitHubError(404, "Not Found")
@@ -117,6 +126,16 @@ class FakeGitHub:
         if kind == "issues":
             return self._comment(int(rest[1])) if rest[0] == "comments" else self.reactions
         raise AssertionError(path)
+
+    def _code(self, kind: str, rest: list[str]) -> dict[str, Any]:
+        if kind == "compare":
+            base, head = rest[0].split("...")
+            return {"merge_base_commit": {"sha": self.merge_bases.get((base, head), "m" * 40)}}
+        path = "/".join(rest)
+        if self.outage or path not in self.files:
+            raise GitHubError(self.outage or 404, "Not Found")
+        raw = self.files[path].encode()
+        return {"type": "file", "size": len(raw), "content": base64.b64encode(raw).decode()}
 
     def _comment(self, number: int) -> dict[str, Any]:
         """A comment as the REST API gives it. All of them are on the one pull request."""
