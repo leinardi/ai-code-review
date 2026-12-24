@@ -51,8 +51,9 @@ usage left, the notice says so, with the time it is back.
   posted on the current code writes to it.
 - **What is new** (`diff.replay`): the last reviewed version is moved to today's merge base with `git
   merge-tree`, and the new head is compared with that tree. So code that only came in with a rebase
-  or an "Update branch" is not in the difference. If the two are equal, or differ in excluded files
-  only, an automatic run stops and the ledger moves on to the new commit.
+  or an "Update branch" is not in the difference. If the two are equal, or differ
+  only in excluded files that are no lock files, an automatic run stops and the ledger moves on to
+  the new commit. For lock files see [Dependency updates](#dependency-updates).
 - **Full again:** another base branch, a rebase over changes in the same place, a commit GitHub no
   longer has, or a ledger that is missing or was edited.
 - **Every open finding is accounted for** as fixed, withdrawn or open. One the answer leaves out stays
