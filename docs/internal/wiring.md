@@ -17,7 +17,8 @@ All of this is in `reviewer/`, and no step trusts what the one before it read fr
 
 1. **Decide** (`start.py`): the identity, and the options of the newest open command.
 2. **Fetch** (`diff.py`): the head commit and the merge base, into a bare repository outside the
-   workspace. Git runs without any configuration. The `effort` input is checked right before.
+   workspace. Git runs without any configuration. The inputs with
+   a fixed set of values, such as `effort`, are checked right before.
 3. **Choose the scope** (`rounds.py`): see [Rounds](#rounds). An automatic run ends here when nothing
    is new.
 4. **Measure** (`bundle.py`): excluded files are left out, and a change that is still too large, or

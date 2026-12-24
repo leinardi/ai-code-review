@@ -15,15 +15,25 @@ on:
         required: false
         default: "dependabot[bot]"
         type: string
-      model:
-        description: "The model of a full review, and of /review strong"
+      strong-model:
+        description: "The model that strong stands for, here and in /review strong"
         required: false
         default: opus
         type: string
-      late-model:
-        description: "The model of the later rounds, which look at what is new, and of /review weak"
+      weak-model:
+        description: "The model that weak stands for, here and in /review weak"
         required: false
         default: sonnet
+        type: string
+      full-review:
+        description: "Which of the two reviews a whole pull request: strong or weak"
+        required: false
+        default: strong
+        type: string
+      incremental-review:
+        description: "Which of the two reviews what is new since the last round: strong or weak"
+        required: false
+        default: strong
         type: string
       effort:
         description: "How hard the model thinks (low, medium or high), unless /review says otherwise"
@@ -211,8 +221,10 @@ jobs:
           APP_SLUG: ${{ needs.gate.outputs.app-slug }}
           PLAN: ${{ steps.start.outputs.plan }}
           REQUEST: ${{ needs.gate.outputs.request }}
-          MODEL: ${{ inputs.model }}
-          LATE_MODEL: ${{ inputs.late-model }}
+          STRONG_MODEL: ${{ inputs.strong-model }}
+          WEAK_MODEL: ${{ inputs.weak-model }}
+          FULL_REVIEW: ${{ inputs.full-review }}
+          INCREMENTAL_REVIEW: ${{ inputs.incremental-review }}
           EFFORT: ${{ inputs.effort }}
           GUIDANCE_FILE: ${{ inputs.guidance-file }}
           EXTRA_PROMPT: ${{ inputs.extra-prompt }}
