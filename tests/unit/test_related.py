@@ -548,7 +548,7 @@ def test_fetch_tool_speaks_the_protocol(tmp_path: Path) -> None:
 
 def test_dependency_is_a_warning_and_no_block() -> None:
     answer = Answer("Fine.", "approve", (), ())
-    meta = Meta(bundle.REVIEW, 1, 100, 1, unmerged=("a#3",), unused=("o/b#1: why",))
+    meta = Meta(bundle.REVIEW, 1, 100, 1, unmerged=("a#3",), unused=("o/b#1: why",), effort="medium")
     assert Meta.read(meta.as_dict()) == meta
     body = summary_of(answer, meta)
     assert "### ✅ Ready to merge\n" in body

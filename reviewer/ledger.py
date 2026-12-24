@@ -181,11 +181,12 @@ class Report:
 
 @dataclass(frozen=True)
 class Notice:
-    """Why the newest version has no review. It is shown above the last one."""
+    """Why the newest version has no review. It is shown above the last one. head is that version, if known."""
 
     title: str
     text: str
     outcome: str = ""
+    head: str = ""
 
 
 @dataclass(frozen=True)

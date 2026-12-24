@@ -24,7 +24,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from bisect import bisect_left
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -43,13 +44,25 @@ LARGEST_RECORD = 60_000
 ROWS = (20, 5, 0)
 
 
-def _smaller(whole: Ledger) -> Iterator[Ledger]:
+def _without_texts(whole: Ledger, linked: Collection[str]) -> Iterator[Ledger]:
+    """The record with the texts of fewer and fewer findings. linked are the ones with a conversation,
+    which has the text too. The others have it only here, so theirs go last and one by one, the worst at the end.
+    """
+    current = replace(whole, entries=tuple(entry if entry.is_open else entry.short() for entry in whole.entries))
+    yield current
+    current = replace(current, entries=tuple(entry.short() if entry.id in linked else entry for entry in current.entries))
+    yield current
+    for least in reversed(render.worst_first([entry for entry in current.open if entry.body])):
+        current = replace(current, entries=tuple(entry.short() if entry.id == least.id else entry for entry in current.entries))
+        yield current
+
+
+def _smaller(whole: Ledger, linked: Collection[str]) -> Iterator[Ledger]:
     """The record with less and less in it."""
     yield whole
-    closed = replace(whole, entries=tuple(entry if entry.is_open else entry.short() for entry in whole.entries))
-    yield closed
-    texts = replace(closed, entries=tuple(entry.short() for entry in closed.entries))
-    yield texts
+    texts = whole
+    for texts in _without_texts(whole, linked):
+        yield texts
     bare = replace(texts, report=whole.report.bare())
     yield bare
     still_open = replace(bare, entries=tuple(bare.open))
@@ -61,32 +74,30 @@ def _smaller(whole: Ledger) -> Iterator[Ledger]:
     yield replace(still_open, entries=(), is_short=True, is_blind=is_lost, result=verdict.CHANGES if is_lost else whole.result)
 
 
-def kept(whole: Ledger, most: int = RECORD) -> Ledger:
-    """As much of the record as fits."""
-    known = whole
-    for known in _smaller(whole):
-        if len(notes.hide(ledger.finished(known))) <= most:
-            break
-    return known
+def kept(whole: Ledger, linked: Collection[str] = (), most: int = RECORD) -> Ledger:
+    """As much of the record as fits. linked are the findings with a conversation."""
+    records = list(_smaller(whole, linked))
+    fitting = bisect_left(records, True, key=lambda known: len(notes.hide(ledger.finished(known))) <= most)
+    return records[min(fitting, len(records) - 1)]
 
 
 def _text(now: Ledger, links: Mapping[str, str], room: int, notice: Notice | None = None, *, is_record: bool = True) -> str:
     """The summary with as much as fits. That is only about the text: the record stays as it is."""
-    closed = replace(now, entries=tuple(entry if entry.is_open else entry.short() for entry in now.entries))
-    texts = replace(closed, entries=tuple(entry.short() for entry in closed.entries))
-    bare = replace(texts, report=now.report.bare())
-    views: list[tuple[Ledger, dict[str, Any]]] = [(now, {}), *((view, {"has_prompt": False}) for view in (now, closed, texts, bare))]
+    smaller = list(_without_texts(now, links))
+    bare = replace(smaller[-1], report=now.report.bare())
+    views: list[tuple[Ledger, dict[str, Any]]] = [(now, {}), *((view, {"has_prompt": False}) for view in (now, *smaller, bare))]
     views += [(bare, {"has_prompt": False, "most_rows": rows}) for rows in ROWS]
-    for view, limits in views:
-        text = render.summary(view, links, notice=notice, is_record=is_record, **limits)
-        if len(text) <= room:
-            return text
-    return render.heading(now, notice)
+
+    def text(view: tuple[Ledger, dict[str, Any]]) -> str:
+        return render.summary(view[0], links, notice=notice, is_record=is_record, **view[1])
+
+    fitting = bisect_left(views, True, key=lambda view: len(text(view)) <= room)
+    return text(views[fitting]) if fitting < len(views) else render.heading(now, notice)
 
 
 def page(known: Ledger, links: Mapping[str, str], notice: Notice | None = None) -> str:
     """The summary of a finished round."""
-    hidden = notes.hide(ledger.finished(known) | ({"notice": True} if notice else {}))
+    hidden = notes.hide(ledger.finished(known) | ({"notice": notice.head or True} if notice else {}))
     return f"{_text(known, links, LONGEST - len(hidden), notice)}\n\n{hidden}"
 
 
@@ -138,6 +149,6 @@ def put(api: Api, pr: int, number: int, body: str) -> dict[str, Any]:
 def with_notice(current: Ledger | None, links: Mapping[str, str], notice: Notice, command: int) -> str:
     """The last round, if there is one, under the reason why the newest version has no review."""
     if current:
-        return page(kept(replace(current, command=command or current.command), LARGEST_RECORD), links, notice)
-    hidden = notes.hide({"kind": notes.LEDGER, "command": command or None, "notice": True})
+        return page(kept(replace(current, command=command or current.command), links, LARGEST_RECORD), links, notice)
+    hidden = notes.hide({"kind": notes.LEDGER, "command": command or None, "notice": notice.head or True})
     return f"{render.summary(None, links, notice=notice)}\n\n{hidden}"

@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -323,7 +324,7 @@ def fitted(made: Answer, meta: Meta, most: int = summary.RECORD) -> tuple[str, l
     answered = ledger.numbered(made, 1)
     report = ledger.Report.of(answered, meta, remark="", more_nits=0)
     done = ledger.Round(1, PLACE, is_refused=bool(meta.wrong_pins), report=report)
-    known = summary.kept(ledger.after(None, done, answered, list(answered.findings)), most)
+    known = summary.kept(ledger.after(None, done, answered, list(answered.findings)), most=most)
     return summary.page(known, {}), known
 
 
@@ -336,6 +337,37 @@ def test_text_never_exceeds_githubs_limit() -> None:
     many = Meta(bundle.REVIEW, 10, 100, 1, tuple(f"{number}{'ö' * 900}" for number in range(200)))
     assert len(fitted(answer(), many)[0]) <= summary.LONGEST
     assert len(render.notice(Meta(bundle.NOTHING, 0, 1, 0, many.excluded), head="a" * 40, is_command=False).text) <= summary.LONGEST
+
+
+def test_findings_without_a_conversation_keep_their_text_longest() -> None:
+    long = dict.fromkeys(PARTS, "x" * 750)
+    severities = ["low"] * 10 + ["medium"] * 10
+    answered = ledger.numbered(answer(*(item(line=None, severity=severity, title=f"T{severity}", **long) for severity in severities)), 1)
+    done = ledger.Round(1, PLACE, is_refused=False, report=ledger.Report.of(answered, META, remark="", more_nits=0))
+    whole = ledger.after(None, done, answered, list(answered.findings))
+    # The worst one has a conversation, which has its text too.
+    linked = {"r1.1": "https://github.test/1"}
+    known = summary.kept(whole, linked)
+    texts = {entry.id: entry.severity for entry in known.open if entry.body}
+    lost = {entry.id: entry.severity for entry in known.open if not entry.body}
+    assert (len(known.open), known.is_short) == (20, False)
+    assert "r1.1" in lost
+    assert list(texts.values()).count("medium") == 9
+    body = summary.page(known, linked)
+    # The text has less room than the record. It says how many it leaves out, and the worst ones stay.
+    [left_out] = re.findall(rf"{re.escape(render.TEXT_LEFT_OUT)} (\d+)\.", body)
+    [in_full] = re.findall(r"Findings without a conversation \((\d+)\)", body)
+    assert int(left_out) >= len(lost) - 1
+    assert int(left_out) + int(in_full) == 19
+    assert body.count("🟠 **Tmedium**") == min(9, int(in_full))
+    assert render.TEXT_LEFT_OUT not in summary.page(replace(whole, entries=whole.entries[:3]), {})
+
+
+def test_review_of_lock_files_alone_says_what_was_checked() -> None:
+    body = summary_of(answer(checked=CHECKED), replace(META, count=0, size=0))
+    assert "<summary>What was checked</summary>" in body
+    assert "go.sum" in body
+    assert "Full review: 0 files, 0 changed lines, effort medium." in body
 
 
 def test_wrong_pins_stay_when_little_fits(monkeypatch: pytest.MonkeyPatch) -> None:

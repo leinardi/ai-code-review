@@ -36,7 +36,7 @@ from typing import Any
 import pytest
 
 from fakes import APP, APP_ID, OWNER, REPO, FakeGitHub, pull
-from reviewer import approval, bundle, checks, cli, ledger, notes, records, render, rounds, start, summary, verdict
+from reviewer import approval, bundle, checks, cli, ledger, notes, publish, records, render, rounds, start, summary, verdict
 from reviewer.bundle import Meta
 from reviewer.command import Options
 from reviewer.contract import Account, Answer, Finding
@@ -617,3 +617,58 @@ def test_every_record_fits_and_leaves_room_for_the_next(runs: Runs) -> None:
         runs.publish(answer)
         assert max(sizes) <= 65_536
         assert len(runs.github.summary) <= summary.LONGEST
+
+
+def test_way_back_to_the_reviewed_version_ends_a_notice(runs: Runs) -> None:
+    runs.publish(WRONG)
+    runs.push(B)
+    runs.publish(None, meta=Meta(bundle.TOO_LARGE, 5000, 4000, 9))
+    assert runs.github.summary.startswith("### ⚠️ Not reviewed: bbbbbbb\n")
+    # Another version that is skipped for another reason keeps it.
+    runs.push(C, draft=True)
+    assert runs.plan().status == start.SKIP
+    runs.publish(None)
+    assert runs.github.summary.startswith("### ⚠️ Not reviewed: bbbbbbb\n")
+    runs.push(A)
+    assert runs.plan().status == start.SKIP
+    runs.publish(None)
+    assert runs.github.summary.startswith("### 🔴 Changes needed\n")
+    assert "Not reviewed" not in runs.github.summary
+    assert [item["content"] for item in runs.github.reactions] == [verdict.REACTIONS[verdict.CHANGES]]
+    assert (runs.check, len(runs.github.comments)) == (checks.RED, 1)
+
+
+def test_notice_about_the_reviewed_version_stays(runs: Runs) -> None:
+    runs.publish(WRONG)
+    runs.publish(None, command=runs.ask(50), result="failure")
+    assert runs.github.summary.startswith("### ⚠️ Not reviewed: aaaaaaa\n")
+    # The run is started again, and finds the version reviewed.
+    assert runs.plan().status == start.SKIP
+    runs.publish(None)
+    assert runs.github.summary.startswith("### ⚠️ Not reviewed: aaaaaaa\n")
+
+
+def test_closed_pull_request_keeps_its_notice(runs: Runs) -> None:
+    runs.publish(WRONG)
+    runs.push(B)
+    runs.publish(None, meta=Meta(bundle.TOO_LARGE, 5000, 4000, 9))
+    runs.push(A, state="closed")
+    runs.publish(None)
+    assert runs.github.summary.startswith("### ⚠️ Not reviewed: bbbbbbb\n")
+
+
+@pytest.mark.parametrize("is_repaired", [False, True])
+def test_large_record_drops_the_text_that_a_conversation_has(runs: Runs, is_repaired: bool) -> None:
+    long = "x" * 750
+    apart = [replace(BUG, title=f"Apart {number}", problem=long, impact=long, fix=long, is_inline=False) for number in range(16)]
+    many = Answer("Many.", "request_changes", (replace(BUG, title="Inline", severity="critical", problem=long, impact=long, fix=long), *apart))
+    runs.publish(many)
+    if is_repaired:
+        plan = start.Plan(start.RUN, "", runs.record.reviewed)
+        runs.delete_summary()
+        context = publish.Context(runs.github, REPO, APP, runs.request(0), approve=True)
+        publish.publish(context, publish.Job("success", plan, META, many, "https://run.test"))
+    texts = {entry.title: bool(entry.body) for entry in runs.record.open}
+    assert len(texts) == 17
+    assert not texts["Inline"]
+    assert sum(texts.values()) == 16

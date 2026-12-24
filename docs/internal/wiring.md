@@ -92,7 +92,8 @@ or a run that repairs an older one can draw it again without Claude's answer.
   the record of a `/review`. When somebody edits a summary that no review names, a second one
   appears.
 - **A notice**, such as "Not reviewed", gets the headline, and what the last review said follows under
-  it. The next review removes it.
+  it. The next review removes it, and so does an automatic run that finds the pull request back at the
+  version that was reviewed last, unless the notice is about that one.
 
 ### Interrupted rounds
 
@@ -121,8 +122,10 @@ the job always starts by dismissing the approvals that are not for the pull requ
 
 A comment can have 65,536 characters. The record of a new round gets 40,000 of them and the text what
 is left, so a link more never costs a finding. The text leaves out the prompt for agents first, then
-the texts of closed and of open findings. The record drops the texts, what was checked and then the
-closed findings. Only after that it loses open ones:
+the texts of closed and of open findings. The record drops the texts of closed findings, then
+those of findings with a conversation, and then the others one by one, the worst at the end. The
+summary says how many have only their title. What was checked and the closed findings follow. Only
+after that it loses open ones:
 
 - **Short:** every finding that blocks is still there, with its title and place, and the others are
   gone. The next review is full and has to account for each of them, so a clean answer alone clears

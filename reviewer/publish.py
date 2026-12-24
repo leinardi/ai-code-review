@@ -143,8 +143,9 @@ def _post(context: Context, job: Job, found: list[Note]) -> tuple[bool, str]:
     if job.result == "success" and plan is not None:
         if plan.status == start_job.MOVED:
             _moved(context, plan.command, found)
-        if plan.status != start_job.RUN:
             return True, reactions.KEEP
+        if plan.status != start_job.RUN:
+            return True, _without_notice(context, found)
         if meta is not None and plan.identity is not None:
             if meta.status == bundle.UNCHANGED:
                 return True, _unchanged(context, meta, plan.identity, found)
@@ -198,7 +199,8 @@ def _links(context: Context) -> dict[str, str]:
 
 def _save(context: Context, found: list[Note], current: Ledger) -> str:
     """Writes the summary of a finished round, and returns its address."""
-    body = summary.page(summary.kept(current, summary.LARGEST_RECORD), _links(context))
+    links = _links(context)
+    body = summary.page(summary.kept(current, links, summary.LARGEST_RECORD), links)
     return str(summary.put(context.api, context.pr, summary.place(context.api, context.app, context.pr, found), body)["html_url"])
 
 
@@ -258,7 +260,7 @@ def _failed(context: Context, job: Job, found: list[Note]) -> None:
         reason = f"The Claude plan has no usage left{until}. Comment `/review` after that."
     reviewed = job.plan.identity if job.plan else None
     title = f"Not reviewed: {reviewed.head[:7]}" if reviewed else "Not reviewed"
-    _finish(context, found, command, _notify(context, found, Notice(title, reason, FAILED), command))
+    _finish(context, found, command, _notify(context, found, Notice(title, reason, FAILED, reviewed.head if reviewed else ""), command))
 
 
 def _ask_again(context: Context, command: int, found: list[Note]) -> str:
@@ -287,12 +289,11 @@ def _unchanged(context: Context, meta: Meta, reviewed: Identity, found: list[Not
     """Notes that this version needs no review of its own, and shows the last result again."""
     current = ledger.read(found)
     last = current.last(reviewed, approve=context.approve) if current else None
-    # A notice about a version in between is no longer true either.
-    has_notice = any(note.kind == notes.LEDGER and note.data.get("notice") for note in found)
+    is_old = _has_old_notice(found, reviewed)
     if current is None or last is None or last.head != meta.since:
         # Another round came in between, and this comparison is not about its code.
         return reactions.KEEP
-    if current.reviewed != reviewed or last != reviewed or has_notice:
+    if current.reviewed != reviewed or last != reviewed or is_old:
         # Nothing at all is new when the target branch is the same too.
         is_same = meta.is_complete and current.checked is not None and replace(current.checked, head=reviewed.head) == reviewed
 
@@ -301,6 +302,28 @@ def _unchanged(context: Context, meta: Meta, reviewed: Identity, found: list[Not
     if context.approve and current.checked == reviewed:
         _approve_again(context, current, summary.place(context.api, context.app, context.pr, found))
     return verdict.REACTIONS.get(current.result, reactions.KEEP)
+
+
+def _without_notice(context: Context, found: list[Note]) -> str:
+    """After a push back to the version that was reviewed last, a notice about the one in between is not true
+    any more. Such a run has nothing else to do.
+    """
+    current = ledger.read(found)
+    if current is None or not _has_old_notice(found, current.reviewed):
+        return reactions.KEEP
+    pull = context.api.get(f"pulls/{context.pr}")
+    if pull["state"] != "open" or identity.of(context.api, pull) != current.reviewed:
+        return reactions.KEEP
+    _save(context, found, current)
+    return verdict.REACTIONS.get(current.result, reactions.KEEP)
+
+
+def _has_old_notice(found: list[Note], now: Identity) -> bool:
+    """Whether the summary has a notice about another version. One about this version stays: a review that
+    somebody asked for has failed, for example.
+    """
+    heads = [note.data.get("notice") for note in found if note.kind == notes.LEDGER]
+    return any(isinstance(head, str) and head != now.head for head in heads)
 
 
 def _approve_again(context: Context, current: Ledger, place: int) -> None:
@@ -366,6 +389,8 @@ def _reviewed(context: Context, result: Result, found: list[Note]) -> str:
         if event == APPROVE:
             _withdraw_if_changed(context, posted["id"], reviewed)
         found = _notes(context)
+    # Which findings have a conversation is only known now, and the others need their text most.
+    known = summary.kept(now, _links(context))
     url = _save(context, found, known)
     _confirm(context, found, known)
     _finish(context, found, command, url)
@@ -380,7 +405,7 @@ def _repair(context: Context, result: Result, found: list[Note]) -> None:
         return
     remark = _remark(context, context.api.get(f"pulls/{context.pr}"))
     now, _ = _round(result, ledger.read(found), remark, number=note.data["round"], is_blind=ledger.is_blind(found))
-    _save(context, found, summary.kept(now))
+    _save(context, found, summary.kept(now, _links(context)))
 
 
 def _round(result: Result, current: Ledger | None, remark: str, *, number: int, is_blind: bool) -> tuple[Ledger, Answer]:

@@ -52,6 +52,7 @@ HEADS = {verdict.CHANGES: "Changes needed", verdict.NITS: "Ready to merge, with 
 LOST = (
     "The record of findings that block the merge is lost, so nothing is approved here any more. A person has to decide, or open a new pull request."
 )
+TEXT_LEFT_OUT = "The summary is too long for the details of every finding. Findings that have only their title here, and no conversation:"
 SHORT = "There are too many findings for one comment, so only those that block the merge are listed. The next review looks at everything again."
 
 
@@ -213,7 +214,7 @@ def _linked(entry: Entry, links: Mapping[str, str]) -> str:
     return f"[{title}]({links[entry.id]})" if entry.id in links else title
 
 
-def _worst_first(entries: Sequence[Entry]) -> list[Entry]:
+def worst_first(entries: Sequence[Entry]) -> list[Entry]:
     order = list(ICONS)
     return sorted(entries, key=lambda entry: order.index(entry.severity) if entry.severity in order else len(order))
 
@@ -222,7 +223,7 @@ def _table(now: Ledger, links: Mapping[str, str], most: int | None) -> list[str]
     if not now.open:
         return []
     rows = []
-    for entry in _worst_first(now.open)[:most]:
+    for entry in worst_first(now.open)[:most]:
         new = " · **new**" if entry.round == now.round > 1 else ""
         place = text.code(f"{entry.path}:{entry.line}" if entry.line else entry.path).replace("|", "\\|")
         rows.append(f"| {ICONS.get(entry.severity, '')} | {_linked(entry, links)}{new} | {place} |")
@@ -236,10 +237,13 @@ def _details(title: str, content: str) -> str:
 
 
 def _not_on_the_diff(now: Ledger, links: Mapping[str, str]) -> list[str]:
-    """The findings without a conversation, in full."""
-    apart = [entry for entry in _worst_first(now.open) if entry.id not in links and entry.body]
+    """The findings without a conversation, in full as far as that fits."""
+    everything = [entry for entry in worst_first(now.open) if entry.id not in links]
+    apart = [entry for entry in everything if entry.body]
+    missing = len(everything) - len(apart)
+    left_out = [_alert("WARNING", f"{TEXT_LEFT_OUT} {missing}.")] if missing else []
     if not apart:
-        return []
+        return left_out
     texts = [
         "\n\n".join(
             [
@@ -251,7 +255,7 @@ def _not_on_the_diff(now: Ledger, links: Mapping[str, str]) -> list[str]:
         )
         for entry in apart
     ]
-    return [_details(f"Findings without a conversation ({len(apart)})", "\n\n---\n\n".join(texts))]
+    return [*left_out, _details(f"Findings without a conversation ({len(apart)})", "\n\n---\n\n".join(texts))]
 
 
 def _closed(now: Ledger, links: Mapping[str, str]) -> list[str]:
@@ -272,7 +276,7 @@ def _for_agents(still_open: Sequence[Entry]) -> list[str]:
     if not still_open:
         return []
     lines = ["Check each of these review findings against the code first. Fix the ones that hold, and say why for the others.", ""]
-    for number, entry in enumerate(_worst_first(still_open), 1):
+    for number, entry in enumerate(worst_first(still_open), 1):
         code = [f"For example:\n{entry.sketch or entry.code}", ""] if entry.sketch or entry.code else []
         lines += [f"{number}. [{entry.severity}] {entry.path}:{entry.line or '?'}: {entry.title}", entry.text, "", *code]
     return [_details("Prompt for AI agents", text.block("\n".join(lines).strip()))]
@@ -283,8 +287,8 @@ def _checked(now: Ledger) -> list[str]:
     it says itself.
     """
     report = now.report
-    # A record of v0.7.0 does not say.
-    if not report.files:
+    # A record of v0.7.0 does not say. In a review of lock files alone, the number of files is 0.
+    if not report.effort:
         return []
     # With findings, what was not found says little.
     lists = [("Looked for, and not found:", () if now.open else report.looked_for), ("Could not be judged:", report.not_judged)]
@@ -325,6 +329,6 @@ def notice(meta: Meta, *, head: str, is_command: bool) -> Notice:
         listed = "\n".join(f"- {item}" for item in _codes([path[:LONGEST_PATH] for path in meta.excluded[:MOST_LISTED]]))
         more = f"\n- and {len(meta.excluded) - MOST_LISTED} more" if len(meta.excluded) > MOST_LISTED else ""
         content = "Every changed file is excluded by configuration.\n\n" + _details(f"Excluded ({len(meta.excluded)})", listed + more)
-        return Notice(f"Nothing to review in {head[:7]}", content, meta.status)
+        return Notice(f"Nothing to review in {head[:7]}", content, meta.status, head)
     again = "Split the pull request." if is_command else "Comment `/review` to have it reviewed anyway."
-    return Notice(f"Not reviewed: {head[:7]}", f"{meta.size} changed lines are more than the limit of {meta.limit}. {again}", meta.status)
+    return Notice(f"Not reviewed: {head[:7]}", f"{meta.size} changed lines are more than the limit of {meta.limit}. {again}", meta.status, head)
