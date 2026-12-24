@@ -22,7 +22,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: leinardi/ai-code-review/.github/workflows/review.yaml@d63e81001919b5d457e82e98abe2d30f658b6cf5 # v0.6.0
+    uses: leinardi/ai-code-review/.github/workflows/review.yaml@df549b20ea4a12c1dbc6295fe488d47c1229b589 # v0.7.0
     with:
       app-client-id: ${{ vars.REVIEW_APP_CLIENT_ID }}
       # gh-leinardi-iac requires the check this reports, so switching it off here blocks every merge.
@@ -38,7 +38,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: leinardi/ai-code-review/.github/workflows/resolve.yaml@d63e81001919b5d457e82e98abe2d30f658b6cf5 # v0.6.0
+    uses: leinardi/ai-code-review/.github/workflows/resolve.yaml@df549b20ea4a12c1dbc6295fe488d47c1229b589 # v0.7.0
     with:
       pr: ${{ needs.review.outputs.pr }}
       app-slug: ${{ needs.review.outputs.app-slug }}
