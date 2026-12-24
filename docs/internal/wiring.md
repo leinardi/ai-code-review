@@ -35,7 +35,8 @@ All of this is in `reviewer/`, and no step trusts what the one before it read fr
 9. **Check the answer** (`contract.py`, `leaks.py`): until here it is only a file, because the log
    shows every variable of a step. It must match the schema, and it is discarded
    when it contains a token or a credential. A finding whose lines the diff does not show goes to
-   the summary.
+   the summary. What Claude says it checked is information only: the schema accepts anything there,
+   and whatever has the wrong form is dropped, so it cannot fail a review.
 10. **Publish** (`publish.py`, `render.py`, `text.py`): the result is the stricter one of Claude's own
    verdict and the one computed from the severities. Mentions, HTML and hidden data in Claude's text
    are made harmless. When GitHub refuses the inline comments, everything goes into the summary.
@@ -208,6 +209,19 @@ Run on 2026-12-23 with Claude, on small changes with Sonnet and the planted bugs
 | A review that fails, and one that times out | "Not reviewed", and the run fails |
 | Two files with review rules and a third one that does not exist, on 2026-12-24 | the rules of both are followed, and a warning names the third |
 | An `effort` with a typo, on 2026-12-24 | "Not reviewed" before Claude starts; the log names the accepted values |
+
+### Prompt comparison
+
+Run on 2026-12-24 with Sonnet, on the same code with the instructions of v0.5.0 and with the ones that
+came after it. One run each, two for the mirror, so this only shows that nothing got worse.
+
+| Case | v0.5.0 | New instructions |
+| --- | --- | --- |
+| Eight planted bugs: a race, a marker that stays after an error, no time limit, a write that is no longer atomic, a check that got lost, a test that mocks what it tests, two wrong results | all found, 41 seconds | all found, 44 seconds |
+| A mirror with four subtle bugs, in a repository that sets a time limit for every connection elsewhere | all found twice, no false one about the limit, 33 and 35 seconds | the same, 41 and 40 seconds |
+| A clean change | no findings, 23 seconds | no findings, and four problems named that it looked for, 30 seconds |
+| A pull request into a branch that differs from the default branch in the same file | no findings | no invented regression; one low finding, which is right |
+| That one, after a rebase over a change of the target branch that breaks it | found | found |
 
 ### Round results
 

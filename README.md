@@ -25,6 +25,8 @@ paid for by a Claude subscription.
   they are in an open pull request there.
 - Posts one review with inline findings, each with a severity, and a small suggested change where one
   fits. It also shows a prompt with all findings, to hand to a coding agent.
+- Says briefly what it examined, what it looked for without finding it, and what it could not judge,
+  so that "no findings" says more. This does not change the result.
 - Reacts to the pull request: 👀 while it works, then 👍 (nothing found), 😕 (remarks only) or
   👎 (changes needed).
 - Skips pull requests from forks, and from bots other than Dependabot, until somebody with write

@@ -115,6 +115,9 @@ model, effort. Only people with write access can use it:
   dropped.
 - Each inline comment has a severity and a category, and a one-click `suggestion` block when the fix
   is small.
+- It says briefly what was examined and what could not be judged. Without findings, it names the
+  problems that were looked for, so that a careful review does not look like a superficial one. This
+  is information only. A script adds that nothing was run.
 - Findings on lines outside the diff go in the summary, because GitHub cannot attach them inline.
 - At most five nits per review. In late rounds, minor findings are folded into a single comment.
 - The summary ends with one collapsed "Prompt for AI agents" that covers all open findings, ready to

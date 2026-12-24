@@ -47,6 +47,9 @@ MOST_FINDINGS = 50
 LONGEST_TITLE = 200
 LONGEST_TEXT = 4000
 LONGEST_PATH = 500
+MOST_CHECKED = 5
+LONGEST_EXAMINED = 600
+LONGEST_CHECKED = 300
 
 
 class InvalidAnswer(Exception):
@@ -84,11 +87,38 @@ class Account:
 
 
 @dataclass(frozen=True)
+class Checked:
+    """What Claude says it examined, looked for without finding it, and could not judge. Information
+    only: nothing decides anything by it.
+    """
+
+    examined: str = ""
+    looked_for: tuple[str, ...] = ()
+    not_judged: tuple[str, ...] = ()
+
+    @classmethod
+    def read(cls, data: Any) -> Checked:
+        """Whatever has the right form. The schema takes anything here, so that this fails no review."""
+        if not isinstance(data, dict):
+            return cls()
+        examined = data.get("examined")
+        return cls(
+            examined.strip()[:LONGEST_EXAMINED] if isinstance(examined, str) else "", _texts(data.get("looked_for")), _texts(data.get("not_judged"))
+        )
+
+
+def _texts(value: Any) -> tuple[str, ...]:
+    items = [item.strip()[:LONGEST_CHECKED] for item in value if isinstance(item, str) and item.strip()] if isinstance(value, list) else []
+    return tuple(items[:MOST_CHECKED])
+
+
+@dataclass(frozen=True)
 class Answer:
     summary: str
     verdict: str
     findings: tuple[Finding, ...]
     earlier: tuple[Account, ...] = ()
+    checked: Checked = Checked()
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -98,7 +128,8 @@ class Answer:
         """The form as_dict wrote, on the other side of a job boundary."""
         try:
             findings = tuple(Finding(**item) for item in data["findings"])
-            return cls(data["summary"], data["verdict"], findings, tuple(Account(**item) for item in data["earlier"]))
+            earlier = tuple(Account(**item) for item in data["earlier"])
+            return cls(data["summary"], data["verdict"], findings, earlier, Checked.read(data.get("checked")))
         except (KeyError, TypeError) as error:
             raise InvalidAnswer(f"unexpected form: {error}") from None
 
@@ -222,4 +253,5 @@ def parse(raw: str, changes: list[Change], since: list[Change] | None = None, kn
         verdict=_choice(data, "verdict", (APPROVE, REQUEST_CHANGES)),
         findings=tuple(findings[:MOST_FINDINGS]),
         earlier=_accounts(data.get("earlier"), known),
+        checked=Checked.read(data.get("checked")),
     )
