@@ -31,7 +31,7 @@ import os
 import secrets
 import sys
 from collections.abc import Callable, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +42,7 @@ from reviewer import (
     contract,
     dependencies,
     diff,
+    exclusions,
     fetcher,
     gate,
     identity,
@@ -58,6 +59,7 @@ from reviewer import (
     staging,
     start,
     threads,
+    verdict,
 )
 from reviewer.bundle import Meta
 from reviewer.contract import Answer, InvalidAnswer
@@ -66,10 +68,11 @@ from reviewer.github import Api, GitHub, GitHubError
 from reviewer.identity import Identity
 from reviewer.ledger import Ledger
 from reviewer.locks import Locked
-from reviewer.settings import Settings
+from reviewer.settings import Scoped, Settings
 from reviewer.start import Plan, Request
 
 FALLBACK_API = "https://api.github.com"
+YAML = ("**/*.yml", "**/*.yaml")
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -213,9 +216,9 @@ def _plan() -> Plan:
     return Plan.read(json.loads(os.environ["PLAN"]))
 
 
-def _measured(git: Git, plan: Plan, since: str) -> tuple[Meta, list[Change]]:
+def _measured(git: Git, plan: Plan, since: str, excluded: Sequence[str]) -> tuple[Meta, list[Change]]:
     limit = _settings().max_changed_lines * (bundle.COMMAND_FACTOR if plan.command else 1)
-    return bundle.measure(git, _identity(plan), _excluded(), limit, since)
+    return bundle.measure(git, _identity(plan), excluded, limit, since)
 
 
 def _identity(plan: Plan) -> Identity:
@@ -224,37 +227,83 @@ def _identity(plan: Plan) -> Identity:
     return plan.identity
 
 
-def _excluded() -> Sequence[str]:
-    return _settings().exclude
-
-
-def _news(git: Git, plan: Plan, since: str) -> list[Change] | None:
+def _news(git: Git, plan: Plan, since: str, excluded: Sequence[str]) -> list[Change] | None:
     """What changed after the last round, or None in a full review."""
-    return diff.read(git, since, _identity(plan).head, _excluded()) if since else None
+    return diff.read(git, since, _identity(plan).head, excluded) if since else None
 
 
 def _url() -> str:
     return f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
 
 
-def _compared(git: Git, before: Identity | None, reviewed: Identity, *, is_update: bool) -> tuple[str | None, bool, bool]:
-    """The last version to compare with, whether something is new, and whether the target branch is.
+@dataclass(frozen=True)
+class Scope:
+    """What this run compares. last is the tree of the last version, or None when there is none to compare
+    with, and gained what the target branch got since then, if that has to be looked at.
 
-    is_update: a bot updates dependencies. Its lock files count under any name.
+    excluded is left out of the pull request, and usual is what the settings leave out. They differ when
+    nothing but files that need no review has changed, and it needs one all the same.
     """
-    last = rounds.last_version(git, _url(), os.environ["GH_TOKEN"], before, reviewed)
-    if last is None or before is None:
-        return None, False, False
+
+    last: str | None
+    has_news: bool
+    gained: tuple[str, str] | None
+    excluded: tuple[str, ...]
+    usual: tuple[str, ...]
+
+    @property
+    def is_unusual(self) -> bool:
+        return self.excluded != self.usual
+
+
+def _compared(git: Git, before: Identity | None, reviewed: Identity, last: str | None, *, is_update: bool, is_command: bool) -> Scope:  # noqa: PLR0913
+    """is_update: a bot updates dependencies. Its lock files count under any name."""
+    known, whole = _settings(), (reviewed.merge_base, reviewed.head)
+    marks = exclusions.Marks(_work() / "attributes.git", known.generated)
+    gained = (before.merge_base, reviewed.merge_base) if last and before else None
+    others = [(last, reviewed.head), gained] if last and gained else []
+    usual = exclusions.of(git, whole, known.exclude, marks, others)
+    excluded = () if exclusions.are_all_approvable(git, whole, known.approvable) else usual
+    nothing = Scope(None, False, None, excluded, usual)
+    if last is None or before is None or gained is None:
+        return nothing
+    is_new = bool(diff.files(git, last, reviewed.head))
+    is_moved = gained[0] != gained[1]
+    if (is_new or is_moved or is_command) and exclusions.is_back(git, (before.merge_base, before.head), whole, excluded, known.exclude, marks):
+        # Nobody has looked at that. What the target branch gained is still worth a look.
+        last = None
     if _basis() is None:
-        has_news = bool(diff.files(git, last, reviewed.head, () if is_update else _excluded()))
+        has_news = last is None or bool(diff.files(git, last, reviewed.head, () if is_update else excluded))
         # Another version in a lock file can break code that nobody touched.
-        return last, has_news or bool(locks.changed(git, last, reviewed.head, _excluded())), False
+        has_news = has_news or bool(last and locks.changed(git, last, reviewed.head, excluded))
+        return replace(nothing, last=last, has_news=has_news)
     # An approval counts only for a look at the new state of the target branch too: that can break the
     # change. And it is given again only when nothing at all is new, not even an excluded file.
-    has_new_base = before.merge_base != reviewed.merge_base
-    if has_new_base and diff.size(git, before.merge_base, reviewed.merge_base, _excluded()) > _settings().max_changed_lines:
-        return None, False, False
-    return last, bool(diff.files(git, last, reviewed.head)), has_new_base
+    if is_moved and diff.size(git, *gained, usual) > known.max_changed_lines:
+        return nothing
+    return replace(nothing, last=last, has_news=is_new, gained=gained if is_moved else None)
+
+
+def _is_exempt(git: Git, plan: Plan, current: Ledger | None, unmerged: Sequence[str]) -> bool:
+    """Whether this change needs no review: the settings want none of these files, and nothing else speaks
+    for one.
+    """
+    known, reviewed = _settings(), _identity(plan)
+    whole = (reviewed.merge_base, reviewed.head)
+    if plan.command or known.problems or unmerged or not exclusions.are_all_approvable(git, whole, known.approvable):
+        return False
+    if current and (current.open or current.is_short or current.is_blind or current.result == verdict.CHANGES):
+        return False
+    # What the target branch gained can break the change. Without approvals, that is never looked at.
+    valid = current.valid(known.basis) if current and _basis() else None
+    if valid and valid.merge_base != reviewed.merge_base:
+        return False
+    if _changes_settings(git, reviewed):
+        return False
+    # Pins are in workflows and actions. Everything else in these files can be of any size.
+    if diff.size(git, *whole, (), YAML) > known.max_changed_lines:
+        return False
+    return dependencies.are_sound(_api(), diff.read(git, *whole, (), YAML))
 
 
 def _fetched(work: Path, reviewed: Identity) -> Git:
@@ -271,9 +320,9 @@ def _write_earlier(data: Path, current: Ledger, found: list[threads.Thread], new
     bundle.write_earlier(data, current, answers, news)
 
 
-def _has_new_pin(git: Git, plan: Plan, since: str) -> bool:
+def _has_new_pin(git: Git, plan: Plan, since: str, excluded: Sequence[str]) -> bool:
     """Whether this round itself brings another version of an action, whoever it comes from."""
-    return bool(dependencies.pins(_news(git, plan, since) or []))
+    return bool(dependencies.pins(_news(git, plan, since, excluded) or []))
 
 
 def _is_private(api: Api) -> bool:
@@ -319,11 +368,11 @@ def _copy_related(work: Path, data: Path, found: related.Found, *, is_public: bo
     return listed, str(config)
 
 
-def _stage(git: Git, reviewed: Identity, data: Path, changes: list[Change], about: dict[str, Any], meta: Meta) -> None:  # noqa: PLR0913, PLR0917
+def _stage(git: Git, reviewed: Identity, data: Path, changes: list[Change], about: dict[str, Any], meta: Meta, excluded: Sequence[str]) -> None:  # noqa: PLR0913, PLR0917
     data.mkdir()
     staged = staging.stage(git, reviewed.head, data / "head")
     # The list goes with the whole diff, also when the review is only about what is new.
-    left_out = bundle.excluded_files(git, reviewed.merge_base, reviewed.head, _excluded())
+    left_out = bundle.excluded_files(git, reviewed.merge_base, reviewed.head, excluded)
     bundle.write(data, staged, changes, replace(meta, excluded=tuple(left_out)), about)
 
 
@@ -331,16 +380,36 @@ def _wrong_settings(git: Git, reviewed: Identity, last: str | None) -> tuple[tup
     """What would be wrong in the settings after the merge, if this pull request changes them, and whether
     they are new since the last version. No exclusion and no limit applies here.
     """
-    old, new = (diff.blob(git, tree, settings.FILE) for tree in (reviewed.merge_base, reviewed.head))
-    is_new = last is not None and diff.blob(git, last, settings.FILE) != new
-    mode, name = new
-    if new == old or not name:
-        return (), is_new
+    is_new = last is not None and any(diff.blob(git, last, name) != diff.blob(git, reviewed.head, name) for name in settings.FILES)
+    wrong = tuple(problem for name in settings.FILES for problem in _mistakes(git, reviewed, name))
+    if not wrong and _changes_settings(git, reviewed):
+        file, attributes = (_plain_file(git, reviewed.head, name) for name in settings.FILES)
+        wrong = (f"{' and '.join(settings.FILES)} are too large together",) if settings.are_too_large(file or b"{}", attributes) else ()
+    return wrong, is_new
+
+
+def _changes_settings(git: Git, reviewed: Identity) -> bool:
+    return any(diff.blob(git, reviewed.merge_base, name) != diff.blob(git, reviewed.head, name) for name in settings.FILES)
+
+
+def _plain_file(git: Git, commit: str, name: str) -> bytes:
+    """Its content, or nothing if it is none that counts."""
+    mode, blob = diff.blob(git, commit, name)
+    is_usable = mode in diff.REGULAR and int(git.run("cat-file", "-s", blob)) <= settings.LARGEST
+    return git.run("cat-file", "blob", blob) if is_usable else b""
+
+
+def _mistakes(git: Git, reviewed: Identity, name: str) -> tuple[str, ...]:
+    old, new = (diff.blob(git, tree, name) for tree in (reviewed.merge_base, reviewed.head))
+    mode, blob = new
+    if new == old or not blob:
+        return ()
     if mode not in diff.REGULAR:
-        return ("it is no regular file",), is_new
-    if int(git.run("cat-file", "-s", name)) > settings.LARGEST:
-        return ("it is too large",), is_new
-    return settings.parse(git.run("cat-file", "blob", name)).problems, is_new
+        # Git itself does not follow such a link either, and GitHub may.
+        return (f"{name}: it is no regular file",)
+    if int(git.run("cat-file", "-s", blob)) > settings.LARGEST:
+        return (f"{name}: it is too large",)
+    return settings.mistakes(name, git.run("cat-file", "blob", blob))
 
 
 def _model(tier: str | None, *, is_full: bool) -> str:
@@ -350,12 +419,18 @@ def _model(tier: str | None, *, is_full: bool) -> str:
     return known.weak_model if chosen == "weak" else known.strong_model
 
 
-def _rules() -> tuple[str, tuple[str, ...]]:
-    rules, problems = bundle.guidance(Path.cwd(), _settings().guidance)
-    print(f"Review rules: {len(rules)} characters")
-    for problem in problems:
+def _rules(git: Git, reviewed: Identity, excluded: Sequence[str]) -> tuple[str, str, tuple[str, ...]]:
+    """The review rules and the instructions for the files this pull request changes, and what is missing."""
+
+    def applying(items: Sequence[Scoped]) -> list[Scoped]:
+        return [item for item in items if not item.paths or diff.files(git, reviewed.merge_base, reviewed.head, excluded, item.paths)]
+
+    rules, problems = bundle.guidance(Path.cwd(), applying(_settings().guidance))
+    extra, more = bundle.instructions(applying(_settings().instructions))
+    print(f"Review rules: {len(rules)} characters, instructions: {len(extra)}")
+    for problem in (*problems, *more):
         print(f"::warning::Review rules: {problem}")
-    return rules, problems
+    return rules, extra, (*problems, *more)
 
 
 def _write_updates(data: Path, report: dependencies.Report, locked: Locked) -> set[str]:
@@ -370,10 +445,10 @@ def _write_updates(data: Path, report: dependencies.Report, locked: Locked) -> s
     return parts
 
 
-def _write_prompt(data: Path, parts: set[str], rules: str, listed: str, *, may_fetch: bool) -> None:
+def _write_prompt(data: Path, parts: set[str], rules: tuple[str, str], listed: str, *, may_fetch: bool) -> None:
     parts |= {name for name, is_wanted in ((bundle.RELATED_PART, listed), (bundle.FETCH_PART, may_fetch)) if is_wanted}
     template = (ROOT / "prompts/review.md").read_text(encoding="utf-8")
-    _long_output("prompt", bundle.prompt(template, data, parts, rules, "\n\n".join(_settings().instructions), related=listed))
+    _long_output("prompt", bundle.prompt(template, data, parts, *rules, related=listed))
 
 
 def _is_gapless(current: Ledger | None, reviewed: Identity) -> bool:
@@ -391,6 +466,26 @@ def _before(current: Ledger | None, reviewed: Identity, known: Settings) -> Iden
     return current.last(reviewed, _basis()) if current and current.basis == known.basis else None
 
 
+def _write_state(work: Path, since: str, current: Ledger | None, locked: Locked, excluded: Sequence[str], *, is_all_new: bool) -> None:  # noqa: PLR0913
+    """For check-answer. Outside the data folder, so Claude cannot read it."""
+    known = [entry.id for entry in current.open] if current else []
+    state = {"since": since, "known": known, "is_all_new": is_all_new, "locked": locked.lines}
+    state["excluded"] = [[isinstance(name, diff.Name), name] for name in excluded]
+    (work / "round.json").write_text(json.dumps(state), encoding="utf-8")
+
+
+def _without_claude(git: Git, reviewed: Identity, meta: Meta, before: Identity | None, last: str | None) -> int:
+    """A round for a change that needs no review, unless exactly this one had its round."""
+    is_same = last is not None and not diff.files(git, last, reviewed.head)
+    if before and is_same and (before.merge_base == reviewed.merge_base or _basis() is None):
+        meta = replace(meta, status=bundle.UNCHANGED, since=before.head)
+    else:
+        meta = replace(meta, excluded=tuple(item.path for item in diff.files(git, reviewed.merge_base, reviewed.head)))
+    print(f"{meta.status}: nothing but files that need no review")
+    _output(status=meta.status, meta=meta.as_dict())
+    return 0
+
+
 def run_bundle() -> int:
     known = _settings()
     plan, work, reviewed = _plan(), _work(), _identity(_plan())
@@ -401,27 +496,29 @@ def run_bundle() -> int:
     before = _before(current, reviewed, known)
     about = bundle.description(api, pr)
     is_update = about["author is a bot"] and bool(dependencies.updates(about["commit messages"], []))
-    last, news, has_new_base = _compared(git, before, reviewed, is_update=is_update)
+    last = rounds.last_version(git, _url(), os.environ["GH_TOKEN"], before, reviewed)
     wrong, has_new_settings = _wrong_settings(git, reviewed, last)
     about_settings: dict[str, Any] = {"problems": known.problems, "wrong_settings": wrong, "basis": known.basis}
 
     repos, is_private = _related(api, about)
-    scope = rounds.scope(plan, current, is_comparable=last is not None, has_news=news or has_new_base or has_new_settings)
-    print(f"Scope: {scope}{', with a new state of the target branch' if has_new_base else ''}, after round {current.round if current else 0}")
+    if _is_exempt(git, plan, current, repos.unmerged):
+        return _without_claude(git, reviewed, Meta(bundle.EXEMPT, 0, 0, **about_settings), before, last)
+    compared = _compared(git, before, reviewed, last, is_update=is_update, is_command=bool(plan.command))
+    last, excluded = compared.last, compared.excluded
+    scope = rounds.scope(plan, current, is_comparable=last is not None, has_news=compared.has_news or bool(compared.gained) or has_new_settings)
+    print(f"Scope: {scope}{', with a new state of the target branch' if compared.gained else ''}, after round {current.round if current else 0}")
     seen = before.head if before else ""
     if scope == rounds.UNCHANGED:
         is_identical = last is not None and not diff.files(git, last, reviewed.head)
         _output(status=bundle.UNCHANGED, meta=Meta(bundle.UNCHANGED, 0, 0, since=seen, is_complete=is_identical, **about_settings).as_dict())
         return 0
     since = last if last and scope == rounds.INCREMENTAL else ""
-    still_open = current.open if current else []
-    has_new_base = has_new_base and bool(since)
-    locked = locks.read(git, since or reviewed.merge_base, reviewed.head, _excluded())
-    # For check-answer. Outside the data folder, so Claude cannot read it.
-    is_all_new = has_new_base or is_update or _has_new_pin(git, plan, since)
-    state = {"since": since, "known": [entry.id for entry in still_open], "is_all_new": is_all_new, "locked": locked.lines}
-    (work / "round.json").write_text(json.dumps(state), encoding="utf-8")
-    meta, changes = _measured(git, plan, since)
+    # A full review sees all of it anyway. These files are the exception, because they come without one.
+    gained = compared.gained if since or compared.is_unusual else None
+    locked = locks.read(git, since or reviewed.merge_base, reviewed.head, excluded)
+    is_all_new = bool(gained) or is_update or _has_new_pin(git, plan, since, excluded)
+    _write_state(work, since, current, locked, excluded, is_all_new=is_all_new)
+    meta, changes = _measured(git, plan, since, excluded)
     if meta.status == bundle.NOTHING and is_update:
         # The release notes are worth a look, also when only lock files change.
         meta = replace(meta, status=bundle.REVIEW)
@@ -430,28 +527,29 @@ def run_bundle() -> int:
         model=_model(plan.options.tier, is_full=not since),
         effort=plan.options.effort or known.effort,
         since=seen if since else "",
+        is_complete=not since or _is_gapless(current, reviewed),
+        has_new_base=bool(gained),
         **about_settings,
     )
-    meta = replace(meta, is_complete=not since or _is_gapless(current, reviewed), has_new_base=has_new_base)
     print(f"{meta.status}: {meta.count} files, {meta.size} changed lines, {len(meta.excluded)} files excluded")
     data, mcp_config = work / "data", ""
     if meta.status == bundle.REVIEW:
         report = dependencies.look_up(api, about["commit messages"], changes)
         print(f"Dependencies: {len(report.updates)} updates, {len(report.pins)} new pins, {len(report.wrong)} of them wrong")
-        rules, unread = _rules()
+        *rules, unread = _rules(git, reviewed, excluded)
         meta = replace(meta, wrong_pins=report.wrong, unknown_pins=report.unknown, unmerged=repos.unmerged, unused=repos.unused, unread_rules=unread)
-        _stage(git, reviewed, data, changes, about, meta)
+        _stage(git, reviewed, data, changes, about, meta, excluded)
         parts = {bundle.INCREMENTAL_PART if since else bundle.FULL_PART, *_write_updates(data, report, locked)}
         if repos.unmerged:
             parts.add(bundle.DEPENDS_PART)
         if current:
-            _write_earlier(data, current, threads.of(api, repo, pr, app), _news(git, plan, since))
+            _write_earlier(data, current, threads.of(api, repo, pr, app), _news(git, plan, since, excluded))
             parts.add(bundle.EARLIER_PART)
-        if before and has_new_base:
-            bundle.write_base(data, diff.read(git, before.merge_base, reviewed.merge_base, _excluded()))
+        if gained:
+            bundle.write_base(data, diff.read(git, *gained, compared.usual))
             parts.add(bundle.BASE_PART)
         listed, mcp_config = _copy_related(work, data, repos, is_public=not is_private)
-        _write_prompt(data, parts, rules, listed, may_fetch=bool(mcp_config))
+        _write_prompt(data, parts, (rules[0], rules[1]), listed, may_fetch=bool(mcp_config))
     _output(status=meta.status, meta=meta.as_dict(), model=meta.model, effort=meta.effort, data_dir=str(data), mcp_config=mcp_config)
     return 0
 
@@ -461,10 +559,11 @@ def run_check_answer() -> int:
     raw = Path(os.environ["ANSWER_FILE"]).read_text(encoding="utf-8")
     git, plan = Git(_work() / "objects.git"), _plan()
     state = json.loads((_work() / "round.json").read_text(encoding="utf-8"))
-    _, changes = _measured(git, plan, state["since"])
+    excluded = [diff.Name(name) if is_name else name for is_name, name in state["excluded"]]
+    _, changes = _measured(git, plan, state["since"], excluded)
     try:
         # With a new state of the target branch or a new dependency, a problem in old code can be new.
-        news = None if state["is_all_new"] else _news(git, plan, state["since"])
+        news = None if state["is_all_new"] else _news(git, plan, state["since"], excluded)
         locked = {(path, side, line) for path, side, line in state["locked"]}
         answer = contract.parse(raw, changes, news, state["known"], locked)
     except InvalidAnswer as error:

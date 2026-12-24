@@ -120,7 +120,7 @@ def _turn_green(api: Api, app: str, pr: int, now: Identity, basis: str, look: Lo
     this check was there. basis is that of the review it stands for.
     """
     code = (now.head, now.base)
-    report(api, app, code, (GREEN, "Reviewed without blocking findings", f"See the review in #{pr}."))
+    report(api, app, code, (GREEN, "No blocking findings", f"See the summary in #{pr}."))
     if is_shared(api, app, *code):
         return
     rules = look()

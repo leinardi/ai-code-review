@@ -34,7 +34,7 @@ from reviewer import bundle, diff, staging
 from reviewer.bundle import Meta
 from reviewer.diff import LEFT, RIGHT, Change, Git
 from reviewer.identity import Identity
-from reviewer.settings import DEFAULT_GUIDANCE
+from reviewer.settings import DEFAULT_GUIDANCE, Scoped
 
 
 class Repo:
@@ -224,10 +224,10 @@ def test_guidance_stays_in_the_workspace(tmp_path: Path) -> None:
     (workspace / "rules.md").write_text("rules", encoding="utf-8")
     (workspace / "link.md").symlink_to(tmp_path / "secret")
     (workspace / "folder").mkdir()
-    assert bundle.guidance(workspace, ["rules.md"]) == ('<rules file="rules.md">\nrules\n</rules>', ())
+    assert bundle.guidance(workspace, [Scoped("rules.md")]) == ('<rules file="rules.md">\nrules\n</rules>', ())
     assert bundle.guidance(workspace, []) == ("", ())
     for name in ("missing.md", "../secret", "link.md", str(tmp_path / "secret"), "folder", "x" * 5000):
-        text, [problem] = bundle.guidance(workspace, [name])
+        text, [problem] = bundle.guidance(workspace, [Scoped(name)])
         assert not text
         assert problem.endswith(": there is no such file on the default branch")
 
@@ -236,15 +236,25 @@ def test_several_guidance_files(tmp_path: Path) -> None:
     (tmp_path / "a.md").write_text("first\n", encoding="utf-8")
     (tmp_path / "AGENTS.md").write_text("second\n", encoding="utf-8")
     (tmp_path / "CLAUDE.md").symlink_to("AGENTS.md")
-    text, problems = bundle.guidance(tmp_path, ["AGENTS.md", "CLAUDE.md", "a.md", "./a.md"])
+    text, problems = bundle.guidance(tmp_path, [Scoped("AGENTS.md"), Scoped("CLAUDE.md"), Scoped("a.md"), Scoped("./a.md")])
     assert text == '<rules file="AGENTS.md">\nsecond\n</rules>\n\n<rules file="a.md">\nfirst\n</rules>'
     assert problems == ()
 
 
+def test_same_guidance_file_for_several_paths(tmp_path: Path) -> None:
+    (tmp_path / "AGENTS.md").write_text("x", encoding="utf-8")
+    (tmp_path / "CLAUDE.md").symlink_to("AGENTS.md")
+    twice = [Scoped("AGENTS.md", ("ui/**", "a")), Scoped("CLAUDE.md", ("server/**", "a"))]
+    assert bundle.guidance(tmp_path, twice)[0] == '<rules file="AGENTS.md" for="ui/**, a, server/**">\nx\n</rules>'
+    # Once without paths, it is for everything.
+    for items in ([*twice, Scoped("AGENTS.md")], [Scoped("AGENTS.md"), *twice]):
+        assert bundle.guidance(tmp_path, items)[0] == '<rules file="AGENTS.md">\nx\n</rules>'
+
+
 def test_missing_guidance_is_fine_only_at_the_default_path(tmp_path: Path) -> None:
     (tmp_path / "a.md").write_text("rules", encoding="utf-8")
-    assert bundle.guidance(tmp_path, [DEFAULT_GUIDANCE]) == ("", ())
-    text, problems = bundle.guidance(tmp_path, [f"./{DEFAULT_GUIDANCE}", "a.md", "AGENT.md"])
+    assert bundle.guidance(tmp_path, [Scoped(DEFAULT_GUIDANCE)]) == ("", ())
+    text, problems = bundle.guidance(tmp_path, [Scoped(f"./{DEFAULT_GUIDANCE}"), Scoped("a.md"), Scoped("AGENT.md")])
     assert "rules" in text
     assert problems == ("AGENT.md: there is no such file on the default branch",)
 
@@ -254,21 +264,21 @@ def test_long_guidance_is_cut_and_said(tmp_path: Path) -> None:
     (tmp_path / "a.md").write_text(f"{line}\n" * 300, encoding="utf-8")
     (tmp_path / "b.md").write_text(f"{line}\n" * 300, encoding="utf-8")
     (tmp_path / "c.md").write_text("y" * 5000, encoding="utf-8")
-    text, (cut, left_out) = bundle.guidance(tmp_path, ["a.md", "b.md", "c.md"])
+    text, (cut, left_out) = bundle.guidance(tmp_path, [Scoped("a.md"), Scoped("b.md"), Scoped("c.md")])
     # Only whole lines, and nothing of a file after a cut.
     assert text.count(line) == 400
     assert set(text.splitlines()) == {line, '<rules file="a.md">', '<rules file="b.md">', "</rules>", ""}
     assert cut.startswith("b.md: only the first 9999 of 29999 characters are used")
     assert left_out.startswith("c.md: left out, because")
     (tmp_path / "a.md").write_text("z" * (bundle.LONGEST_GUIDANCE + 1), encoding="utf-8")
-    text, (cut, left_out) = bundle.guidance(tmp_path, ["a.md", "c.md"])
+    text, (cut, left_out) = bundle.guidance(tmp_path, [Scoped("a.md"), Scoped("c.md")])
     assert text.count("z") == bundle.LONGEST_GUIDANCE
     assert cut.startswith("a.md: only the first 40000 of 40001")
     assert left_out.startswith("c.md: left out")
 
 
 def test_problems_with_guidance_are_bounded(tmp_path: Path) -> None:
-    _, problems = bundle.guidance(tmp_path, [f"{number}{'x' * 5000}" for number in range(300)])
+    _, problems = bundle.guidance(tmp_path, [Scoped(f"{number}{'x' * 5000}") for number in range(300)])
     assert len(problems) == bundle.MOST_PROBLEMS + 1
     assert problems[-1] == "and 295 more"
     assert all(len(problem) < 300 for problem in problems)

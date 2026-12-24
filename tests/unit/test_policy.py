@@ -41,7 +41,7 @@ from reviewer.settings import FILE
 
 BROKEN = json.dumps({"approve": True, "exclud": []})
 # Valid too, but it wants more reviewed.
-STRICTER = json.dumps({"approve": True, "exclude": []})
+STRICTER = json.dumps({"approve": True, "exclude": ["!**/*.lock"]})
 SKIPPED = Meta(bundle.UNCHANGED, 0, 0, basis=BASIS, since=A)
 
 

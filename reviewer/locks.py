@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from reviewer import diff
 from reviewer.diff import LEFT, RIGHT, Change, Git
 
-LOCK = re.compile(r"(?:.*/)?(?:[^/]*\.lock|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|go\.sum)", re.DOTALL)
+LOCK = re.compile(r"(?:.*/)?(?:[^/]*\.lock|\.terraform\.lock\.hcl|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|go\.sum)", re.DOTALL)
 VENDORED = re.compile(r"(?:^|/)(?:node_modules|vendor)/")
 # A line of a diff that was added or removed, as diff.py writes it. Context has a space there.
 LINE = re.compile(r"([RL])(\d+) [+-]")

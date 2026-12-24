@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import codecs
 import hashlib
 import json
 import os
@@ -38,7 +39,7 @@ import subprocess
 import tempfile
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass, fields, replace
+from dataclasses import asdict, dataclass, fields, replace
 from typing import Any
 
 from reviewer import command, related
@@ -46,6 +47,10 @@ from reviewer.github import HTTP_NOT_FOUND, Api, GitHubError
 from reviewer.related import Entry
 
 FILE = ".ai-code-review.yaml"
+# Says which files are generated, in its own way. Only the one in the root counts.
+ATTRIBUTES = ".gitattributes"
+GENERATED = "linguist-generated"
+FILES = (FILE, ATTRIBUTES)
 # May the App approve? BLOCKED: it takes approvals back and gives none, because nobody can say for sure
 # what the settings are.
 ON, OFF, BLOCKED = "on", "off", "blocked"
@@ -57,16 +62,23 @@ MOST_LINES = 1_000_000
 LONGEST_NAME = 200
 LONGEST_KEY = 50
 MOST_PROBLEMS = 10
+# For all that apply to a pull request together, so a single one cannot be longer either.
+LONGEST_INSTRUCTIONS = 10_000
 # For yq, which also reads the file of a pull request.
 SECONDS = 20
 MEMORY = 2 * 1024 * 1024 * 1024
 # Most repositories have no such file, so only another one is missed.
 DEFAULT_GUIDANCE = ".agents/skills/adversarial-review/SKILL.md"
 DEFAULT_EXCLUDE = (
+    "**/*.generated.*",
     "**/*.lock",
+    "**/*.map",
     "**/*.min.css",
     "**/*.min.js",
     "**/*.snap",
+    "**/.terraform.lock.hcl",
+    "**/__generated__/**",
+    "**/dist/**",
     "**/go.sum",
     "**/npm-shrinkwrap.json",
     "**/package-lock.json",
@@ -79,14 +91,34 @@ MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}")
 BOT = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,98}(?:\[bot\])?", re.ASCII)
 
 
+SCOPED = ("guidance", "instructions")
+
+
 class Wrong(ValueError):
     """A value that cannot be used. The text says what it has to be."""
+
+
+@dataclass(frozen=True)
+class Scoped:
+    """A file with review rules, or the text of an instruction. It is only for a change to files that match
+    one of paths, and without any for every change.
+    """
+
+    content: str
+    paths: tuple[str, ...] = ()
+
+    @classmethod
+    def read(cls, data: dict[str, Any]) -> Scoped:
+        return cls(data["content"], tuple(data["paths"]))
 
 
 @dataclass(frozen=True)
 class Settings:
     """What counts for one run. approve is ON, OFF or BLOCKED. problems is what is wrong in the file.
     is_fetched is false when GitHub did not give the file, which says nothing about it.
+
+    exclude has the patterns of the files that are not reviewed, and approvable those of them that need no
+    review at all. generated has the lines of .gitattributes about generated files, which are left out too.
     """
 
     approve: str = OFF
@@ -99,8 +131,10 @@ class Settings:
     full_review: str = "strong"
     incremental_review: str = "strong"
     exclude: tuple[str, ...] = DEFAULT_EXCLUDE
-    guidance: tuple[str, ...] = (DEFAULT_GUIDANCE,)
-    instructions: tuple[str, ...] = ()
+    approvable: tuple[str, ...] = ()
+    generated: tuple[str, ...] = ()
+    guidance: tuple[Scoped, ...] = (Scoped(DEFAULT_GUIDANCE),)
+    instructions: tuple[Scoped, ...] = ()
     related: tuple[Entry, ...] = ()
     allow_private_related: bool = False
     problems: tuple[str, ...] = ()
@@ -109,16 +143,18 @@ class Settings:
     @property
     def basis(self) -> str:
         """Stands for the settings that decide what a review leaves out. A review counts only under the same."""
-        return hashlib.sha256(json.dumps(self.exclude).encode()).hexdigest()[:16]
+        return hashlib.sha256(json.dumps([self.exclude, self.approvable, self.generated]).encode()).hexdigest()[:16]
 
     def as_dict(self) -> dict[str, Any]:
         lists = {field.name: list(value) for field in fields(self) if isinstance(value := getattr(self, field.name), tuple)}
-        return {**self.__dict__, **lists, "related": [entry.as_dict() for entry in self.related]}
+        scoped = {name: [asdict(item) for item in getattr(self, name)] for name in SCOPED}
+        return {**self.__dict__, **lists, **scoped, "related": [entry.as_dict() for entry in self.related]}
 
     @classmethod
     def read(cls, data: dict[str, Any]) -> Settings:
         lists = {name: tuple(value) for name, value in data.items() if isinstance(value, list)}
-        return cls(**{**data, **lists, "related": tuple(related.entries(data["related"])[0])})
+        scoped = {name: tuple(Scoped.read(item) for item in data[name]) for name in SCOPED}
+        return cls(**{**data, **lists, **scoped, "related": tuple(related.entries(data["related"])[0])})
 
 
 class Reader:
@@ -135,21 +171,81 @@ class Reader:
 
 
 def fetch(api: Api) -> Settings:
-    """The settings on the default branch."""
+    """The settings on the default branch, with what it says about generated files."""
     try:
-        found = api.get(f"contents/{FILE}")
+        try:
+            raw = _content(api, FILE)
+            found = Settings() if raw is None else parse(raw)
+        except Wrong as error:
+            found = _unreadable(str(error))
+        return _with_generated(found, api)
+    except GitHubError as error:
+        return Settings(approve=BLOCKED, problems=(f"the file cannot be fetched ({error})",), is_fetched=False)
+
+
+def _content(api: Api, name: str) -> bytes | None:
+    """A file of the default branch, or None if there is none."""
+    try:
+        found = api.get(f"contents/{name}")
     except GitHubError as error:
         if error.status == HTTP_NOT_FOUND:
-            return Settings()
-        return Settings(approve=BLOCKED, problems=(f"the file cannot be fetched ({error})",), is_fetched=False)
+            return None
+        raise
     if not isinstance(found, dict) or found.get("type") != "file":
-        return _unreadable("it is no regular file")
+        raise Wrong("it is no regular file")
     if found["size"] > LARGEST:
-        return _unreadable(_TOO_LARGE)
+        raise Wrong(_TOO_LARGE)
     try:
-        return parse(base64.b64decode(found["content"]))
+        return base64.b64decode(found["content"])
     except (binascii.Error, KeyError, TypeError):
-        return _unreadable("GitHub gave no content for it")
+        raise Wrong("GitHub gave no content for it") from None
+
+
+def _with_generated(known: Settings, api: Api) -> Settings:
+    try:
+        found = replace(known, generated=generated_lines(_content(api, ATTRIBUTES) or b""))
+        if _is_too_large(found):
+            raise Wrong(f"with the settings, {_TOO_LARGE}")
+    except Wrong as error:
+        # Whether the App may approve is known, and what is generated is not.
+        state = OFF if known.approve == OFF else BLOCKED
+        return replace(known, approve=state, problems=(*known.problems, f"{ATTRIBUTES}: {error}"))
+    return found
+
+
+def _is_too_large(known: Settings) -> bool:
+    return len(json.dumps(known.as_dict())) > LARGEST
+
+
+def generated_lines(raw: bytes) -> tuple[str, ...]:
+    """The lines of .gitattributes that decide which files are generated."""
+    lines = [line.strip() for line in raw.removeprefix(codecs.BOM_UTF8).split(b"\n")]
+    mark = GENERATED.encode()
+    # Such an attribute can be set by another one, and then any line can be about it.
+    is_any = any(line.startswith(b"[attr]") and mark in line for line in lines)
+    try:
+        return tuple(line.decode() for line in lines if line and (is_any or mark in line) and not line.startswith(b"#"))
+    except UnicodeDecodeError:
+        raise Wrong(f"a line about {GENERATED} is not UTF-8") from None
+
+
+def are_too_large(file: bytes, attributes: bytes) -> bool:
+    """Whether both of the FILES are fine, and too much together."""
+    try:
+        return _is_too_large(replace(parse(file), generated=generated_lines(attributes)))
+    except Wrong:
+        return False
+
+
+def mistakes(name: str, raw: bytes) -> tuple[str, ...]:
+    """What would be wrong with this version of one of the FILES on the default branch."""
+    if name == FILE:
+        return parse(raw).problems
+    try:
+        generated_lines(raw)
+    except Wrong as error:
+        return (f"{name}: {error}",)
+    return ()
 
 
 _TOO_LARGE = f"it is larger than {LARGEST // 1024} KB"
@@ -179,7 +275,7 @@ def parse(raw: bytes) -> Settings:
     state = OFF if wanted is False or (wanted is None and not problems) else ON if wanted and not problems else BLOCKED
     more = [f"and {len(problems) - MOST_PROBLEMS} more"] if len(problems) > MOST_PROBLEMS else []
     found = replace(Settings(**values), approve=state, problems=(*problems[:MOST_PROBLEMS], *more))
-    return found if len(json.dumps(found.as_dict())) <= LARGEST else _unreadable(f"with its aliases resolved, {_TOO_LARGE}")
+    return _unreadable(f"with its aliases resolved, {_TOO_LARGE}") if _is_too_large(found) else found
 
 
 def from_yaml(raw: bytes) -> Any:
@@ -276,10 +372,52 @@ def _path(value: Any, _: Report) -> str:
     return str(value)
 
 
-def _instruction(value: Any, _: Report) -> str:
-    if not isinstance(value, dict) or set(value) != {"text"} or not related.is_text(value["text"]):
-        raise Wrong("it needs text without control characters, and nothing else")
-    return value["text"].strip()
+def _paths(value: dict[str, Any], report: Report) -> tuple[str, ...]:
+    """With a wrong one, nobody knows what the whole entry is for."""
+    if "paths" not in value:
+        return ()
+    if not (given := _items(value["paths"])):
+        raise Wrong("paths needs at least one")
+    return tuple(_path(item, report) for item in given)
+
+
+def _guidance(value: Any, report: Report) -> Scoped:
+    if not isinstance(value, dict):
+        return Scoped(_path(value, report))
+    if not {"file"} <= set(value) <= {"file", "paths"}:
+        raise Wrong("it needs file, and may have paths")
+    return Scoped(_path(value["file"], report), _paths(value, report))
+
+
+def _instruction(value: Any, report: Report) -> Scoped:
+    if not isinstance(value, dict) or not {"text"} <= set(value) <= {"text", "paths"} or not related.is_text(value["text"]):
+        raise Wrong("it needs text without control characters, and may have paths")
+    if len(value["text"]) > LONGEST_INSTRUCTIONS:
+        raise Wrong(f"its text is longer than {LONGEST_INSTRUCTIONS} characters")
+    return Scoped(value["text"].strip(), _paths(value, report))
+
+
+def _exclude(value: Any, report: Report) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The patterns, together with the defaults, and those of them that need no review."""
+    given: dict[str, bool] = {}
+    removed = set()
+    for number, item in enumerate(_items(value), 1):
+        try:
+            if isinstance(item, str) and item.startswith("!"):
+                if item[1:] not in DEFAULT_EXCLUDE:
+                    raise Wrong("after the ! comes one of the defaults, exactly as it is there")
+                removed.add(item[1:])
+                continue
+            if isinstance(item, dict) and not {"path"} <= set(item) <= {"path", "approve"}:
+                raise Wrong("it needs path, and may have approve")
+            path, is_approvable = (item["path"], _flag(item.get("approve", False), report)) if isinstance(item, dict) else (item, False)
+            if _path(path, report) in given:
+                raise Wrong("this pattern is there twice")
+            given[path] = is_approvable
+        except Wrong as error:
+            report(f"entry {number}: {error}")
+    kept = [pattern for pattern in DEFAULT_EXCLUDE if pattern not in removed and pattern not in given]
+    return (*kept, *given), tuple(pattern for pattern, is_approvable in given.items() if is_approvable)
 
 
 def _items(value: Any) -> list[Any]:
@@ -316,8 +454,8 @@ KEYS: dict[str, dict[str, tuple[str, Read]]] = {
     "": {
         "approve": ("approve", _flag),
         "allowed-bots": ("allowed_bots", _list(_named(BOT, "the login of a bot"))),
-        "exclude": ("exclude", _list(_path)),
-        "guidance": ("guidance", _list(_path)),
+        "exclude": ("exclude", _exclude),
+        "guidance": ("guidance", _list(_guidance)),
         "instructions": ("instructions", _list(_instruction)),
         "related": ("related", _related),
         "allow-private-related": ("allow_private_related", _flag),
@@ -356,6 +494,8 @@ def _values(data: dict[str, Any], problems: list[str]) -> dict[str, Any]:
             except Wrong as error:
                 problems.append(f"{where}: {error}")
             problems += [f"{where}, {text}" for text in entries]
+    if "exclude" in found:
+        found["exclude"], found["approvable"] = found["exclude"]
     return found
 
 

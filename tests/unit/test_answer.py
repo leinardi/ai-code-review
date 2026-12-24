@@ -39,6 +39,7 @@ from reviewer.contract import CATEGORIES, SEVERITIES, Answer, Checked, InvalidAn
 from reviewer.diff import Change
 from reviewer.identity import Identity
 from reviewer.session import limit_resets
+from reviewer.settings import Scoped
 
 CHANGE = Change("src/a.py", "modified", right={2: 1, 3: 1, 4: 1, 20: 2}, left={3: 1})
 TEXTS = {"description": "Adds sums.", "differs": "", "summary": "Fine."}
@@ -388,7 +389,7 @@ def test_unread_rules_are_a_warning_and_change_nothing() -> None:
 
 
 def test_review_with_many_unread_rules_can_be_posted(tmp_path: Path) -> None:
-    _, problems = bundle.guidance(tmp_path, [f"{number}{'x' * 5000}" for number in range(300)])
+    _, problems = bundle.guidance(tmp_path, [Scoped(f"{number}{'x' * 5000}") for number in range(300)])
     body, _ = fitted(answer(), replace(META, unread_rules=problems))
     assert len(body) <= summary.LONGEST
     assert "and 295 more" in body

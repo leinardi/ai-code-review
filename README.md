@@ -116,7 +116,8 @@ What to expect:
 - The check is green only after a finished review without blocking findings, and after the approval
   where one is given. A failed review or a change over the size limit leaves it red until a
   `/review` succeeds. With nothing but excluded files there is nothing to review, so it stays red, and
-  only a person who may bypass the rules can merge. A bot's update in a lock file alone is reviewed
+  only a person who may bypass the rules can merge, unless [the settings](#files-that-are-not-reviewed)
+  want no review of them. A bot's update in a lock file alone is reviewed
   by its release notes, so it does not end like that.
 - It can be green without an approval, when the App may not give one. It then still says that the
   commit was reviewed, but without the up-to-date rule that commit may lack the newest code of the
@@ -231,17 +232,23 @@ is told not to quote it, but a pull request can try to talk it into that.
 
 The settings are in one file, `.ai-code-review.yaml` in the root of the default branch. The file and
 everything in it are optional. [examples/ai-code-review.yaml](examples/ai-code-review.yaml) shows all
-of it with the defaults:
+of it with the defaults. A file that changes some of them looks like this:
 
 ```yaml
 approve: true
 review:
   effort: high
 exclude:
-  - "**/*.lock"
-  - art/prototype/**
+  - web/src/api/types.gen.ts
+  - path: art/prototype/**
+    approve: true
 guidance:
   - AGENTS.md
+  - file: docs/ui-guidelines.md
+    paths: ["src/ui/**"]
+instructions:
+  - text: Report only tests that cannot fail.
+    paths: ["tests/**"]
 ```
 
 | Setting | Default | Meaning |
@@ -255,15 +262,49 @@ guidance:
 | `models.weak` | `sonnet` | the model that `weak` stands for |
 | `models.full` | `strong` | which of the two reviews a whole pull request |
 | `models.incremental` | `strong` | which of the two reviews what is new since the last round; `weak` uses less of the plan |
-| `exclude` | lock files, minified and vendored files | changed files that are not reviewed, as glob patterns; the summary lists them |
+| `exclude` | [see below](#files-that-are-not-reviewed) | changed files that are not reviewed, as glob patterns; added to the defaults |
 | `guidance` | `.agents/skills/adversarial-review/SKILL.md` | the files with the repository's [review rules](#review-rules) |
-| `instructions` |  | more instructions for the reviewer, each one as `text` |
+| `instructions` |  | more instructions for the reviewer, each one as `text` and up to 10,000 characters |
 | `related` |  | the [related repositories](#related-repositories) |
 | `allow-private-related` | `false` | let the reviews of a public repository read private related ones |
 
-A list replaces its default. Put a pattern that begins with an asterisk in quotes, because YAML gives
-it another meaning. With the first line of the example, an editor that knows JSON schemas completes
-and checks the file.
+A list replaces its default, except for `exclude`. Put a pattern that begins with an asterisk or an
+exclamation mark in quotes, because YAML gives it another meaning. With the first line of the example,
+an editor that knows JSON schemas completes and checks the file.
+
+An entry of `guidance` or `instructions` with `paths` is only for pull requests that change a file
+matching one of them, and that is not excluded.
+
+#### Files that are not reviewed
+
+Left out by default are `**/*.generated.*`, `**/*.lock`, `**/*.map`, `**/*.min.css`, `**/*.min.js`,
+`**/*.snap`, `**/.terraform.lock.hcl`, `**/__generated__/**`, `**/dist/**`, `**/go.sum`,
+`**/npm-shrinkwrap.json`, `**/package-lock.json`, `**/pnpm-lock.yaml`, `**/node_modules/**`,
+`**/vendor/**`. Entries of `exclude` are added to them, and a default after an exclamation mark,
+such as `"!**/*.snap"`, is taken away. Only a whole default can be.
+A pattern without a wildcard is one file, and a folder needs `/**`.
+
+Files that `.gitattributes` marks as `linguist-generated` are left out too. Only the file in the root
+of the default branch counts, so a pull request cannot hide its own files. Up to 1,000 of them are
+left out of one pull request, and the others are reviewed. The limits and rules for mistakes are those
+of the settings.
+
+The summary lists what was left out. A pull request with nothing else gets "Nothing to review", which
+is no approval. For files that nobody has to look at, such as a design prototype, write the entry with
+`path` and `approve: true`. A pull request in which every file matches such an entry is then approved
+without Claude, under the same conditions as any other [approval](#approvals). Claude still reviews
+it, with these files, when
+
+- a pinned action in them is wrong or cannot be compared with its version,
+- approvals are on, and the target branch has changed since the last round,
+- a finding is open, or it depends on a pull request that is not merged,
+- somebody comments `/review`, or
+- it changes the settings, or the settings have a mistake.
+
+Such a review has the usual size limit. So a large pull request of this kind is best merged before the
+target branch changes, or updated by a new pull request.
+
+#### When a change to the settings counts
 
 **The file of a pull request never counts for its own review.** Settings are read from the default
 branch, and a change to them counts from the next run on:
@@ -272,10 +313,12 @@ branch, and a change to them counts from the next run on:
   there. A pull request into the default branch has to be updated before the merge anyway, which
   starts one. One into another branch, such as a release branch, does not: comment `/review` there if
   the new settings matter.
-- After a change to `exclude`, the next review of an open pull request is a full one, because
-  something can count now that was left out before.
+- After a change to `exclude` or to the marks in `.gitattributes`, the next review of an open pull
+  request is a full one, because something can count now that was left out before.
 
-**A mistake in the file** is never ignored quietly. What is wrong is not used, and the summary names
+#### Mistakes in the settings
+
+A mistake in the file is never ignored quietly. What is wrong is not used, and the summary names
 it. Unless the file clearly says `approve: false`, nothing is approved and the check is red until the
 file is repaired. The repair has to be merged with a bypass then, because its own settings do not
 count for it. So it is better to catch a mistake before the merge:
