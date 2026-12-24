@@ -37,6 +37,8 @@ MOST_NITS = 5
 MOST_LISTED = 20
 LONGEST_PATH = 300
 OFF = "approvals are switched off"
+LGTM = "LGTM ✅"
+LGTM_AGAIN = f"{LGTM} Nothing new since the last review."
 # In a later round these go into the summary, so that they start no new conversations.
 MINOR = ("low", "nit")
 SKETCH = "This shows the idea and cannot be applied with one click:"
@@ -106,9 +108,16 @@ def _code(sketch: str | None, code: str | None) -> list[str]:
     return [text.block(code)] if code else []
 
 
-def review_text(url: str) -> str:
-    """A review has nothing of its own to say. The summary does."""
-    return f"The [summary]({url}) has the details."
+def approval_text(url: str, result: str) -> str:
+    """The one line of an approval. GitHub shows an empty row for a review without a text."""
+    return LGTM if result == verdict.CLEAN else f"{LGTM} with remarks, see the [summary]({url})."
+
+
+def review_text(url: str, new: int) -> str:
+    """The one line of any other review. new is the number of findings that come with it."""
+    if not new:
+        return f"The [summary]({url}) has the details."
+    return f"{new} new finding{'' if new == 1 else 's'}, see also the [summary]({url})."
 
 
 def _head(now: Ledger) -> str:

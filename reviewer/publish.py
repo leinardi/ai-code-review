@@ -310,7 +310,7 @@ def _approve_again(context: Context, current: Ledger, place: int) -> None:
         return
     if approval.is_approved(context.api, context.repo, context.pr, context.app, now) or _remark(context, pull):
         return
-    body = notes.hide(_data(REUSED, 0, now) | {"summary": place})
+    body = f"{render.LGTM_AGAIN}\n\n{notes.hide(_data(REUSED, 0, now) | {'summary': place})}"
     posted = context.api.post(f"pulls/{context.pr}/reviews", {"commit_id": now.head, "event": APPROVE, "body": body, "comments": []})
     _withdraw_if_changed(context, posted["id"], now)
 
@@ -472,10 +472,10 @@ def _review(context: Context, result: Result, known: Ledger, event: str, place: 
     data |= {name: True for name, is_set in marks if is_set}
     comments = render.comments(result.answer, result.meta)
     for inline in (comments, []) if comments else ([],):
-        # GitHub shows hidden data alone as no text at all, which is enough above conversations and for an approval.
-        visible = "" if inline or event == APPROVE else f"{render.review_text(place['html_url'])}\n\n"
+        url = place["html_url"]
+        visible = render.approval_text(url, known.result) if event == APPROVE else render.review_text(url, len(inline))
         # Without commit_id GitHub attaches a review to the newest commit.
-        review = {"commit_id": result.reviewed.head, "event": event, "body": f"{visible}{notes.hide(data)}", "comments": inline}
+        review = {"commit_id": result.reviewed.head, "event": event, "body": f"{visible}\n\n{notes.hide(data)}", "comments": inline}
         try:
             posted: dict[str, Any] = context.api.post(f"pulls/{context.pr}/reviews", review)
         except GitHubError as error:

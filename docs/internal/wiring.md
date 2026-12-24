@@ -82,9 +82,8 @@ or a run that repairs an older one can draw it again without Claude's answer.
 
 - **A review** is posted for new findings on the diff, for an approval, for a request for changes when
   none is in force, and for a round that overflows or loses blockers. Otherwise only the summary
-  changes. Above conversations and for an approval it has only hidden data, and GitHub then shows no
-  empty box. Any other review has one line with a link to the summary, because a request for changes
-  without any text would leave the reader alone.
+  changes. Its text is one line, such as "LGTM ✅" or "2 new findings" with a link to the summary:
+  without one, GitHub shows an empty row to whoever is signed in.
 - **Old verdicts** do not wait for a review: when a round can give no formal verdict, the App's older
   ones are dismissed before the summary is written. With lost blockers, a request for changes stays.
 - **Which comment it is:** the App's own one that nobody edited. Otherwise the ID in the newest

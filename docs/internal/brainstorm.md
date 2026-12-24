@@ -120,8 +120,8 @@ finding that was fixed then appeared in three places. The owner chose this form 
 - The paragraph on what the pull request does is always there, because the official description can
   be missing or wrong.
 - A GitHub review is posted for new findings on the diff, for an approval, and for a request for
-  changes when none is in force. A push that only fixes things is silent. The review has no text, or
-  one line with a link to the summary when it neither has conversations nor approves.
+  changes when none is in force. A push that only fixes things is silent. Its text is
+  one line, such as "LGTM ✅".
 - An approval of older code is dismissed when new code arrives.
 - "Not reviewed" and similar notices are part of the summary, above what the last review said.
 - The answer to a `/review` is folded away once it is served.

@@ -96,17 +96,18 @@ def event(fake: FakeGitHub, action: str, number: int = 7, **more: Any) -> int:
 
 
 @pytest.mark.parametrize(
-    ("answer", "state", "conclusion"),
+    ("answer", "state", "conclusion", "line"),
     [
-        (CLEAN, "APPROVED", checks.GREEN),
-        (replace(CLEAN, findings=(replace(BUG, severity="nit"),)), "APPROVED", checks.GREEN),
-        (WRONG, "CHANGES_REQUESTED", checks.RED),
+        (CLEAN, "APPROVED", checks.GREEN, "LGTM ✅\n"),
+        (replace(CLEAN, findings=(replace(BUG, severity="nit"),)), "APPROVED", checks.GREEN, "LGTM ✅ with remarks, see the [summary]("),
+        (WRONG, "CHANGES_REQUESTED", checks.RED, "1 new finding, see also the [summary]("),
     ],
 )
-def test_verdict_is_formal(answer: Answer, state: str, conclusion: str) -> None:
+def test_verdict_is_formal(answer: Answer, state: str, conclusion: str, line: str) -> None:
     fake = github()
     review(fake, answer)
     assert states(fake) == [state]
+    assert fake.reviews[0]["body"].startswith(line)
     assert check(fake) == conclusion
     assert "neither an approval" not in fake.summary
 
@@ -329,6 +330,7 @@ def test_amended_message_keeps_the_verdict_without_a_review() -> None:
     assert fake.reviews[1]["commit"] == B
     assert check(fake, B) == checks.GREEN
     assert begin(fake).status == start.SKIP
+    assert fake.reviews[-1]["body"].startswith("LGTM ✅ Nothing new since the last review.\n")
 
 
 def test_amended_message_does_not_approve_what_has_open_findings() -> None:
