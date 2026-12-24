@@ -204,6 +204,13 @@ def test_only_listed_repositories_count() -> None:
     assert "write it as owner/name" in unused
 
 
+def test_same_pull_request_written_in_two_ways_is_one() -> None:
+    fake = github(**{"/repos/o/eager/pulls/3": pull(), "/repos/o/eager/pulls/3/files": []})
+    found = look_up(fake, LISTED, ("eager", 3), ("o/eager", 3))
+    [repo] = found.repos
+    assert (repo.missing, found.unmerged, found.unused) == ((), ("eager#3",), ())
+
+
 def test_only_the_first_pull_requests_are_used() -> None:
     numbers = range(1, related.MOST_WANTED + 2)
     fake = github(**{f"/repos/o/eager/pulls/{number}": pull("closed", merged=True) for number in numbers})
@@ -253,8 +260,12 @@ def test_copy_has_a_time_limit(origin: Source, monkeypatch: pytest.MonkeyPatch, 
     with pytest.raises(subprocess.TimeoutExpired):
         related.copy(origin, tmp_path / "work", tmp_path)
     monkeypatch.setattr(related, "SECONDS_ALL", -1)
-    repo = related.Repo(origin, "x", is_eager=True, is_private=False)
-    assert related.copy_all((repo,), tmp_path / "work", tmp_path) == {origin.name: related.ON_DEMAND}
+    repo = related.Repo(origin, "x", is_eager=True, is_private=False, pull=3, changes=("added: a.py",))
+    states = related.copy_all((repo,), tmp_path / "work", tmp_path)
+    assert states == {origin.name: related.ON_DEMAND}
+    # What the prompt names is there, also without the copy.
+    assert (tmp_path / repo.listing).read_text(encoding="utf-8") == "added: a.py\n"
+    assert f"`{repo.listing}` lists the files" in related.text(related.Found((repo,)), states, "tool", tmp_path, is_public=True)
 
 
 def ask(server: fetcher.Server, name: Any) -> tuple[bool, str]:

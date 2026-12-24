@@ -227,6 +227,9 @@ def look_up(access: list[Access], listed: list[Entry], wanted: Wanted, server: s
             repo = known[key]
             if repo is None:
                 raise ValueError("its repository cannot be read here")
+            if number in (repo.pull, *repo.missing):
+                # The same one, written in another way.
+                continue
             known[key] = _with_pull(apis[repo.source.token], repo, number)
         except ValueError as error:
             unused.append(f"{name}#{number}: {error}")
@@ -324,20 +327,29 @@ def copy_all(repos: tuple[Repo, ...], work: Path, data: Path) -> dict[str, str]:
     states = {}
     for repo in repos:
         name = repo.source.name
+        _write_changes(repo, data)
         # What there is no time for now can still be fetched when it is needed.
         if not repo.is_eager or time.monotonic() > end:
             states[name] = ON_DEMAND
             continue
         try:
             copy(repo.source, work, data)
-            if repo.changes:
-                path = data / repo.listing
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text("\n".join(repo.changes) + "\n", encoding="utf-8")
             states[name] = EAGER
         except ERRORS as error:
             _warn(f"a copy failed ({type(error).__name__})")
     return states
+
+
+def _write_changes(repo: Repo, data: Path) -> None:
+    """Lists the files its pull request changes, also when the copy itself comes later."""
+    if not repo.changes:
+        return
+    path = data / repo.listing
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(repo.changes) + "\n", encoding="utf-8")
+    except OSError as error:
+        _warn(f"a list of changes failed ({type(error).__name__})")
 
 
 def text(found: Found, states: dict[str, str], tool: str, data: Path, *, is_public: bool) -> str:
@@ -347,7 +359,7 @@ def text(found: Found, states: dict[str, str], tool: str, data: Path, *, is_publ
         state = states.get(repo.source.name)
         where = {EAGER: f"in `{repo.source.folder}/`", ON_DEMAND: f"not there yet, `{tool}` gets it"}.get(state or "", "could not be fetched")
         pull = f" With its pull request #{repo.pull}, which is not merged and which this change depends on." if repo.pull and state else ""
-        if pull and repo.changes:
+        if pull and (data / repo.listing).exists():
             pull += f" `{repo.listing}` lists the files it changes."
         if pull and repo.missing:
             pull += f" It also depends on {', '.join(f'#{number}' for number in repo.missing)} there, which the copy may not have."
