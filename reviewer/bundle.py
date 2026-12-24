@@ -32,16 +32,18 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from reviewer import diff
 from reviewer.contract import WITHDRAWN
 from reviewer.diff import Change, Git
 from reviewer.github import Api
 from reviewer.identity import Identity
-from reviewer.ledger import Ledger
 from reviewer.locks import Locked
 from reviewer.staging import Staged
+
+if TYPE_CHECKING:
+    from reviewer.ledger import Ledger
 
 REVIEW = "review"
 TOO_LARGE = "too-large"
@@ -145,10 +147,12 @@ def write(data: Path, staged: Staged, changes: list[Change], meta: Meta, about: 
 
 def write_earlier(data: Path, current: Ledger, replies: dict[str, list[dict[str, str]]], since: list[Change] | None) -> None:
     """Adds the findings of the earlier rounds, and what is new since the last one."""
-    names = ("id", "severity", "category", "path", "line", "title", "body")
-    still_open = [{**{name: getattr(entry, name) for name in names}, "replies": replies.get(entry.id, [])} for entry in current.open]
+    names = ("id", "severity", "category", "path", "line", "title")
+    still_open = [
+        {**{name: getattr(entry, name) for name in names}, "body": entry.text, "replies": replies.get(entry.id, [])} for entry in current.open
+    ]
     withdrawn = [{"path": entry.path, "title": entry.title, "why": entry.note} for entry in current.entries if entry.status == WITHDRAWN]
-    text = json.dumps({"open": still_open, "withdrawn": withdrawn}, indent=1, ensure_ascii=False)
+    text = json.dumps({"description": current.report.description, "open": still_open, "withdrawn": withdrawn}, indent=1, ensure_ascii=False)
     (data / "earlier.json").write_text(text, encoding="utf-8")
     if since is not None:
         _write_diff(data / "since", since)

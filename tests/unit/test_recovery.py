@@ -1,0 +1,619 @@
+# MIT License
+#
+# Copyright (c) 2026 Roberto Leinardi
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+#
+"""Runs that end too early, records that do not fit, and summaries that people change.
+
+Everything goes through the entry points, with the environment that the actions set.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from fakes import APP, APP_ID, OWNER, REPO, FakeGitHub, pull
+from reviewer import approval, bundle, checks, cli, ledger, notes, records, render, rounds, start, summary, verdict
+from reviewer.bundle import Meta
+from reviewer.command import Options
+from reviewer.contract import Account, Answer, Finding
+from reviewer.identity import Identity
+from reviewer.ledger import Ledger
+from reviewer.start import Request
+
+A, B, C, D = "a" * 40, "b" * 40, "c" * 40, "d" * 40
+NAME = "ai-code-review (main)"
+META = Meta(bundle.REVIEW, 10, 100, 2, (), "opus", "medium")
+BUG = Finding("a.py", 3, 0, "RIGHT", "high", "correctness", "Bug", "It fails.", "Data is lost.", "Do not fail.", None, is_inline=True)
+CLEAN = Answer("Fine.", "approve", ())
+WRONG = Answer("One.", "request_changes", (BUG,))
+# Its hidden form is six times as long.
+LONG = "é" * 200
+# Not on the diff, so that they start no conversation.
+SMALL = tuple(replace(BUG, title=LONG, severity="low", is_inline=False) for _ in range(49))
+CLOSED = replace(CLEAN, earlier=(Account("r1.1", "fixed", "Gone."),))
+
+
+class Ended(Exception):
+    """The runner is gone."""
+
+
+class Runs:
+    """The jobs of one pull request, with approvals on."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, root: Path) -> None:
+        self.monkeypatch = monkeypatch
+        self.output = root / "output"
+        self.github = FakeGitHub(pull())
+        self.protect()
+        monkeypatch.setattr(cli, "_api", lambda: self.github)
+        for name, value in {"GITHUB_REPOSITORY": REPO, "APP_SLUG": APP, "GITHUB_OUTPUT": str(self.output), "RUN_URL": "https://run.test"}.items():
+            monkeypatch.setenv(name, value)
+
+    def protect(self, *, is_safe: bool = True) -> None:
+        check = {"context": NAME, "integration_id": APP_ID}
+        needed = {"strict_required_status_checks_policy": True, "required_status_checks": [check]}
+        rules = [{"type": "pull_request", "parameters": {"dismiss_stale_reviews_on_push": is_safe}}]
+        self.github.rules = {"main": [*rules, {"type": "required_status_checks", "parameters": needed}]}
+
+    def push(self, head: str, **changes: Any) -> None:
+        self.github.pulls[7] = pull(head=head, **changes)
+
+    def ask(self, number: int) -> int:
+        records.write(self.github, 7, self.notes, records.Command(number, Options(), None))
+        return number
+
+    @property
+    def notes(self) -> list[notes.Note]:
+        return notes.load(self.github, REPO, 7, APP)
+
+    def plan(self, command: int = 0) -> start.Plan:
+        return start.plan(self.github, REPO, APP, self.request(command), approve=True)
+
+    @staticmethod
+    def request(command: int) -> Request:
+        return Request("command" if command else "auto", "created" if command else "synchronize", 7, command, "")
+
+    def publish(self, answer: Answer | None, *, command: int = 0, result: str = "success", meta: Meta = META) -> int:
+        """The publish job. Without an answer, it belongs to a run that had nothing to review, or failed."""
+        plan = self.plan(command)
+        assert answer is None or plan.status == start.RUN
+        values = {
+            "REQUEST": json.dumps(self.request(command).__dict__),
+            "REVIEW_RESULT": result,
+            "PLAN": json.dumps(plan.as_dict()),
+            "META": json.dumps(meta.as_dict()),
+            "ANSWER": json.dumps(answer.as_dict()) if answer else "",
+            "LIMIT_RESETS": "",
+            "APPROVE": "true",
+        }
+        for name, value in values.items():
+            self.monkeypatch.setenv(name, value)
+        return cli.run_publish()
+
+    def reconcile(self) -> None:
+        for name, value in {"PR": "7", "MAY_REVIEW": "false", "APPROVE": "true"}.items():
+            self.monkeypatch.setenv(name, value)
+        assert cli.run_reconcile() == 0
+
+    def publish_until(self, is_end: Callable[[str], bool], answer: Answer, *, command: int = 0) -> None:
+        """A publish job whose runner ends right after a call that changes something."""
+
+        def look(path: str) -> None:
+            if is_end(path):
+                raise Ended
+
+        self.github.on_write = look
+        with pytest.raises(Ended):
+            self.publish(answer, command=command)
+        self.github.on_write = lambda path: None
+
+    @property
+    def record(self) -> Ledger:
+        found = ledger.read(self.notes)
+        assert found is not None
+        return found
+
+    @property
+    def states(self) -> list[str]:
+        return [item["state"] for item in self.github.reviews]
+
+    @property
+    def check(self) -> str:
+        head = self.github.pulls[7]["head"]["sha"]
+        name = approval.check_name(self.github.pulls[7]["base"]["ref"])
+        return next((run["conclusion"] for run in self.github.checks if run["head_sha"] == head and run["name"] == name), "")
+
+    def edit_summary(self, text: str | None = None) -> None:
+        note = next(note for note in self.github.comments if '"kind": "ledger"' in note["body"])
+        note["editor"] = self.github.actor(OWNER, "User")
+        note["body"] = note["body"] if text is None else text
+
+    def delete_summary(self) -> None:
+        self.github.comments = [note for note in self.github.comments if '"kind": "ledger"' not in note["body"]]
+
+
+@pytest.fixture
+def runs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Runs:
+    return Runs(monkeypatch, tmp_path)
+
+
+def is_summary(path: str) -> bool:
+    return path.startswith("issues/") and "comments" in path
+
+
+def is_review(path: str) -> bool:
+    return path.endswith("/reviews")
+
+
+# Interruptions.
+
+
+def test_run_that_ends_before_the_review_never_happened(runs: Runs) -> None:
+    runs.publish(WRONG)
+    runs.push(B)
+    runs.publish_until(is_summary, replace(CLOSED, findings=(replace(BUG, title="New"),)))
+    [entry] = runs.record.open
+    assert (entry.id, entry.is_blocking, entry.note, entry.text) == (
+        "r1.1",
+        True,
+        "",
+        "It fails.\n\nWhy it matters: Data is lost.\n\nFix: Do not fail.",
+    )
+    assert (runs.record.round, runs.record.reviewed.head, runs.record.result) == (1, A, verdict.CHANGES)
+    # The same version is reviewed again, and gets the same number.
+    assert runs.plan().status == start.RUN
+    runs.publish(CLOSED)
+    assert (runs.record.round, runs.record.open, runs.check) == (2, [], checks.GREEN)
+
+
+def test_first_run_that_ends_before_the_review_leaves_one_summary(runs: Runs) -> None:
+    runs.publish_until(is_summary, WRONG)
+    assert ledger.read(runs.notes) is None
+    assert runs.plan().status == start.RUN
+    runs.publish(WRONG)
+    assert (len(runs.github.comments), len(runs.github.reviews), runs.record.round) == (1, 1, 1)
+
+
+def test_run_that_ends_after_the_review_is_finished_without_its_answer(runs: Runs) -> None:
+    command = runs.ask(50)
+    runs.publish_until(is_review, WRONG, command=command)
+    assert "https://github.test/thread-1" not in runs.github.summary
+    assert runs.plan().status == start.SKIP
+    assert runs.publish(None) == 0
+    assert (runs.record.is_pending, [entry.id for entry in runs.record.open]) == (False, ["r1.1"])
+    assert "[Bug](https://github.test/thread-1)" in runs.github.summary
+    assert (runs.states, runs.check) == (["CHANGES_REQUESTED"], checks.RED)
+    assert not records.of(runs.notes)[0].is_open
+
+
+def test_cancelled_run_finishes_the_round_and_leaves_a_command_open(runs: Runs) -> None:
+    runs.publish_until(is_review, CLEAN)
+    command = runs.ask(50)
+    assert runs.check == checks.RED
+    assert runs.publish(None, command=command, result="cancelled") == 0
+    assert (runs.record.is_pending, runs.check) == (False, checks.GREEN)
+    assert records.of(runs.notes)[0].is_open
+
+
+def test_cancelled_run_with_nothing_left_behind_changes_nothing(runs: Runs) -> None:
+    runs.publish(None, result="cancelled")
+    assert runs.github.comments == runs.github.checks == []
+
+
+# An approval can be outdated by the time the round is finished.
+
+
+@pytest.mark.parametrize("how", ["skipped", "cancelled", "reconcile"])
+@pytest.mark.parametrize("change", ["merge base", "base", "head"])
+def test_recovery_looks_at_the_approval_again(runs: Runs, how: str, change: str) -> None:
+    runs.publish_until(is_review, CLEAN)
+    assert runs.states == ["APPROVED"]
+    if change == "merge base":
+        runs.github.merge_bases[("main", A)] = "n" * 40
+    else:
+        runs.push(B) if change == "head" else runs.push(A, base="dev")
+    if how == "reconcile":
+        runs.reconcile()
+    else:
+        runs.publish(None, result="cancelled" if how == "cancelled" else "failure")
+    assert runs.states == ["DISMISSED"]
+    assert runs.check == checks.RED
+    assert (runs.record.is_pending, runs.record.reviewed.head) == (False, A)
+
+
+def test_approval_that_cannot_be_dismissed_keeps_the_round_pending(runs: Runs, monkeypatch: pytest.MonkeyPatch) -> None:
+    runs.publish_until(is_review, CLEAN)
+    runs.github.merge_bases[("main", A)] = "n" * 40
+
+    def fail(*_: Any) -> None:
+        raise Ended
+
+    monkeypatch.setattr(runs.github, "put", fail)
+    for _ in range(2):
+        with pytest.raises(Ended):
+            runs.publish(None, result="cancelled")
+        assert (runs.record.is_pending, runs.check) == (True, checks.RED)
+
+
+def test_approval_of_unchanged_code_is_looked_at_again(runs: Runs) -> None:
+    runs.publish(CLEAN)
+    runs.push(B)
+    runs.github.reviews[0]["state"] = "DISMISSED"
+    runs.github.on_write = lambda path: (_ for _ in ()).throw(Ended()) if is_review(path) else None
+    with pytest.raises(Ended):
+        runs.publish(None, meta=Meta(bundle.UNCHANGED, 0, 0, since=A))
+    runs.github.on_write = lambda path: None
+    assert runs.states == ["DISMISSED", "APPROVED"]
+    runs.github.merge_bases[("main", B)] = "n" * 40
+    runs.reconcile()
+    assert (runs.states, runs.check) == (["DISMISSED", "DISMISSED"], checks.RED)
+
+
+# When a review is posted.
+
+
+def test_quiet_rounds_post_no_review(runs: Runs) -> None:
+    runs.publish(Answer("Two.", "approve", (BUG, replace(BUG, title="Other"))))
+    runs.push(B)
+    runs.publish(CLOSED)
+    # One is still open, and the request for changes is in force.
+    assert (runs.states, runs.record.round, runs.check) == (["CHANGES_REQUESTED"], 2, checks.RED)
+    runs.push(C)
+    runs.publish(replace(CLEAN, earlier=(Account("r1.2", "fixed", "Gone."),)))
+    assert (runs.states, runs.check) == (["CHANGES_REQUESTED", "APPROVED"], checks.GREEN)
+    # An approval is no request, so a new one is needed.
+    runs.push(D)
+    runs.publish(replace(CLEAN, verdict="request_changes"))
+    assert runs.states[-1] == "CHANGES_REQUESTED"
+    assert len(runs.github.comments) == 1
+
+
+@pytest.mark.parametrize("first", [WRONG, CLEAN])
+def test_old_verdict_goes_without_a_new_review(runs: Runs, first: Answer) -> None:
+    runs.publish(first)
+    runs.protect(is_safe=False)
+    runs.push(B)
+    runs.publish(CLOSED)
+    assert runs.states == ["DISMISSED"]
+    assert "a push does not dismiss approvals" in runs.github.summary
+
+
+def test_command_without_a_review_is_served_once(runs: Runs) -> None:
+    runs.publish(WRONG)
+    command = runs.ask(50)
+    runs.publish(replace(CLEAN, earlier=(Account("r1.1", "open", "Still there."),)), command=command)
+    assert len(runs.github.reviews) == 1
+    [record] = records.of(runs.notes)
+    assert not record.is_open
+    assert record.note.is_hidden
+    assert runs.plan(command).status == start.SKIP
+
+
+# Which comment is the summary.
+
+
+@pytest.mark.parametrize("text", [None, "Mine now."])
+def test_edited_summary_is_written_over_when_a_review_names_it(runs: Runs, text: str | None) -> None:
+    runs.publish(WRONG)
+    runs.edit_summary(text)
+    runs.push(B)
+    runs.publish(CLEAN)
+    assert len(runs.github.comments) == 1
+    assert "Ready to merge" in runs.github.summary
+
+
+def test_edited_summary_that_no_review_names_is_left_alone(runs: Runs) -> None:
+    runs.protect(is_safe=False)
+    runs.publish(CLEAN)
+    assert runs.github.reviews == []
+    runs.edit_summary()
+    runs.push(B)
+    runs.publish(CLEAN)
+    assert len(runs.github.comments) == 2
+
+
+def test_deleted_summary_is_replaced(runs: Runs) -> None:
+    runs.publish(WRONG)
+    runs.delete_summary()
+    runs.push(B)
+    runs.publish(CLEAN)
+    assert (len(runs.github.comments), runs.record.round) == (1, 2)
+
+
+@pytest.mark.parametrize("who", ["person", "command"])
+def test_only_the_app_s_own_summary_is_a_target(runs: Runs, who: str) -> None:
+    command = runs.ask(50)
+    [receipt] = runs.github.comments
+    if who == "person":
+        receipt = runs.github.write(runs.github.comments, "Hello.", author=runs.github.actor(OWNER, "User"))
+    data = {"kind": "result", "outcome": "reused", "command": None, "summary": receipt["databaseId"], "head": B, "base": "main", "merge_base": C}
+    runs.github.write(runs.github.reviews, notes.hide(data), state="COMMENTED", pr=7)
+    assert summary.place(runs.github, APP, 7, runs.notes) == 0
+    runs.publish(None, command=command, result="failure")
+    assert notes.LEDGER not in receipt["body"]
+    assert ("Hello." if who == "person" else '"kind": "command"') in receipt["body"]
+
+
+def test_a_copied_marker_does_not_make_a_summary(runs: Runs) -> None:
+    runs.ask(50)
+    [receipt] = runs.github.comments
+    receipt |= {"body": notes.hide({"kind": notes.LEDGER, "command": None}), "editor": runs.github.actor(OWNER, "User")}
+    before = receipt["body"]
+    runs.publish(WRONG)
+    assert receipt["body"] == before
+    assert len(runs.github.comments) == 2
+
+
+# A record that does not fit.
+
+
+def overflow(runs: Runs, *, blockers: int = 1, is_inline: bool = False, earlier: tuple[Account, ...] = ()) -> Answer:
+    del runs
+    first = tuple(replace(BUG, title=f"Blocker {number}", is_inline=is_inline) for number in range(blockers))
+    return Answer("Many.", "request_changes", (*first, *SMALL), earlier)
+
+
+@pytest.mark.parametrize("end", [is_summary, None])
+def test_overflow_that_is_never_posted_loses_nothing(runs: Runs, end: Callable[[str], bool] | None) -> None:
+    runs.publish(WRONG)
+    runs.push(B)
+    many = overflow(runs, earlier=(Account("r1.1", "fixed", "Gone."),))
+    if end:
+        runs.publish_until(end, many)
+    else:
+        runs.github.refuse_review = 422
+        runs.publish(many)
+        runs.github.refuse_review = 0
+    [entry] = runs.record.open
+    assert (entry.id, entry.is_blocking, entry.text.startswith("It fails.")) == ("r1.1", True, True)
+    assert (runs.record.round, runs.record.is_short, runs.record.is_blind) == (1, False, False)
+    assert runs.plan().status == start.RUN
+
+
+def test_overflow_that_ends_after_the_review_needs_a_person(runs: Runs) -> None:
+    runs.publish(WRONG)
+    runs.push(B)
+    runs.publish_until(is_review, overflow(runs, earlier=(Account("r1.1", "fixed", "Gone."),)))
+    runs.publish(None)
+    assert (runs.record.round, runs.record.is_short, runs.record.is_blind, runs.record.is_pending) == (2, True, True, False)
+    assert [entry.id for entry in runs.record.open] == ["r1.1"]
+    assert render.LOST in runs.github.summary
+
+
+def test_overflow_keeps_the_blockers_and_asks_for_a_full_review(runs: Runs) -> None:
+    runs.publish(overflow(runs))
+    assert [(entry.title, entry.body) for entry in runs.record.entries] == [("Blocker 0", "")]
+    assert (runs.record.is_short, runs.record.is_blind) == (True, False)
+    assert render.SHORT in runs.github.summary
+    # Nothing to compare with, whether approvals are on or not.
+    other = replace(runs.record.reviewed, head=B)
+    assert runs.record.last(other, approve=True) is runs.record.last(other, approve=False) is None
+    # The same version is done.
+    assert runs.plan().status == start.SKIP
+    runs.push(B)
+    assert runs.plan().status == start.RUN
+
+
+def test_clean_answer_after_an_overflow_does_not_clear_the_blocker(runs: Runs) -> None:
+    runs.publish(overflow(runs))
+    runs.publish(CLEAN, command=runs.ask(50))
+    assert ([entry.id for entry in runs.record.open], runs.check) == (["r1.1"], checks.RED)
+    assert "APPROVED" not in runs.states
+    runs.publish(CLOSED, command=runs.ask(60))
+    assert (runs.states[-1], runs.check, runs.record.is_short) == ("APPROVED", checks.GREEN, False)
+
+
+def lose(runs: Runs) -> None:
+    """More blockers than fit even without their texts."""
+    runs.publish(Answer("Many.", "request_changes", tuple(replace(BUG, title=LONG, is_inline=False) for _ in range(50))))
+    assert (runs.record.is_blind, runs.record.entries) == (True, ())
+    assert render.LOST in runs.github.summary
+
+
+@pytest.mark.parametrize("change", ["nothing", "edited", "deleted", "edited review"])
+def test_lost_blockers_are_never_approved(runs: Runs, change: str) -> None:
+    lose(runs)
+    if change.startswith("edited"):
+        runs.edit_summary("Gone.")
+    if change == "edited review":
+        runs.github.reviews[0] |= {"editor": runs.github.actor(OWNER, "User"), "body": "Gone."}
+    if change == "deleted":
+        runs.delete_summary()
+    for number in (50, 60):
+        runs.publish(CLEAN, command=runs.ask(number))
+        assert (runs.record.is_blind, runs.check) == (True, checks.RED)
+        assert "APPROVED" not in runs.states
+        assert render.LOST in runs.github.summary
+
+
+def test_mark_of_lost_blockers_survives_a_run_that_ends(runs: Runs) -> None:
+    runs.publish(WRONG)
+    runs.push(B)
+    runs.publish_until(is_review, overflow(runs))
+    runs.delete_summary()
+    runs.publish(CLEAN, command=runs.ask(50))
+    assert (runs.record.is_blind, runs.check) == (True, checks.RED)
+
+
+def test_silent_overflow_leaves_a_review_too(runs: Runs) -> None:
+    runs.publish(WRONG)
+    runs.push(B)
+    # Nothing on the diff, every blocker fits, and a request for changes is in force.
+    runs.publish(overflow(runs))
+    assert (len(runs.github.reviews), runs.record.is_short, runs.record.is_blind) == (2, True, False)
+    runs.delete_summary()
+    runs.publish(CLEAN, command=runs.ask(50))
+    assert "APPROVED" not in runs.states
+    assert (runs.record.is_blind, runs.check) == (True, checks.RED)
+
+
+def test_old_approval_goes_when_blockers_may_be_lost(runs: Runs) -> None:
+    runs.protect(is_safe=False)
+    runs.publish(replace(WRONG, findings=(replace(BUG, severity="nit"),), verdict="approve"))
+    runs.protect()
+    runs.publish(None, meta=Meta(bundle.UNCHANGED, 0, 0, since=A))
+    assert runs.states == ["COMMENTED", "APPROVED"]
+    runs.github.reviews[0]["editor"] = runs.github.actor(OWNER, "User")
+    runs.delete_summary()
+    runs.protect(is_safe=False)
+    runs.publish(None, result="failure")
+    assert (runs.states, runs.check) == (["COMMENTED", "DISMISSED"], checks.RED)
+
+
+def test_round_that_loses_its_blockers_keeps_the_older_request(runs: Runs) -> None:
+    runs.publish(WRONG)
+    runs.protect(is_safe=False)
+    runs.push(B)
+    runs.publish(Answer("Many.", "request_changes", tuple(replace(BUG, title=LONG, is_inline=False) for _ in range(50))))
+    assert (runs.record.is_blind, runs.states) == (True, ["CHANGES_REQUESTED", "COMMENTED"])
+
+
+def big(name: str, number: int = 8) -> tuple[Finding, ...]:
+    """Findings that fit alone, but not next to as many others."""
+    text = "é" * 500
+    return tuple(replace(BUG, title=f"{name} {index}", problem=text, is_inline=False) for index in range(number))
+
+
+def test_round_that_only_fits_alone_is_not_forgotten(runs: Runs) -> None:
+    runs.publish(Answer("Many.", "request_changes", big("old")))
+    assert runs.record.open[0].body
+    runs.push(B)
+    runs.publish_until(is_review, Answer("More.", "request_changes", (BUG, *big("new"))))
+    runs.publish(None)
+    assert (runs.record.round, runs.record.is_blind) == (2, True)
+    runs.delete_summary()
+    runs.publish(CLEAN, command=runs.ask(50))
+    assert (runs.record.is_blind, runs.check) == (True, checks.RED)
+    assert "APPROVED" not in runs.states
+
+
+def is_kept(path: str) -> bool:
+    return is_summary(path) or is_review(path)
+
+
+@pytest.mark.parametrize("change", ["edited", "deleted"])
+@pytest.mark.parametrize("is_late", [False, True])
+def test_round_that_was_finished_is_no_loss(runs: Runs, change: str, is_late: bool) -> None:
+    """is_late: the run ends when everything is written, but the review still has its provisional mark."""
+    runs.publish(Answer("Many.", "request_changes", big("old")))
+    runs.push(B)
+    more = Answer("More.", "request_changes", (BUG, *big("new")))
+    if is_late:
+        # The pending summary, the review, the finished summary.
+        calls = iter([False, False, True])
+        runs.publish_until(lambda path: is_kept(path) and next(calls), more)
+        assert ledger.PROVISIONAL in runs.github.reviews[-1]["body"]
+        runs.publish(None)
+    else:
+        runs.publish(more)
+    assert ledger.PROVISIONAL not in runs.github.reviews[-1]["body"]
+    assert (runs.record.round, runs.record.is_blind, len(runs.record.open)) == (2, False, 17)
+    runs.edit_summary("Gone.") if change == "edited" else runs.delete_summary()
+    runs.publish(CLEAN, command=runs.ask(50))
+    assert (runs.states[-1], runs.check) == ("APPROVED", checks.GREEN)
+
+
+@pytest.mark.parametrize("is_recovered", [False, True])
+def test_loss_is_on_the_review_before_and_after_the_recovery(runs: Runs, is_recovered: bool) -> None:
+    runs.publish(Answer("Many.", "request_changes", big("old")))
+    runs.push(B)
+    runs.publish_until(is_review, Answer("More.", "request_changes", (BUG, *big("new"))))
+    if is_recovered:
+        runs.publish(None)
+        assert '"blind": true' in runs.github.reviews[-1]["body"]
+    runs.delete_summary()
+    runs.publish(CLEAN, command=runs.ask(50))
+    assert (runs.record.is_blind, runs.check) == (True, checks.RED)
+
+
+def test_first_summary_states_no_result_that_nobody_has(runs: Runs) -> None:
+    runs.publish_until(is_summary, Answer("Many.", "approve", big("new", 30)))
+    assert runs.github.summary.startswith("### Review in progress\n")
+
+
+def test_a_notice_is_the_last_thing_to_go() -> None:
+    known = Ledger(1, Identity(A, "main", C), verdict.CLEAN)
+    text = render.heading(known, ledger.Notice("Not reviewed: bbbbbbb", "x" * 90_000))
+    assert text.startswith("### ⚠️ Not reviewed: bbbbbbb\n")
+    assert summary.page(known, {}, ledger.Notice("Not reviewed: bbbbbbb", "x" * 90_000)).startswith(text)
+
+
+@pytest.mark.parametrize("many", [big("bug"), (BUG, *SMALL), tuple(replace(BUG, title=f"{LONG[:60]}{index}") for index in range(50))])
+def test_notice_takes_nothing_from_the_record(runs: Runs, many: tuple[Finding, ...]) -> None:
+    runs.publish(Answer("Many.", "request_changes", many))
+    before = runs.record
+    runs.push(B)
+    excluded = tuple(f"{index}{'ö' * 900}" for index in range(200))
+    runs.publish(None, meta=Meta(bundle.NOTHING, 0, 1, 0, excluded))
+    assert "Nothing to review" in runs.github.summary
+    assert replace(runs.record, command=0) == before
+    assert len(runs.github.summary) <= 65_536
+
+
+def test_approval_comes_back_after_an_overflow_without_blockers(runs: Runs) -> None:
+    runs.publish(Answer("Many.", "approve", SMALL))
+    assert (runs.states, runs.record.is_short) == (["APPROVED"], True)
+    runs.github.reviews[0]["state"] = "DISMISSED"
+    plan = runs.plan()
+    assert (plan.status, plan.identity) == (start.RUN, runs.record.reviewed)
+    # An automatic run finds nothing new, and a command gets a full review.
+    assert runs.record.last(runs.record.reviewed, approve=True) == runs.record.reviewed
+    assert rounds.scope(plan, runs.record, is_comparable=True, has_news=False) == rounds.UNCHANGED
+    asked = replace(plan, command=50, options=Options("incremental"))
+    assert rounds.scope(asked, runs.record, is_comparable=True, has_news=False) == rounds.FULL
+    runs.publish(None, meta=Meta(bundle.UNCHANGED, 0, 0, since=A))
+    assert (runs.states, runs.check) == (["DISMISSED", "APPROVED"], checks.GREEN)
+
+
+def test_request_for_changes_stays_when_blockers_are_lost(runs: Runs) -> None:
+    lose(runs)
+    runs.protect(is_safe=False)
+    runs.publish(CLEAN, command=runs.ask(50))
+    assert runs.states[0] == "CHANGES_REQUESTED"
+
+
+@pytest.mark.parametrize("change", ["edited", "deleted"])
+def test_summary_without_an_overflow_starts_over(runs: Runs, change: str) -> None:
+    runs.publish(WRONG)
+    runs.edit_summary("Gone.") if change == "edited" else runs.delete_summary()
+    runs.publish(CLEAN, command=runs.ask(50))
+    assert (runs.states[-1], runs.record.is_blind, runs.check) == ("APPROVED", False, checks.GREEN)
+
+
+def test_every_record_fits_and_leaves_room_for_the_next(runs: Runs) -> None:
+    runs.publish(WRONG)
+    for head, answer in ((B, overflow(runs)), (C, overflow(runs, blockers=1)), (D, CLEAN)):
+        runs.push(head)
+        sizes: list[int] = []
+
+        def measure(_: str, sizes: list[int] = sizes) -> None:
+            sizes.append(max(len(note["body"]) for note in runs.github.comments))
+
+        runs.github.on_write = measure
+        runs.publish(answer)
+        assert max(sizes) <= 65_536
+        assert len(runs.github.summary) <= summary.LONGEST

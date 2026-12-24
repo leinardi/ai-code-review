@@ -108,8 +108,7 @@ def test_verdict_is_formal(answer: Answer, state: str, conclusion: str) -> None:
     review(fake, answer)
     assert states(fake) == [state]
     assert check(fake) == conclusion
-    assert "**Result: " in fake.reviews[0]["body"]
-    assert "only a comment" not in fake.reviews[0]["body"]
+    assert "neither an approval" not in fake.summary
 
 
 @pytest.mark.parametrize(
@@ -127,8 +126,8 @@ def test_no_approval_without_the_rules_that_make_it_safe(found: list[dict[str, A
     fake = github()
     fake.rules["main"] = found
     review(fake)
-    assert states(fake) == ["COMMENTED"]
-    assert reason in fake.reviews[0]["body"]
+    assert states(fake) == []
+    assert reason in fake.summary
     # The commit is reviewed all the same.
     assert check(fake) == checks.GREEN
 
@@ -139,19 +138,19 @@ def test_bots_and_forks_get_no_verdict(item: dict[str, Any], reason: str) -> Non
     plan = Plan(start.RUN, "", Identity(A, "main", "m" * 40))
     end(fake, plan, WRONG)
     assert (states(fake), check(fake)) == (["COMMENTED"], checks.RED)
-    assert reason in fake.reviews[0]["body"]
+    assert reason in fake.summary
 
 
 def test_switched_off_there_is_neither_verdict_nor_check() -> None:
     fake = github()
     off = replace(context(fake), approve=False)
     publish.publish(off, publish.Job("success", begin(fake), META, CLEAN, ""))
-    assert (states(fake), fake.checks) == (["COMMENTED"], [])
+    assert (states(fake), fake.checks) == ([], [])
     # Switched on later, the version that is reviewed already gets its approval without a new review.
     plan = begin(fake)
     assert plan.status == start.RUN
     end(fake, plan, None, Meta(bundle.UNCHANGED, 0, 0, since=A))
-    assert states(fake) == ["COMMENTED", "APPROVED"]
+    assert states(fake) == ["APPROVED"]
     assert check(fake) == checks.GREEN
 
 
@@ -227,17 +226,17 @@ def test_wrong_pin_blocks_whatever_claude_says() -> None:
         fake.pulls[7] = pull(head=head)
         review(fake, answer, replace(META, wrong_pins=("a/b@1 # v1.0.0 in ci.yaml: the tag is another commit, 2",)))
         assert fake.reviews[-1]["state"] == "CHANGES_REQUESTED"
-        assert "a/b@1 # v1.0.0 in ci.yaml" in fake.reviews[-1]["body"]
+        assert "a/b@1 # v1.0.0 in ci.yaml" in fake.summary
         assert check(fake, head) == checks.RED
     fake.pulls[7] = pull(head=C)
     review(fake)
-    assert "Pinned to another commit" not in fake.reviews[-1]["body"]
+    assert "Pinned to another commit" not in fake.summary
 
 
 def test_pin_nobody_could_check_is_shown_but_does_not_block() -> None:
     fake = github()
     review(fake, CLEAN, replace(META, unknown_pins=("a/b@1 # v1.0.0 in ci.yaml: not checked",)))
-    assert "a/b@1 # v1.0.0 in ci.yaml: not checked" in fake.reviews[0]["body"]
+    assert "a/b@1 # v1.0.0 in ci.yaml: not checked" in fake.summary
     assert states(fake) == ["APPROVED"]
 
 
@@ -247,7 +246,7 @@ def test_comment_ends_an_older_verdict() -> None:
     fake.rules["main"] = []
     fake.pulls[7] = pull(head=B)
     review(fake, replace(CLEAN, earlier=(Account("r1.1", "fixed", "Gone."),)))
-    assert states(fake) == ["DISMISSED", "COMMENTED"]
+    assert states(fake) == ["DISMISSED"]
 
 
 def test_retarget_takes_the_approval_away_and_the_way_back_returns_it() -> None:

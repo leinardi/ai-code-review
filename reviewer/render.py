@@ -20,26 +20,23 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 #
-"""The published text of a review."""
+"""The text of the comments: the summary, and one for each finding."""
 
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
-from reviewer import ledger, notes, text, verdict
+from reviewer import bundle, notes, text, verdict
 from reviewer.bundle import Meta
-from reviewer.contract import Answer, Finding
-from reviewer.diff import LEFT
-from reviewer.identity import Identity
-from reviewer.ledger import Entry
+from reviewer.contract import FIXED, WITHDRAWN, Answer, Finding
+from reviewer.ledger import Entry, Ledger, Notice, Report
 
 MOST_NITS = 5
+MOST_LISTED = 20
+LONGEST_PATH = 300
 OFF = "approvals are switched off"
-# GitHub takes 65536 characters.
-LONGEST = 60_000
-LONGEST_LIST = 10_000
 # In a later round these go into the summary, so that they start no new conversations.
 MINOR = ("low", "nit")
 SKETCH = "This shows the idea and cannot be applied with one click:"
@@ -47,7 +44,13 @@ SKETCH = "This shows the idea and cannot be applied with one click:"
 REMOVAL = "The fix removes this code."
 # What only works at the start of a line.
 _BLOCK = re.compile(r"[-*+#]\s|[>|]|\d+[.)]\s|```")
+_SPAN = re.compile(r"(`[^`]*`)")
 ICONS = {"critical": "🛑", "high": "🔴", "medium": "🟠", "low": "🟡", "nit": "⚪"}
+HEADS = {verdict.CHANGES: "Changes needed", verdict.NITS: "Ready to merge, with remarks", verdict.CLEAN: "Ready to merge"}
+LOST = (
+    "The record of findings that block the merge is lost, so nothing is approved here any more. A person has to decide, or open a new pull request."
+)
+SHORT = "There are too many findings for one comment, so only those that block the merge are listed. The next review looks at everything again."
 
 
 def shown(answer: Answer) -> list[Finding]:
@@ -69,163 +72,250 @@ def _comment(finding: Finding) -> dict[str, Any]:
     where: dict[str, Any] = {"path": finding.path, "line": finding.line, "side": finding.side}
     if finding.start_line:
         where |= {"start_line": finding.start_line, "start_side": finding.side}
-    body = _finding(finding, can_apply=True)
+    body = "\n\n".join([_title(finding), *_parts(finding.problem, finding.impact, finding.fix), *_fix_code(finding), _label(finding)])
     if finding.id:
-        # Ties the conversation to the finding in the ledger.
+        # Ties the conversation to the finding in the record.
         body += f"\n\n{notes.hide({'kind': notes.FINDING, 'id': finding.id})}"
     return {**where, "body": body}
 
 
-def _finding(finding: Finding, *, can_apply: bool = False) -> str:
-    """What is wrong, why it matters and how to fix it. can_apply: GitHub offers a suggestion here."""
-    title = f"{ICONS[finding.severity]} **{text.line(finding.title)}**"
-    parts = [_part("Problem", finding.problem), _part("Why it matters", finding.impact), _part("Fix", finding.fix)]
-    return "\n\n".join([title, *parts, *_fix_code(finding, can_apply=can_apply), f"<sub>{finding.severity} · {finding.category}</sub>"])
+def _title(item: Finding | Entry) -> str:
+    return f"{ICONS.get(item.severity, '')} **{text.line(item.title)}**"
 
 
-def _part(label: str, content: str) -> str:
-    cleaned = text.clean(content)
-    return f"**{label}:**{'\n\n' if _BLOCK.match(cleaned) else ' '}{cleaned}"
+def _label(item: Finding | Entry) -> str:
+    return f"<sub>{item.severity} · {item.category}</sub>"
 
 
-def _fix_code(finding: Finding, *, can_apply: bool) -> list[str]:
+def _parts(problem: str, impact: str, fix: str) -> list[str]:
+    """What is wrong, why it matters and how to fix it."""
+    named = (("Problem", problem), ("Why it matters", impact), ("Fix", fix))
+    return [f"**{label}:**{'\n\n' if _BLOCK.match(cleaned) else ' '}{cleaned}" for label, content in named if (cleaned := text.clean(content))]
+
+
+def _fix_code(finding: Finding) -> list[str]:
     """The code of the fix: to apply where GitHub can do that, else only to look at."""
-    if finding.suggestion is not None and can_apply:
+    if finding.suggestion is not None:
         return [text.block(finding.suggestion, "suggestion")]
-    if finding.sketch:
-        return [SKETCH, text.block(finding.sketch, "diff")]
-    code = finding.suggestion if finding.code is None else finding.code
-    if code is None:
-        return []
-    return [text.block(code) if code else REMOVAL]
+    return [REMOVAL] if finding.code == "" and not finding.sketch else _code(finding.sketch, finding.code)
 
 
-def _place(finding: Finding) -> str:
-    if not finding.line:
-        return text.code(finding.path)
-    old = " (old line)" if finding.side == LEFT else ""
-    return f"{text.code(f'{finding.path}:{finding.line}')}{old}"
+def _code(sketch: str | None, code: str | None) -> list[str]:
+    if sketch:
+        return [SKETCH, text.block(sketch, "diff")]
+    return [text.block(code)] if code else []
 
 
-def body(  # noqa: PLR0913
-    answer: Answer, meta: Meta, reviewed: Identity, *, inline: bool, earlier: Sequence[Entry] = (), remark: str = OFF
+def review_text(url: str) -> str:
+    """A review has nothing of its own to say. The summary does."""
+    return f"The [summary]({url}) has the details."
+
+
+def _head(now: Ledger) -> str:
+    return f"{_icon(now)} {HEADS.get(now.result, now.result)}"
+
+
+def heading(now: Ledger, notice: Notice | None = None) -> str:
+    """The least a summary can say."""
+    return f"### {f'⚠️ {notice.title}' if notice else _head(now)}\n\n{_footer(now)}"
+
+
+def summary(  # noqa: PLR0913
+    now: Ledger | None,
+    links: Mapping[str, str],
+    *,
+    notice: Notice | None = None,
+    has_prompt: bool = True,
+    most_rows: int | None = None,
+    is_record: bool = True,
 ) -> str:
-    """The review's own text. Without inline comments, it holds every finding.
+    """The one comment that is always up to date. links has the conversations by finding.
 
-    earlier has the findings that were open before this round, with what became of them. remark says
-    why this is no formal verdict; empty when it is one.
+    most_rows: there is little room, so the table is cut and the closed findings are left out.
     """
-    found = shown(answer)
-    apart = [finding for finding in found if not (inline and _is_inline(finding, meta))]
-    head = f"### Review of {text.code(reviewed.head[:7])} against {text.code(reviewed.base)}"
-    start = [head, text.clean(answer.summary), _result(answer, meta, earlier, remark), *_notes(meta), *_needs_release(answer, meta)]
-    if earlier:
-        start.append("\n".join(["#### Earlier findings", "", *(f"- {ledger.line(entry)}" for entry in earlier)]))
-    title = "#### Not shown on the diff" if inline else "#### Findings"
-    agents = _for_agents(found, [entry for entry in earlier if entry.is_open])
-    end = [*_checked(answer), _scope(meta)]
-    whole = "\n\n".join([*start, *_apart(title, apart, len(apart)), *end, *agents])
-    # The prompt repeats the findings, so it goes first, and then the least severe findings.
-    count = len(apart)
-    while len(whole) > LONGEST and count >= 0:
-        whole = "\n\n".join([*start, *_apart(title, apart, count), *end])
-        count -= 1
-    return whole if len(whole) <= LONGEST else "\n\n".join([*start[:3], *_notes(meta), _scope(meta)])
+    parts = [f"### ⚠️ {notice.title}", notice.text] if notice else []
+    if now is None:
+        return "\n\n".join(parts)
+    version = text.code((now.checked or now.reviewed).head[:7])
+    parts.append(f"#### Last review, of {version}: {_head(now)}" if notice else f"### {_head(now)}")
+    report = now.report
+    if report.description:
+        parts.append(text.clean(report.description))
+    if report.differs:
+        parts.append(f"**Differs from the description:** {text.line(report.differs)}")
+    parts += [text.clean(report.summary)] if report.summary else []
+    parts += [*_warnings(now), *_table(now, links, most_rows), *_not_on_the_diff(now, links)]
+    parts += _closed(now, links) if most_rows is None else []
+    parts += _for_agents(now.open) if has_prompt else []
+    return "\n\n".join([*parts, *_checked(now), _footer(now, is_record=is_record)])
 
 
-def _apart(title: str, findings: list[Finding], count: int) -> list[str]:
-    """The first findings, which are the most severe ones, and how many are missing."""
-    if not findings:
-        return []
-    missing = len(findings) - count
-    more = [f"{missing} less severe findings do not fit here."] if missing else []
-    return [title, *(f"{_place(finding)}\n\n{_finding(finding)}" for finding in findings[:count]), *more]
+def _icon(now: Ledger) -> str:
+    if now.result != verdict.CHANGES:
+        return "✅"
+    return "🔴" if any(entry.is_blocking and entry.severity in verdict.LATE_BLOCKING for entry in now.open) else "🟠"
 
 
-def _checked(answer: Answer) -> list[str]:
-    """What Claude says it checked. That nothing was run is said here, whatever it says itself."""
-    checked = answer.checked
-    # With findings, what was not found says little.
-    lists = {"Looked for, and not found:": () if answer.findings else checked.looked_for, "Could not be judged:": checked.not_judged}
-    parts = [text.line(checked.examined)] if checked.examined else []
-    parts += ["\n".join([title, "", *(f"- {text.line(item)}" for item in items)]) for title, items in lists.items() if items]
-    return ["#### What was checked", *parts, "<sub>By reading the code. Nothing was run.</sub>"] if parts else []
+def _alert(kind: str, title: str, items: Sequence[str] = ()) -> str:
+    return "\n".join([f"> [!{kind}]", f"> {title}", *([">"] if items else []), *(f"> - {item}" for item in items)])
 
 
-def _needs_release(answer: Answer, meta: Meta) -> list[str]:
-    """What works with the pull request this one depends on, but not yet with what is used today."""
-    if not meta.unmerged or not answer.checked.needs_release:
-        return []
-    listed = "\n".join(f"> - {text.line(item)}" for item in answer.checked.needs_release)
-    return [f"> [!WARNING]\n> This works only once the change it depends on is released:\n>\n{listed}"]
-
-
-def _notes(meta: Meta) -> list[str]:
-    """What a script found, so it is here whatever Claude says about it."""
-    parts = []
-    if meta.unmerged:
-        # As code, so that GitHub makes no link and tells nobody over there.
-        named = ", ".join(text.code(item) for item in meta.unmerged)
-        parts.append(f"> [!WARNING]\n> Not merged yet, and this pull request depends on it: {named}")
-    if meta.unread_rules:
-        listed = "\n".join(f"> - {text.code(line)}" for line in meta.unread_rules)
-        parts.append(f"> [!WARNING]\n> Not all review rules of this repository were used:\n>\n{listed}")
-    if meta.unused:
-        parts.append(f"#### `Depends-On` without effect\n\n{_list(meta.unused)}")
-    if meta.wrong_pins:
-        parts.append(f"#### Pinned to another commit than the version says\n\nThis has to change before the merge.\n\n{_list(meta.wrong_pins)}")
-    if meta.unknown_pins:
-        parts.append(f"#### Pinned commits that could not be compared with their version\n\n{_list(meta.unknown_pins)}")
+def _warnings(now: Ledger) -> list[str]:
+    """What needs a person. Mostly found by a script, so it is here whatever Claude says about it."""
+    report = now.report
+    parts = [_alert("CAUTION", LOST)] if now.is_blind else []
+    parts += [_alert("WARNING", SHORT)] if now.is_short else []
+    if report.remark and report.remark != OFF:
+        parts.append(_alert("NOTE", f"This is neither an approval nor a request for changes: {text.line(report.remark)}."))
+    # As code, so that GitHub makes no link and tells nobody over there.
+    if report.wrong_pins:
+        parts.append(
+            _alert("WARNING", "Pinned to another commit than the version says. This has to change before the merge:", _codes(report.wrong_pins))
+        )
+    if report.unmerged:
+        parts.append(_alert("WARNING", "Not merged yet, and this pull request depends on it:", _codes(report.unmerged)))
+    if report.unmerged and report.needs_release:
+        needed = [text.line(item) for item in report.needs_release]
+        parts.append(_alert("WARNING", "This works only once the change it depends on is released:", needed))
+    if report.unread_rules:
+        parts.append(_alert("WARNING", "Not all review rules of this repository were used:", _codes(report.unread_rules)))
     return parts
 
 
-def _result(answer: Answer, meta: Meta, earlier: Sequence[Entry], remark: str) -> str:
-    counts = [(name, sum(finding.severity == name for finding in answer.findings)) for name in ICONS]
-    listed = ", ".join(f"{count} {name}" for name, count in counts if count) or "none"
-    hidden = len(answer.findings) - len(shown(answer))
-    more = f" ({hidden} more nits not shown)" if hidden else ""
-    still_open = [entry for entry in earlier if entry.is_open]
-    if earlier:
-        listed = f"{listed} new, {len(still_open)} of {len(earlier)} earlier ones still open"
-    word, end = ("Would", f" This is only a comment: {remark}.") if remark else ("Result", "")
-    return f"**{word}: {verdict.of(answer, still_open, is_refused=bool(meta.wrong_pins))}.** Findings: {listed}{more}.{end}"
+def _codes(items: Sequence[str]) -> list[str]:
+    return [text.code(item) for item in items]
 
 
-def _scope(meta: Meta) -> str:
-    files = "1 file" if meta.count == 1 else f"{meta.count} files"
-    lines = "1 changed line" if meta.size == 1 else f"{meta.size} changed lines"
-    kind = f"New since {text.code(meta.since[:7])}" if meta.since else "Full review"
-    if meta.has_new_base:
-        kind += " and in the target branch"
-    scope = f"{kind}: {files}, {lines}, {text.line(meta.model)}, effort {meta.effort}."
-    return f"<sub>{scope}</sub>" + (f"\n\n{_excluded(meta)}" if meta.excluded else "")
+def _cell(content: str) -> str:
+    """One line as the text of a link in a table. A bar would end the cell, and a bracket the link."""
+    names = {"\\": "&#92;", "|": "&#124;", "[": "&#91;", "]": "&#93;"}
+    pieces = []
+    for piece in _SPAN.split(text.line(content)):
+        if piece.startswith("`"):
+            # In code, only the bar matters. A backslash in front of it would take its own one away.
+            pieces.append(piece.replace("\\|", f"\\{text.ZERO_WIDTH}|").replace("|", "\\|"))
+        else:
+            pieces.append("".join(names.get(char, char) for char in piece))
+    return "".join(pieces)
 
 
-def _excluded(meta: Meta) -> str:
-    title = f"Not reviewed, excluded by configuration ({len(meta.excluded)})"
-    return f"<details>\n<summary>{title}</summary>\n\n{_list(meta.excluded)}\n\n</details>"
+def _linked(entry: Entry, links: Mapping[str, str]) -> str:
+    title = _cell(entry.title)
+    return f"[{title}]({links[entry.id]})" if entry.id in links else title
 
 
-def _list(lines: Sequence[str]) -> str:
-    whole = "\n".join(f"- {text.code(line)}" for line in lines)
-    return whole if len(whole) <= LONGEST_LIST else whole[:LONGEST_LIST].rpartition("\n")[0] + "\n- ..."
+def _worst_first(entries: Sequence[Entry]) -> list[Entry]:
+    order = list(ICONS)
+    return sorted(entries, key=lambda entry: order.index(entry.severity) if entry.severity in order else len(order))
 
 
-def _for_agents(found: list[Finding], still_open: list[Entry]) -> list[str]:
+def _table(now: Ledger, links: Mapping[str, str], most: int | None) -> list[str]:
+    if not now.open:
+        return []
+    rows = []
+    for entry in _worst_first(now.open)[:most]:
+        new = " · **new**" if entry.round == now.round > 1 else ""
+        place = text.code(f"{entry.path}:{entry.line}" if entry.line else entry.path).replace("|", "\\|")
+        rows.append(f"| {ICONS.get(entry.severity, '')} | {_linked(entry, links)}{new} | {place} |")
+    more = [f"{len(now.open) - len(rows)} more open findings do not fit here."] if len(rows) < len(now.open) else []
+    more += [f"{now.report.more_nits} more nits are not shown."] if now.report.more_nits else []
+    return [*(["\n".join(["| | Open | Where |", "| --- | --- | --- |", *rows])] if rows else []), *more]
+
+
+def _details(title: str, content: str) -> str:
+    return f"<details>\n<summary>{title}</summary>\n\n{content}\n\n</details>"
+
+
+def _not_on_the_diff(now: Ledger, links: Mapping[str, str]) -> list[str]:
+    """The findings without a conversation, in full."""
+    apart = [entry for entry in _worst_first(now.open) if entry.id not in links and entry.body]
+    if not apart:
+        return []
+    texts = [
+        "\n\n".join(
+            [
+                _title(entry),
+                *(_parts(entry.body, entry.impact, entry.fix) if entry.fix else [text.clean(entry.body)]),
+                *_code(entry.sketch, entry.code),
+                _label(entry),
+            ]
+        )
+        for entry in apart
+    ]
+    return [_details(f"Findings without a conversation ({len(apart)})", "\n\n---\n\n".join(texts))]
+
+
+def _closed(now: Ledger, links: Mapping[str, str]) -> list[str]:
+    counts = [(name, sum(entry.status == name for entry in now.entries)) for name in (FIXED, WITHDRAWN)]
+    if not any(count for _, count in counts):
+        return []
+    lines = []
+    for entry in now.entries:
+        if entry.is_open:
+            continue
+        where = f" in {entry.closed[:7]}" if entry.closed else ""
+        lines.append(f"- {_linked(entry, links)}, {entry.status}{where}{f'. {text.line(entry.note)}' if entry.note else ''}")
+    return [_details("✅ " + ", ".join(f"{count} {name}" for name, count in counts if count), "\n".join(lines))]
+
+
+def _for_agents(still_open: Sequence[Entry]) -> list[str]:
     """One text to paste into a coding agent. It is in a code block, so nothing in it acts."""
-    if not found and not still_open:
+    if not still_open:
         return []
     lines = ["Check each of these review findings against the code first. Fix the ones that hold, and say why for the others.", ""]
-    listed = [(entry.severity, f"{entry.path} (an earlier finding)", entry.title, entry.body) for entry in still_open]
-    listed += [(finding.severity, f"{finding.path}:{finding.line or '?'}", finding.title, finding.body) for finding in found]
-    for number, (severity, place, title, body_text) in enumerate(listed, 1):
-        lines += [f"{number}. [{severity}] {place}: {title}", body_text, ""]
-    return [f"<details>\n<summary>Prompt for AI agents</summary>\n\n{text.block('\n'.join(lines).strip())}\n\n</details>"]
+    for number, entry in enumerate(_worst_first(still_open), 1):
+        code = [f"For example:\n{entry.sketch or entry.code}", ""] if entry.sketch or entry.code else []
+        lines += [f"{number}. [{entry.severity}] {entry.path}:{entry.line or '?'}: {entry.title}", entry.text, "", *code]
+    return [_details("Prompt for AI agents", text.block("\n".join(lines).strip()))]
 
 
-def notice(meta: Meta, *, is_command: bool) -> str:
-    """The text for a pull request that is not reviewed because of its size or its files."""
-    if meta.status == "nothing":
-        return "**Nothing to review**: every changed file is excluded by configuration.\n\n" + _excluded(meta)
+def _checked(now: Ledger) -> list[str]:
+    """What Claude says it checked, and what it was given. That nothing was run is said here, whatever
+    it says itself.
+    """
+    report = now.report
+    # A record of v0.7.0 does not say.
+    if not report.files:
+        return []
+    # With findings, what was not found says little.
+    lists = [("Looked for, and not found:", () if now.open else report.looked_for), ("Could not be judged:", report.not_judged)]
+    parts = [text.line(report.examined)] if report.examined else []
+    parts += [_listed(title, [text.line(item) for item in items]) for title, items in lists if items]
+    codes = (
+        ("Excluded by configuration, not reviewed:", report.excluded),
+        ("Pinned commits that could not be compared with their version:", report.unknown_pins),
+        ("`Depends-On` without effect:", report.unused),
+    )
+    parts += [_listed(title, _codes(items)) for title, items in codes if items]
+    return [_details("What was checked", "\n\n".join([*parts, f"{_scope(report)} By reading the code, nothing was run."]))]
+
+
+def _listed(title: str, items: Sequence[str]) -> str:
+    return "\n".join([title, "", *(f"- {item}" for item in items)])
+
+
+def _scope(report: Report) -> str:
+    files = "1 file" if report.files == 1 else f"{report.files} files"
+    lines = "1 changed line" if report.lines == 1 else f"{report.lines} changed lines"
+    kind = f"New since {text.code(report.since[:7])}" if report.since else "Full review"
+    if report.has_new_base:
+        kind += " and in the target branch"
+    return f"{kind}: {files}, {lines}, effort {text.line(report.effort)}."
+
+
+def _footer(now: Ledger, *, is_record: bool = True) -> str:
+    model = f" · {text.line(now.report.model)}" if now.report.model else ""
+    warning = " · do not edit this comment, it is the reviewer's record" if is_record else ""
+    # Without backticks, GitHub links the commit.
+    return f"<sub>Reviewed {now.reviewed.head[:7]} · round {now.round}{model}{warning}</sub>"
+
+
+def notice(meta: Meta, *, head: str, is_command: bool) -> Notice:
+    """For a pull request that is not reviewed because of its size or its files."""
+    if meta.status == bundle.NOTHING:
+        listed = "\n".join(f"- {item}" for item in _codes([path[:LONGEST_PATH] for path in meta.excluded[:MOST_LISTED]]))
+        more = f"\n- and {len(meta.excluded) - MOST_LISTED} more" if len(meta.excluded) > MOST_LISTED else ""
+        content = "Every changed file is excluded by configuration.\n\n" + _details(f"Excluded ({len(meta.excluded)})", listed + more)
+        return Notice(f"Nothing to review in {head[:7]}", content, meta.status)
     again = "Split the pull request." if is_command else "Comment `/review` to have it reviewed anyway."
-    return f"**Not reviewed**: {meta.size} changed lines are more than the limit of {meta.limit}. {again}"
+    return Notice(f"Not reviewed: {head[:7]}", f"{meta.size} changed lines are more than the limit of {meta.limit}. {again}", meta.status)

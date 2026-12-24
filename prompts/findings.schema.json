@@ -2,12 +2,20 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
+    "description",
+    "differs",
     "summary",
     "verdict",
     "findings",
     "earlier"
   ],
   "properties": {
+    "description": {
+      "type": "string"
+    },
+    "differs": {
+      "type": "string"
+    },
     "summary": {
       "type": "string"
     },

@@ -59,7 +59,15 @@ def output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def check(monkeypatch: pytest.MonkeyPatch, checked: Any = None, **changes: str) -> int:
     finding = {"path": "a.py", "line": 1, "start_line": None, "side": "RIGHT", "severity": "low", "category": "security", "title": "T"}
     finding |= {"problem": "P", "impact": "I", "fix": "F", "sketch": None}
-    answer = {"summary": "S", "verdict": "approve", "earlier": [], "findings": [{**finding, "suggestion": None, **changes}], "checked": checked}
+    answer = {
+        "description": "D",
+        "differs": "",
+        "summary": "S",
+        "verdict": "approve",
+        "earlier": [],
+        "findings": [{**finding, "suggestion": None, **changes}],
+        "checked": checked,
+    }
     path = Path(os.environ["RUNNER_TEMP"]) / "answer.json"
     path.write_text(json.dumps(answer), encoding="utf-8")
     monkeypatch.setenv("ANSWER_FILE", str(path))

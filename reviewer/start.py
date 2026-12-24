@@ -40,7 +40,7 @@ from reviewer.notes import Note
 RUN = "run"
 SKIP = "skip"
 MOVED = "moved"
-REVIEWED = "reviewed"
+REVIEWED = notes.REVIEWED
 
 
 @dataclass(frozen=True)
@@ -82,7 +82,7 @@ def is_reviewed(found: list[Note], wanted: Identity, *, approve: bool = False) -
     their state are those of the version in between.
     """
     current = ledger.read(found)
-    return (current is not None and current.last(approve=approve) == wanted) or unrecorded(found, wanted) is not None
+    return (current is not None and current.newest(approve=approve) == wanted) or unrecorded(found, wanted) is not None
 
 
 def unrecorded(found: list[Note], wanted: Identity) -> Note | None:

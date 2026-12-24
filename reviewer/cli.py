@@ -320,7 +320,7 @@ def run_bundle() -> int:
 
     api, repo, app, pr = _api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], _request().pr
     current = ledger.read(notes.load(api, repo, pr, app))
-    before = current.last(approve=_is_approving()) if current else None
+    before = current.last(reviewed, approve=_is_approving()) if current else None
     about = bundle.description(api, pr)
     is_update = about["author is a bot"] and bool(dependencies.updates(about["commit messages"], []))
     last, news, has_new_base = _compared(git, before, reviewed, is_update=is_update)
@@ -457,7 +457,8 @@ def run_publish() -> int:
 
 def run_reconcile() -> int:
     """For a pull request that shared its check with another one, which is gone."""
-    context = publish.Context(_api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], Request(gate.AUTO, "", int(os.environ["PR"]), 0, ""))
+    request = Request(gate.AUTO, "", int(os.environ["PR"]), 0, "")
+    context = publish.Context(_api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], request, approve=_is_approving())
     publish.reconcile(context, may_review=os.environ["MAY_REVIEW"] == "true")
     return 0
 

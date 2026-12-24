@@ -101,7 +101,7 @@ def test_changed_identity_is_reviewed_again_and_never_attached(change: str) -> N
         github.merge_bases[("main", A)] = "n" * 40
     end(github, running, command(50))
     assert len(github.reviews) == 1
-    assert f"Review of commit `{A}`" in github.comments[-1]["body"]
+    assert "### ⚠️ Outdated review\n\nThis is about commit aaaaaaa against `main`." in github.comments[-1]["body"]
     assert begin(github).status == start.RUN
 
 
@@ -109,12 +109,12 @@ def test_inline_comments_github_refuses_go_into_the_text() -> None:
     github = FakeGitHub(pull())
     end(github, begin(github))
     assert [(item["path"], item["line"]) for item in github.inline] == [("a.py", 3)]
-    assert "a.py:3`" not in github.reviews[0]["body"]
+    assert "**Problem:** Problem" not in github.summary
     github = FakeGitHub(pull())
     github.refuse_inline = 422
     end(github, begin(github))
     assert github.inline == []
-    assert "a.py:3`" in github.reviews[0]["body"]
+    assert "**Problem:** Problem" in github.summary.partition("Findings without a conversation (1)")[2]
     assert len(github.reviews) == 1
 
 
@@ -131,7 +131,7 @@ def test_size_notice_is_said_once_but_always_answers_a_command() -> None:
     request = ask(github, 50)
     end(github, begin(github, request), request, meta=large, answer=None)
     assert not is_open(github, 50)
-    assert "Split the pull request" in github.comments[-1]["body"]
+    assert "Split the pull request" in github.summary
     assert github.reviews == []
 
 
@@ -186,7 +186,10 @@ def test_commit_github_refuses_becomes_a_comment() -> None:
     github = FakeGitHub(pull())
     github.refuse_review = 422
     assert end(github, begin(github))
-    assert len(github.comments) == 1
+    first, second = (note["body"] for note in github.comments)
+    assert "### ⚠️ Not reviewed" in first
+    assert "### ⚠️ Outdated review" in second
+    assert github.reviews == []
 
 
 def test_outdated_comment_does_not_count_as_reviewed() -> None:
@@ -329,7 +332,7 @@ def test_fork_commit_nobody_authorised_is_not_reviewed() -> None:
     plan = begin(github, request)
     assert plan.status == start.MOVED
     end(github, plan, request)
-    assert "Comment `/review`" in github.comments[-1]["body"]
+    assert "Comment `/review`" in github.summary
     assert not is_open(github, 50)
 
 
@@ -337,7 +340,7 @@ def test_fork_with_a_newer_command_is_not_asked_for_another() -> None:
     github = FakeGitHub(pull(head=B, repo=FORK))
     old, new = ask(github, 50, target=A), ask(github, 60, target=B)
     end(github, begin(github, old), old)
-    assert "Comment `/review`" not in github.comments[-1]["body"]
+    assert "Comment `/review`" not in github.summary
     assert is_open(github, 60)
     plan = begin(github, new)
     assert plan.identity is not None

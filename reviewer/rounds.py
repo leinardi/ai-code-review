@@ -58,6 +58,9 @@ def scope(plan: Plan, current: Ledger | None, *, is_comparable: bool, has_news: 
         return FULL
     if not plan.command and not has_news:
         return UNCHANGED
+    if current and current.is_short:
+        # Findings are missing, so the same version is looked at again as a whole.
+        return FULL
     if plan.options.scope:
         return plan.options.scope
     # Without news, there is still something to check when findings are open: the replies to them.
