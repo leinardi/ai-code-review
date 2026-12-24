@@ -30,7 +30,7 @@ All of this is in `reviewer/`, and no step trusts what the one before it read fr
    could take for configuration gets the suffix `.inert`.
 7. **Prompt** (`bundle.py`, `prompts/review.md`): only our own text and the default branch's
    review rules, from one or more files with one limit for all. What is missing or cut is a warning
-   in the log and in the review. The title, the description, the commit messages and the diff are
+   in the log and in the summary. The title, the description, the commit messages and the diff are
    files in the data folder.
 8. **Run Claude** (`review/`), and compare the session with the expected one (`session.py`).
 9. **Check the answer** (`contract.py`, `leaks.py`): until here it is only a file, because the log
@@ -40,16 +40,18 @@ All of this is in `reviewer/`, and no step trusts what the one before it read fr
    and whatever has the wrong form is dropped, so it cannot fail a review.
 10. **Publish** (`publish.py`, `render.py`, `text.py`): the result is the stricter one of Claude's own
    verdict and the one computed from the severities. Mentions, HTML and hidden data in Claude's text
-   are made harmless. When GitHub refuses the inline comments, everything goes into the summary.
+   are made harmless. When GitHub refuses the inline comments, everything goes into the summary. See
+   [The summary](#the-summary).
 
 Claude Code repeats a request that was refused for a short rate limit by itself. When the plan has no
-usage left, the notice says so, with the time it is back.
+usage left, the summary says so, with the time it is back.
 
 ## Rounds
 
-- **The ledger** (`ledger.py`) is one comment with the findings of all rounds: `r2.1` is the first new
-  one of round 2. It also has the last reviewed identity and the last result. Only a review that was
-  posted on the current code writes to it.
+- **The ledger** (`ledger.py`) is hidden data in the summary, with the findings of all rounds: `r2.1`
+  is the first new one of round 2. It also has the last reviewed identity and the last result. New
+  findings and results come only from a review of the current code. A skipped version moves the
+  reviewed identity on, and a notice adds the command it has served.
 - **What is new** (`diff.replay`): the last reviewed version is moved to today's merge base with `git
   merge-tree`, and the new head is compared with that tree. So code that only came in with a rebase
   or an "Update branch" is not in the difference. If the two are equal, or differ
@@ -64,8 +66,8 @@ usage left, the notice says so, with the time it is back.
 - **Threads:** each inline comment carries its finding's ID in hidden data. That is how replies are
   found, and which threads `resolve.yaml` gets. In later rounds, low findings and nits are only in
   the summary.
-- **Older results are hidden** after a new review, except a review with an open finding that asks for
-  a change and whose thread nobody has resolved.
+- **Reviews of v0.7.0** have a text of their own. They are hidden after the next review, except one
+  with an open finding that asks for a change and whose thread nobody has resolved.
 
 A push with an identical diff can still break the pull request, because something it uses changed.
 Skipping therefore says "no new review", never "approved". The ledger has both: `reviewed` is the
@@ -73,20 +75,88 @@ newest version that needs no other review, and `checked` the one the result is a
 together with the state of the target branch. Only `checked` carries an approval. A round that builds
 on a skipped version leaves it empty, so the first review after approvals are switched on is full.
 
+## The summary
+
+One comment (`summary.py`, `render.py`), drawn from the ledger alone. So a skipped version, a notice
+or a run that repairs an older one can draw it again without Claude's answer.
+
+- **A review** is posted for new findings on the diff, for an approval, for a request for changes when
+  none is in force, and for a round that overflows or loses blockers. Otherwise only the summary
+  changes. Above conversations and for an approval it has only hidden data, and GitHub then shows no
+  empty box. Any other review has one line with a link to the summary, because a request for changes
+  without any text would leave the reader alone.
+- **Old verdicts** do not wait for a review: when a round can give no formal verdict, the App's older
+  ones are dismissed before the summary is written. With lost blockers, a request for changes stays.
+- **Which comment it is:** the App's own one that nobody edited. Otherwise the ID in the newest
+  trusted review, if that comment is still there and is the App's; its content is not trusted.
+  Otherwise a new one. A marker in an edited comment counts for nothing: a person could copy it into
+  the record of a `/review`. When somebody edits a summary that no review names, a second one
+  appears.
+- **A notice**, such as "Not reviewed", gets the headline, and what the last review said follows under
+  it. The next review removes it.
+
+### Interrupted rounds
+
+A run that finds a posted review of the same version does not review it again. So the findings have
+to be stored before, and the last finished round must not get lost until then:
+
+1. The summary is written, and the new round is **pending**. The record has both rounds: all findings
+   with their text, and the number, versions and result of the old one (`before`). If that does not
+   fit, it keeps the old record as it is, with a short note about the new round (`next`).
+2. The review is posted. It names the round and the summary's ID.
+3. The summary is written with the links to the new conversations, and no longer pending.
+
+A round without a review does only the last step. If a run ends in between, `ledger.read()` looks for
+the review of the pending round:
+
+| The review | `before` | `next` |
+| --- | --- | --- |
+| is there | the round counts | it counts, but its findings are not known: the next review is full, and if it asked for changes, blockers are lost |
+| is not there | the round never happened, and what it closed is open again | the old record counts |
+
+Every publish and reconcile job finishes such a round first (`publish._recovered()`), also after a
+cancelled review. A posted review does not prove that its approval still holds, so with `approve` on
+the job always starts by dismissing the approvals that are not for the pull request as it is now.
+
+### When it does not fit
+
+A comment can have 65,536 characters. The record of a new round gets 40,000 of them and the text what
+is left, so a link more never costs a finding. The text leaves out the prompt for agents first, then
+the texts of closed and of open findings. The record drops the texts, what was checked and then the
+closed findings. Only after that it loses open ones:
+
+- **Short:** every finding that blocks is still there, with its title and place, and the others are
+  gone. The next review is full and has to account for each of them, so a clean answer alone clears
+  nothing. An automatic run on the same version starts no review, because it would only end like that
+  again.
+- **Blockers lost** (`is_blind`): not even those fit, or they went with an interrupted round. From
+  then on the result is always "Changes needed": the App never approves this pull request again, takes
+  its approvals back and leaves the check red. A person has to decide, or open a new pull request.
+
+Anyone with write access can edit or delete the summary. A review can be edited but not deleted, so
+the reviews have both marks in their hidden data as well. A review of a round that is only announced
+in the summary (`next`) has a third one, `provisional`, until the findings are written down.
+Blockers also count as lost in two more cases, and otherwise an edited or deleted summary only leads
+to a full review:
+
+- A review that is short or provisional asked for changes, and no trusted record is as new.
+- There is no trusted summary, and somebody has edited a review of the App.
+
 ## Approvals
 
 All of this is only there with `approve` on.
 
 - **When** (`approval.py`): the rules of the target branch are read each time. Without the three the
-  README names, the review is a comment that says which one is missing. A review that is a comment
-  dismisses the App's older verdicts.
+  README names, there is no formal verdict, and the summary says which one is missing. The App's older
+  verdicts are dismissed then.
 - **The check** (`checks.py`) is `ai-code-review (<branch>)` on the head commit. It says that this
   commit, merged into this branch, was reviewed without blocking findings. A new commit starts
   without it, and with the up-to-date rule the reviewed commit contains the target branch's newest
   code. The App finds its own number, which the rules use, in its own check run: a private App cannot
   be looked up by name.
-- **Order:** the review with its verdict, the ledger, a second look at the identity, and then the
-  check. After it turned green, the duplicates and the identity are looked at once more.
+- **Order:** the summary, the review with its verdict, a second look at the identity, the summary
+  with its links, and then the check. After it turned green, the duplicates and the identity are
+  looked at once more.
 - **A new state of the target branch** needs a look, even when the pull request's own diff is the
   same. The round is incremental, and `base/` has what the target branch gained. If that is more than
   `max-changed-lines`, the review is full. A finding in old code is not late in such a round.
@@ -113,8 +183,7 @@ All of this is only there with `approve` on.
 - **Pinned actions:** the commit is compared with the tag in the comment. A tag with three numbers
   that is another commit is shown above the findings and requests changes, whatever Claude says. A
   shorter tag can move, so that is only told to Claude. What could not be compared is listed in the
-  review.
-
+  summary.
 - **Lock files** are left out of reviews, but a bot's pull request that updates dependencies is
   reviewed even if nothing else changes, and a new version in one is a new round.
 - **What changes in a lock file** (`locks.py`) is in `locks/`, to look up versions. The files are known
@@ -160,9 +229,9 @@ All of this is only there with `approve` on.
 - **`Depends-On`** is read when the review starts. It is context and no gate: the copy is made at the
   head of the open pull request instead of the default branch, with a list of the files that it
   changes. The version in use is checked as well: what is missing in a fixed one is a finding on the
-  pin, and what is missing in a floating one is a warning (`needs_release`). The review also shows a
-  warning while the other pull request is not merged, which changes neither the result nor the check.
-  The name is looked up in the list only, so a pull request cannot make the job read another
+  pin, and what is missing in a floating one is a warning (`needs_release`). The summary also shows
+  a warning while the other pull request is not merged, which changes neither the result nor the
+  check. The name is looked up in the list only, so a pull request cannot make the job read another
   repository. The warning is written as code, so that GitHub links nothing.
 
 ## Order and cancellation
@@ -194,9 +263,13 @@ last.
   newest open record decides the options of the next review, whichever event starts it. The record
   is closed after the result is posted.
 - **A result** holds its identity, the command it answers and the outcome: `reviewed`, `reused` (the
-  approval given again), `outdated` (posted as a comment because the pull request had moved on) or
-  `not-reviewed`. A command that has
-  a result is done, even when the run ended before closing its record: the next run closes it.
+  approval given again) or `outdated` (posted as a comment because the pull request had moved on). It
+  is on a review or on such a comment. A review also names the summary, and one that is `reviewed` its
+  round and result.
+- **The ledger** is in the summary. It names the command its round or notice has served.
+
+A command that has a result, in either of them, is done, even when the run ended before closing its
+record: the next run closes it.
 
 ## Sandbox tests
 
@@ -233,6 +306,30 @@ Run on 2026-12-23 with Claude, on small changes with Sonnet and the planted bugs
 | A review that fails, and one that times out | "Not reviewed", and the run fails |
 | Two files with review rules and a third one that does not exist, on 2026-12-24 | the rules of both are followed, and a warning names the third |
 | An `effort` with a typo, on 2026-12-24 | "Not reviewed" before Claude starts; the log names the accepted values |
+
+### Summary results
+
+Run on 2026-12-24 with Sonnet. Approvals were on from the sixth case to the eleventh.
+
+| Case | Messages of the App |
+| --- | --- |
+| Opened with five findings | the summary, and one review with five conversations |
+| Three of them still open, and a new bug | the summary edited, one review with the new finding |
+| A push with fixes and one new finding on the diff; two low ones | the summary edited, one review; the low ones are in the summary only |
+| A push that only fixes | the summary edited, nothing posted, all conversations resolved |
+| A clean change | the summary alone |
+| Over the size limit, then `/review` | the summary says "Not reviewed", then the same comment has the review, with an approval |
+| `/review` on a clean change | the summary edited, an approval, the answer to the command folded away |
+| Two bugs | the summary, a request for changes with two conversations, the check red |
+| Their fix, with a run that stops after posting the approval, then a push without changes | the check stays red; the next run finishes the round, dismisses that approval, gives a new one and turns the check green, without Claude |
+| A person replaces the summary's text, then a push | a full review, in the same comment |
+| A push without changes | the summary names the new commit, approved again without Claude |
+| A pull request with eight rounds of v0.7.0 and earlier, then a new finding | the old record is taken over, its comment becomes the summary |
+| Dependabot's pull requests from v0.7.0, rebased without anything new | the old comment becomes the summary, nothing posted |
+| `/review` on one of them | the summary has the review; the answer to the command and every message of v0.7.0 are folded away |
+
+Screenshots of the first pull request and of an approved one look like the mock-ups. A record that does
+not fit was not tried there; the unit tests cover it.
 
 ### Prompt comparison
 

@@ -70,6 +70,9 @@ commit with its base, and every finding with a stable ID and a status (open, fix
 withdrawn). IDs do not depend on line numbers, so a finding is not reported twice when the code
 moves.
 
+The comment is also the summary that people read:
+[What a review looks like](#what-a-review-looks-like).
+
 The ledger is trusted only when the action's own account both wrote the comment and last edited it:
 anyone with write access can edit the comment, and its author does not change. A ledger that fails
 this check is ignored, and the review is full. It stays simple: a record, not a rule engine.
@@ -82,8 +85,8 @@ this check is ignored, and the review is full. It stays simple: a record, not a 
 
 #### Usage limits
 
-A short rate limit gets one retry. When the plan's quota is gone, the pull request gets a clear "not
-reviewed" notice.
+A short rate limit gets one retry. When the plan's quota is gone, the summary says clearly that the
+newest version was not reviewed.
 
 ### Repository guidance
 
@@ -107,13 +110,21 @@ model, effort. Only people with write access can use it:
 
 ### What a review looks like
 
-- One GitHub review per run, like a human's: a summary plus inline comments.
-- The review approves or requests changes. An approval of older code is dismissed when new code
-  arrives.
-- When a new review is posted, the action hides its older ones as "Outdated", so only the latest
-  summary shows. An older review stays visible while one of its comments that asks for a change is
-  unresolved; open nits do not keep it visible. GitHub starts no workflow when a thread is resolved,
-  so such a review is hidden at the next run.
+Up to v0.7.0 every push got a review with a text of its own, next to a comment with the findings. A
+finding that was fixed then appeared in three places. The owner chose this form from mock-ups:
+
+- One summary per pull request, a comment that is edited after every round. From top to bottom: the
+  result, what the pull request does in at most three sentences, where that differs from its
+  description, what has to happen before the merge, warnings, and a table of the open findings with
+  links. Everything that is rarely needed is folded away.
+- The paragraph on what the pull request does is always there, because the official description can
+  be missing or wrong.
+- A GitHub review is posted for new findings on the diff, for an approval, and for a request for
+  changes when none is in force. A push that only fixes things is silent. The review has no text, or
+  one line with a link to the summary when it neither has conversations nor approves.
+- An approval of older code is dismissed when new code arrives.
+- "Not reviewed" and similar notices are part of the summary, above what the last review said.
+- The answer to a `/review` is folded away once it is served.
 - Every finding is checked against the code before it is reported. One that cannot be confirmed is
   dropped.
 - Each inline comment has a title, the parts Problem, Why it matters and Fix, and in small text the
@@ -124,8 +135,8 @@ model, effort. Only people with write access can use it:
   problems that were looked for, so that a careful review does not look like a superficial one. This
   is information only. A script adds that nothing was run.
 - Findings on lines outside the diff go in the summary, because GitHub cannot attach them inline.
-- At most five nits per review. In late rounds, minor findings are folded into a single comment.
-- The summary ends with one collapsed "Prompt for AI agents" that covers all open findings, ready to
+- At most five nits per review. In late rounds, minor findings are only in the summary.
+- The summary has one collapsed "Prompt for AI agents" that covers all open findings, ready to
   paste into a coding agent.
 - A reaction on the pull request shows progress, then the result:
 

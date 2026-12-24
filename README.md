@@ -1,6 +1,7 @@
 # ai-code-review
 
-A GitHub Action that reviews pull requests with Claude and posts its findings as inline comments.
+A GitHub Action that reviews pull requests with Claude: one summary that stays up to date, and the
+findings as inline comments.
 Built on [`anthropics/claude-code-action`](https://github.com/anthropics/claude-code-action), and
 paid for by a Claude subscription.
 
@@ -23,9 +24,10 @@ paid for by a Claude subscription.
   pinned GitHub Action with the tag in its comment, and a wrong commit blocks the pull request.
 - Can look into [related repositories](#related-repositories), such as a shared library, also as
   they are in an open pull request there.
-- Posts one review with inline findings. Each one says what the problem is, why it matters and how to
-  fix it, with a change to apply with one click where a small one fits, or a sketch of the fix. The
-  review also has a prompt with all findings, to hand to a coding agent.
+- Keeps one [summary](#the-summary) up to date instead of adding a new one for every push.
+- Posts new findings on the diff as inline comments. Each finding says what the problem is, why it
+  matters and how to fix it, with a change to apply with one click where a small one fits, or a
+  sketch of the fix.
 - Says briefly what it examined, what it looked for without finding it, and what it could not judge,
   so that "no findings" says more. This does not change the result.
 - Reacts to the pull request: 👀 while it works, then 👍 (nothing found), 😕 (remarks only) or
@@ -43,6 +45,23 @@ Comment `/review` to ask for one, also on a draft, a fork or code that was revie
 the [inputs](#inputs). Without a scope, the command looks at what is new since the last round and at
 the open findings, or at everything when there is neither. `incremental` falls back to a full review
 when there is nothing to compare with. Only people with write access can use the command.
+
+### The summary
+
+The App writes one comment and edits it after every round. It says whether anything has to change,
+what the pull request does, and how that differs from its description, and has a table of the open
+findings with links to their conversations. The rest is folded away: findings without a conversation
+(not on the diff, or minor ones of a later round), what was fixed or withdrawn, a prompt with all open
+findings for a coding agent, and what was checked.
+
+A push that only fixes things changes the summary and posts nothing. A new review appears only for
+new findings on the diff, for an approval, and for a request for changes when none is in force. When
+a version was not reviewed, because the change is too large, for example, the summary says so.
+
+The summary is also the reviewer's record, so do not edit it: an edited one is ignored, the next
+review is full, and it writes a new text. A record has limited room. If blocking findings no longer
+fit into it, the App says so and never approves that pull request again, because one of them could
+still be open.
 
 ## Setup
 
@@ -68,7 +87,7 @@ active rules of the target branch
 - require branches to be up to date before merging, and
 - require the check `ai-code-review (<branch>)` **from this App**, not from any source.
 
-When one is missing, the review stays a comment that names it. To set approvals up:
+When one is missing, there is no approval, and the summary names it. To set approvals up:
 
 1. Give the App the permissions **Checks: Read and write** and **Contents: Read and write**, and
    accept them on the installation. Without the first, every run with `approve` fails. Without the
@@ -98,7 +117,7 @@ What to expect:
   `/review` succeeds. With nothing but excluded files there is nothing to review, so it stays red, and
   only a person who may bypass the rules can merge. A bot's update in a lock file alone is reviewed
   by its release notes, so it does not end like that.
-- It can be green without an approval, when the review is only a comment. It then still says that the
+- It can be green without an approval, when the App may not give one. It then still says that the
   commit was reviewed, but without the up-to-date rule that commit may lack the newest code of the
   target branch. Never require the check without that rule.
 
@@ -219,7 +238,7 @@ All are optional, except `app-client-id`.
 | `full-review` | `strong` | which of the two reviews a whole pull request |
 | `incremental-review` | `strong` | which of the two reviews what is new since the last round; `weak` uses less of the plan |
 | `effort` | `medium` | `low`, `medium` or `high`; the review fails with any other value |
-| `exclude` | lock files, minified and vendored files | changed files that are not reviewed, one glob pattern per line; the review lists them |
+| `exclude` | lock files, minified and vendored files | changed files that are not reviewed, one glob pattern per line; the summary lists them |
 | `max-changed-lines` | `4000` | a larger change gets a notice instead of a review; `/review` allows five times as much |
 | `guidance-file` | `.agents/skills/adversarial-review/SKILL.md` | the files with the repository's [review rules](#review-rules), one path per line, read from the default branch |
 | `extra-prompt` |  | more instructions for the reviewer |
