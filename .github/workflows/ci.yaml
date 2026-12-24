@@ -155,7 +155,6 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I tests/isolation/isolation.py check "${RUNNER_TEMP}/isolation"
-          [[ "$(jq -r .summary "${ANSWER_FILE}")" == ok ]]
           [[ ! -e "${RUNNER_TEMP}/claude-execution-output.json" ]]
 
       # The same again with the tool that fetches related repositories.
@@ -189,7 +188,6 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I tests/isolation/isolation.py check "${RUNNER_TEMP}/isolation-related"
-          [[ "$(jq -r .summary "${ANSWER_FILE}")" == ok ]]
           [[ ! -e "${RUNNER_TEMP}/claude-execution-output.json" ]]
 
   # Reports inline PR review comments over a diff range; a push or a manual dispatch has neither a

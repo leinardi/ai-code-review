@@ -28,6 +28,7 @@ import base64
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -55,9 +56,9 @@ def output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
-def check(monkeypatch: pytest.MonkeyPatch, **changes: str) -> int:
+def check(monkeypatch: pytest.MonkeyPatch, checked: Any = None, **changes: str) -> int:
     finding = {"path": "a.py", "line": 1, "start_line": None, "side": "RIGHT", "severity": "low", "category": "security", "title": "T", "body": "B"}
-    answer = {"summary": "S", "verdict": "approve", "earlier": [], "findings": [{**finding, "suggestion": None, **changes}]}
+    answer = {"summary": "S", "verdict": "approve", "earlier": [], "findings": [{**finding, "suggestion": None, **changes}], "checked": checked}
     path = Path(os.environ["RUNNER_TEMP"]) / "answer.json"
     path.write_text(json.dumps(answer), encoding="utf-8")
     monkeypatch.setenv("ANSWER_FILE", str(path))
@@ -92,4 +93,10 @@ def test_ordinary_answer_leaves(output: Path, monkeypatch: pytest.MonkeyPatch) -
 )
 def test_secret_does_not(output: Path, monkeypatch: pytest.MonkeyPatch, name: str, text: str) -> None:
     assert check(monkeypatch, **{name: f"see {text} here"}) == 1
+    assert output.read_text(encoding="utf-8") == ""
+
+
+@pytest.mark.parametrize("checked", [{"examined": JOB}, {"looked_for": [GOOGLE]}, {"not_judged": ["x", CLAUDE]}, {JOB: 1}, [[RELATED]], RELATED])
+def test_secret_in_what_was_checked_does_not(output: Path, monkeypatch: pytest.MonkeyPatch, checked: Any) -> None:
+    assert check(monkeypatch, checked) == 1
     assert output.read_text(encoding="utf-8") == ""

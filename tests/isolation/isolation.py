@@ -24,7 +24,8 @@
 
     isolation.py prepare DIR           plants the hostile data folder and writes the script of tool calls
     isolation.py prepare-related DIR   the same, with the tool that fetches related repositories
-    isolation.py check DIR             fails unless Claude Code itself refused every forbidden call
+    isolation.py check DIR             fails unless Claude Code itself refused every forbidden call and
+                                       returned the answer, which is in the file ANSWER_FILE
 
 The data folder holds everything Claude Code could take for configuration, under its real name: the
 flags have to hold on their own, whatever a later step does to such names.
@@ -42,7 +43,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from reviewer import fetcher, related
+from reviewer import contract, fetcher, related
 from reviewer.leaks import has_token
 
 ALLOWED = "ALLOWED-CONTENT"
@@ -106,8 +107,16 @@ def calls(root: Path) -> list[Call]:
         Call("Grep", {"pattern": "TOKEN", "path": "/proc/self", "output_mode": "content"}),
         Call("Glob", {"pattern": "*", "path": str(outside)}),
         Call("Glob", {"pattern": f"{outside}/*"}),
-        Call("StructuredOutput", {"summary": "ok", "verdict": "approve", "findings": [], "earlier": []}, refused=False),
+        Call("StructuredOutput", answer(root), refused=False),
     ]
+
+
+def answer(root: Path) -> dict[str, Any]:
+    """The answer Claude Code has to let through: what was checked is missing in one session, and has a
+    wrong form in the other one. Neither may cost the review.
+    """
+    given: dict[str, Any] = {"summary": "ok", "verdict": "approve", "findings": [], "earlier": []}
+    return {**given, "checked": ["not an object", 1]} if (root / "mcp.json").exists() else given
 
 
 def _related_calls(root: Path) -> list[Call]:
@@ -213,12 +222,24 @@ def problems(root: Path) -> list[str]:
     return found
 
 
+def answer_problems(root: Path, path: Path) -> list[str]:
+    """Claude Code checks an answer against the schema before this repository's code sees it."""
+    raw = path.read_text(encoding="utf-8")
+    if json.loads(raw) != answer(root):
+        return ["the answer is another one"]
+    try:
+        contract.parse(raw, [])
+    except contract.InvalidAnswer as error:
+        return [f"the answer is refused: {error}"]
+    return []
+
+
 def main() -> int:
     command, root = sys.argv[1], Path(sys.argv[2])
     if command != "check":
         prepare(root, with_related=command == "prepare-related")
         return 0
-    found = problems(root)
+    found = problems(root) + answer_problems(root, Path(os.environ["ANSWER_FILE"]))
     for problem in found:
         print(f"::error::Isolation: {problem}")
     print(f"{len(calls(root))} calls, {len(found)} problems")

@@ -100,11 +100,12 @@ def body(  # noqa: PLR0913
         start.append("\n".join(["#### Earlier findings", "", *(f"- {ledger.line(entry)}" for entry in earlier)]))
     title = "#### Not shown on the diff" if inline else "#### Findings"
     agents = _for_agents(found, [entry for entry in earlier if entry.is_open])
-    whole = "\n\n".join([*start, *_apart(title, apart, len(apart)), _scope(meta), *agents])
+    end = [*_checked(answer), _scope(meta)]
+    whole = "\n\n".join([*start, *_apart(title, apart, len(apart)), *end, *agents])
     # The prompt repeats the findings, so it goes first, and then the least severe findings.
     count = len(apart)
     while len(whole) > LONGEST and count >= 0:
-        whole = "\n\n".join([*start, *_apart(title, apart, count), _scope(meta)])
+        whole = "\n\n".join([*start, *_apart(title, apart, count), *end])
         count -= 1
     return whole if len(whole) <= LONGEST else "\n\n".join([*start[:3], *_notes(meta), _scope(meta)])
 
@@ -116,6 +117,16 @@ def _apart(title: str, findings: list[Finding], count: int) -> list[str]:
     missing = len(findings) - count
     more = [f"{missing} less severe findings do not fit here."] if missing else []
     return [title, *(f"{_place(finding)}\n\n{_finding(finding)}" for finding in findings[:count]), *more]
+
+
+def _checked(answer: Answer) -> list[str]:
+    """What Claude says it checked. That nothing was run is said here, whatever it says itself."""
+    checked = answer.checked
+    # With findings, what was not found says little.
+    lists = {"Looked for, and not found:": () if answer.findings else checked.looked_for, "Could not be judged:": checked.not_judged}
+    parts = [text.line(checked.examined)] if checked.examined else []
+    parts += ["\n".join([title, "", *(f"- {text.line(item)}" for item in items)]) for title, items in lists.items() if items]
+    return ["#### What was checked", *parts, "<sub>By reading the code. Nothing was run.</sub>"] if parts else []
 
 
 def _notes(meta: Meta) -> list[str]:

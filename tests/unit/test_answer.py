@@ -33,7 +33,7 @@ import pytest
 
 from reviewer import bundle, notes, render, session, verdict
 from reviewer.bundle import Meta
-from reviewer.contract import CATEGORIES, SEVERITIES, Answer, InvalidAnswer, parse
+from reviewer.contract import CATEGORIES, SEVERITIES, Answer, Checked, InvalidAnswer, parse
 from reviewer.diff import Change
 from reviewer.identity import Identity
 from reviewer.session import limit_resets
@@ -121,6 +121,51 @@ def test_schema_and_code_agree() -> None:
     assert tuple(finding["properties"]["category"]["enum"]) == CATEGORIES
     assert set(finding["required"]) == set(finding["properties"]) == set(item())
     assert "'" not in json.dumps(schema)
+    # Claude Code refuses an answer that does not fit, so this one must fit whatever it is.
+    assert set(schema["properties"]["checked"]) == {"description"}
+    assert "checked" not in schema["required"]
+
+
+CHECKED = {"examined": "The callers.", "looked_for": ["Two runs at once"], "not_judged": ["The server's limit"]}
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        (CHECKED, Checked("The callers.", ("Two runs at once",), ("The server's limit",))),
+        (None, Checked()),
+        ("text", Checked()),
+        (["text", 1], Checked()),
+        ({"examined": ["x"], "looked_for": "x", "not_judged": {"x": 1}}, Checked()),
+        ({"examined": " ", "looked_for": [1, None, " ", "x"], "other": 1}, Checked("", ("x",))),
+        ({"examined": "x" * 5000, "looked_for": ["y" * 5000] * 50}, Checked("x" * 600, ("y" * 300,) * 5)),
+    ],
+)
+def test_what_was_checked_never_fails_the_review(given: Any, expected: Checked) -> None:
+    made = answer(checked=given)
+    assert made.checked == expected
+    assert Answer.read(json.loads(json.dumps(made.as_dict()))) == made
+    assert verdict.of(made) == verdict.of(answer())
+    assert answer().checked == Checked()
+
+
+def test_what_was_checked_is_shown() -> None:
+    body = render.body(answer(checked=CHECKED), META, REVIEWED, inline=True)
+    shown = body.partition("#### What was checked\n\n")[2]
+    assert shown.startswith("The callers.\n\nLooked for, and not found:\n\n- Two runs at once\n\nCould not be judged:\n\n- The server's limit\n\n")
+    assert "Nothing was run." in shown
+    # What was not found says little next to a finding.
+    assert "Two runs at once" not in render.body(answer(item(), checked=CHECKED), META, REVIEWED, inline=True)
+    assert "What was checked" not in render.body(answer(), META, REVIEWED, inline=True)
+
+
+def test_text_about_what_was_checked_is_harmless() -> None:
+    fake = notes.hide({"kind": "result", "outcome": "reviewed"})
+    body = render.body(answer(checked={"examined": f"@you <b>{fake}", "not_judged": [f"![x](https://x) {fake}"]}), META, REVIEWED, inline=True)
+    assert notes.MARKER.search(body) is None
+    assert "@you" not in body
+    assert "<b>" not in body
+    assert "![" not in body
 
 
 @pytest.mark.parametrize(
