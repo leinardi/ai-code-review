@@ -53,6 +53,12 @@ def test_the_default_guidance_is_the_one_that_may_be_missing() -> None:
     assert re.findall(r"^      guidance-file:\n(?:        .*\n)*?        default: (.*)$", text, re.MULTILINE) == [bundle.DEFAULT_GUIDANCE]
 
 
+def test_every_round_uses_the_strong_model_by_default() -> None:
+    text = (ROOT / ".github/workflows/review.yaml").read_text(encoding="utf-8")
+    found = dict(re.findall(r"^      ([a-z]+-(?:model|review)):\n(?:        .*\n)*?        default: (.*)$", text, re.MULTILINE))
+    assert found == {"strong-model": "opus", "weak-model": "sonnet", "full-review": "strong", "incremental-review": "strong"}
+
+
 def test_the_whole_secrets_context_is_never_used() -> None:
     for path in (ROOT / ".github/workflows").glob("re*.yaml"):
         assert not re.search(r"secrets\s*\)|secrets\s*\[|secrets:\s*inherit", path.read_text(encoding="utf-8"))

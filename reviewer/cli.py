@@ -266,12 +266,19 @@ def _stage(git: Git, reviewed: Identity, data: Path, changes: list[Change], abou
     bundle.write(data, staged, changes, replace(meta, excluded=tuple(left_out)), about)
 
 
-def _check_effort() -> None:
-    """Before anything else: Claude Code's own message about it would be hard to find."""
-    effort = os.environ["EFFORT"]
-    if effort not in command.EFFORTS:
-        *others, last = command.EFFORTS
-        raise InvalidSetting(f"The input effort is {json.dumps(effort)}, but it has to be {', '.join(others)} or {last}.")
+def _check_settings() -> None:
+    """Before anything else: Claude Code's own message about one would be hard to find."""
+    for name, values in {"effort": command.EFFORTS, "full-review": command.TIERS, "incremental-review": command.TIERS}.items():
+        value = os.environ[name.upper().replace("-", "_")]
+        if value not in values:
+            *others, last = values
+            raise InvalidSetting(f"The input {name} is {json.dumps(value)}, but it has to be {', '.join(others)} or {last}.")
+
+
+def _model(tier: str | None, *, is_full: bool) -> str:
+    """The model for this round. tier is what a command asked for."""
+    chosen = tier or os.environ["FULL_REVIEW" if is_full else "INCREMENTAL_REVIEW"]
+    return os.environ["WEAK_MODEL" if chosen == "weak" else "STRONG_MODEL"]
 
 
 def _rules() -> tuple[str, tuple[str, ...]]:
@@ -307,7 +314,7 @@ def _is_gapless(current: Ledger | None, reviewed: Identity) -> bool:
 
 
 def run_bundle() -> int:
-    _check_effort()
+    _check_settings()
     plan, work, reviewed = _plan(), _work(), _identity(_plan())
     git = _fetched(work, reviewed)
 
@@ -338,8 +345,7 @@ def run_bundle() -> int:
     if meta.status == bundle.NOTHING and is_update:
         # The release notes are worth a look, also when only lock files change.
         meta = replace(meta, status=bundle.REVIEW)
-    tier = plan.options.tier or ("weak" if since else "strong")
-    model = os.environ["LATE_MODEL"] if tier == "weak" else os.environ["MODEL"]
+    model = _model(plan.options.tier, is_full=not since)
     meta = replace(meta, model=model, effort=plan.options.effort or os.environ["EFFORT"], since=seen if since else "")
     meta = replace(meta, is_complete=not since or _is_approving() or _is_gapless(current, reviewed), has_new_base=has_new_base)
     print(f"{meta.status}: {meta.count} files, {meta.size} changed lines, {len(meta.excluded)} files excluded")

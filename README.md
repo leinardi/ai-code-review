@@ -13,9 +13,9 @@ paid for by a Claude subscription.
 - Reviews a pull request when it is opened, on every push, when it is marked ready and when its base
   branch changes. A draft is reviewed once, when it is opened.
 - Works in rounds. The first review covers the whole pull request. Later ones check what became of
-  each open finding and look only at what is new, with a cheaper model. A push that changes nothing
-  in the pull request itself, such as a rebase or an amended commit message, is skipped. With
-  approvals, a rebase gets a short review of what the target branch gained.
+  each open finding and look only at what is new. A push that changes nothing in the pull request
+  itself, such as a rebase or an amended commit message, is skipped. With approvals, a rebase gets a
+  short review of what the target branch gained.
 - Reads the replies to its findings, from people with write access. A reply is checked against the
   code, so a finding is withdrawn only when it was wrong.
 - Knows what a dependency update brings: it reads the release notes between the two versions, looks
@@ -38,10 +38,10 @@ Comment `/review` to ask for one, also on a draft, a fork or code that was revie
 /review [full|incremental] [strong|weak] [low|medium|high]
 ```
 
-`strong` and `weak` choose between the two models below, and the last word sets the effort. Without
-a scope, the command looks at what is new since the last round and at the open findings, or at
-everything when there is neither. `incremental` falls back to a full review when there is nothing to
-compare with. Only people with write access can use the command.
+`strong` and `weak` choose the model, and the last word sets the effort. What is left out comes from
+the [inputs](#inputs). Without a scope, the command looks at what is new since the last round and at
+the open findings, or at everything when there is neither. `incremental` falls back to a full review
+when there is nothing to compare with. Only people with write access can use the command.
 
 ## Setup
 
@@ -213,8 +213,10 @@ All are optional, except `app-client-id`.
 | --- | --- | --- |
 | `app-client-id` |  | the App's client ID |
 | `allowed-bots` | `dependabot[bot]` | bots whose pull requests are reviewed, separated by commas; `""` for none |
-| `model` | `opus` | the model of a full review, and of `strong` |
-| `late-model` | `sonnet` | the model of the later rounds, and of `weak` |
+| `strong-model` | `opus` | the model that `strong` stands for |
+| `weak-model` | `sonnet` | the model that `weak` stands for |
+| `full-review` | `strong` | which of the two reviews a whole pull request |
+| `incremental-review` | `strong` | which of the two reviews what is new since the last round; `weak` uses less of the plan |
 | `effort` | `medium` | `low`, `medium` or `high`; the review fails with any other value |
 | `exclude` | lock files, minified and vendored files | changed files that are not reviewed, one glob pattern per line; the review lists them |
 | `max-changed-lines` | `4000` | a larger change gets a notice instead of a review; `/review` allows five times as much |

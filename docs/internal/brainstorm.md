@@ -37,9 +37,11 @@ It serves both public and private repositories, so two things matter from the st
 
 - Two scopes: **full** (the whole pull request) and **incremental** (what changed since the last
   reviewed commit).
-- The first review is full and uses a strong model. Follow-up reviews are incremental and use a
-  cheaper one, to save usage.
-- Defaults: the strong model is Opus and `effort` is `medium`. Both are inputs.
+- The first review is full, and follow-up reviews are incremental.
+- There are two models, strong (Opus) and weak (Sonnet). Two more inputs say which of them a full and
+  an incremental review use. Both default to strong: a fix can break as much as the first version, so
+  it deserves the same reviewer. `weak` is there to save usage.
+- `effort` is `medium` by default. All of these are inputs.
 - Excluded paths (lockfiles, generated or vendored files) and a size limit keep usage down. The
   review always says what was left out, and a pull request over the limit gets a notice instead of a
   partial review.
@@ -49,7 +51,8 @@ It serves both public and private repositories, so two things matter from the st
 [adversarial-review-loop](https://github.com/leinardi/adversarial-review-loop) (ARL) already solves
 the multi-round problem. The parts that apply here:
 
-- Round 1 uses `model` and later rounds use `late_model`: Opus, then Sonnet.
+- ARL uses a cheaper model for later rounds. Here every round uses the strong one, unless an input
+  says otherwise.
 - Every round is a fresh reviewer. It gets the earlier findings as a record, not as a resumed
   session.
 - A later round accounts for every open finding (fixed, still open or withdrawn), then reviews the
@@ -230,7 +233,7 @@ Checked on 2026-12-23 against the official documentation and the action's source
    diff, which in practice means an amended commit message. It is taken only from a ledger that
    passes the trust check; otherwise the review runs in full. After a rebase or an "Update branch"
    the diff can be identical and the pull request still broken, because a helper it uses has
-   changed. Such a push gets a short review with the cheaper model when approvals are on, and is
+   changed. Such a push gets a short review when approvals are on, and is
    skipped when they are off.
 4. **Rebase with real changes.** Only the difference between the old and new versions of the pull
    request's diff is reviewed. If it cannot be worked out, the review is full.

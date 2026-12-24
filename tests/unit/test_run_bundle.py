@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,7 @@ from test_scope import PullRequest
 
 from fakes import APP, REPO, FakeGitHub, pull
 from reviewer import bundle, cli, ledger, related, render, verdict
+from reviewer.command import Options
 from reviewer.contract import Answer
 from reviewer.identity import Identity
 from reviewer.start import RUN, Plan
@@ -79,8 +81,10 @@ class Round:
             "REQUEST": json.dumps({"trigger": "auto", "action": "synchronize", "pr": 7, "command": 0, "target": ""}),
             "MAX_CHANGED_LINES": "10",
             "EXCLUDE": "*.lock",
-            "MODEL": "opus",
-            "LATE_MODEL": "sonnet",
+            "STRONG_MODEL": "opus",
+            "WEAK_MODEL": "sonnet",
+            "FULL_REVIEW": "strong",
+            "INCREMENTAL_REVIEW": "weak",
             "EFFORT": "medium",
             "GUIDANCE_FILE": "",
             "EXTRA_PROMPT": "",
@@ -130,6 +134,31 @@ def test_later_round_shows_what_is_new(rounds: Round, approve: bool) -> None:
     assert "earlier.json" in done["data"]
     assert "since" in done["data"]
     assert "base" not in done["data"]
+
+
+@pytest.mark.parametrize(
+    ("full", "incremental", "tier", "expected"),
+    [
+        ("strong", "strong", None, ("opus", "opus")),
+        ("strong", "weak", None, ("opus", "sonnet")),
+        ("weak", "strong", None, ("sonnet", "opus")),
+        # What a command says counts, whatever the inputs are.
+        ("strong", "strong", "weak", ("sonnet", "sonnet")),
+        ("weak", "weak", "strong", ("opus", "opus")),
+    ],
+)
+def test_model_of_a_round(  # noqa: PLR0913, PLR0917
+    rounds: Round, monkeypatch: pytest.MonkeyPatch, full: str, incremental: str, tier: str | None, expected: tuple[str, str]
+) -> None:
+    read = cli._plan
+    monkeypatch.setattr(cli, "_plan", lambda: replace(read(), options=Options(tier=tier)))
+    inputs = {"FULL_REVIEW": full, "INCREMENTAL_REVIEW": incremental}
+    first = rounds.run(rounds.change.base, approve=False, **inputs)["meta"]
+    rounds.reviewed(checked=rounds.first)
+    rounds.change.repo.commit({"b.txt": "new\n"})
+    later = rounds.run(rounds.change.base, approve=False, **inputs)["meta"]
+    assert (first["since"], later["since"]) == ("", rounds.change.reviewed)
+    assert (first["model"], later["model"]) == expected
 
 
 def test_new_target_branch_is_looked_at_only_for_an_approval(rounds: Round) -> None:
@@ -371,14 +400,24 @@ def test_review_rules(rounds: Round) -> None:
     assert done["meta"]["unread_rules"] == ["AGENT.md: there is no such file on the default branch"]
 
 
-@pytest.mark.parametrize("effort", ["hgih", "", "High", "max", "low\n"])
-def test_wrong_effort_ends_before_anything_is_fetched(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], effort: str) -> None:
+@pytest.mark.parametrize(
+    ("name", "value", "accepted"),
+    [
+        *(("effort", value, "low, medium or high") for value in ("hgih", "", "High", "max", "low\n")),
+        *((name, value, "strong or weak") for name in ("full-review", "incremental-review") for value in ("", "opus", "Weak")),
+    ],
+)
+def test_wrong_input_ends_before_anything_is_fetched(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], name: str, value: str, accepted: str
+) -> None:
+    inputs = {"effort": "low", "full-review": "strong", "incremental-review": "weak", name: value}
+    for key, given in inputs.items():
+        monkeypatch.setenv(key.upper().replace("-", "_"), given)
     # Nothing else is set, so any further step would raise.
-    monkeypatch.setenv("EFFORT", effort)
     monkeypatch.delenv("PLAN", raising=False)
     assert cli.main(["bundle"]) == 1
     [line] = capsys.readouterr().out.splitlines()
-    assert line == f"::error::The input effort is {json.dumps(effort)}, but it has to be low, medium or high."
+    assert line == f"::error::The input {name} is {json.dumps(value)}, but it has to be {accepted}."
 
 
 def test_long_list_is_read_to_its_end(rounds: Round) -> None:
