@@ -237,7 +237,7 @@ def _copy_related(work: Path, data: Path, found: related.Found, *, is_public: bo
         return "", ""
     states = related.copy_all(found.repos, work / related.FOLDER, data)
     print(f"Related repositories: {list(states.values()).count(related.EAGER)} copied, {len(found.repos)} in all")
-    listed = related.text(found, states, fetcher.TOOL, is_public=is_public)
+    listed = related.text(found, states, fetcher.TOOL, data, is_public=is_public)
     sources = [repo.source for repo in found.repos if states.get(repo.source.name) == related.ON_DEMAND]
     if not sources:
         return listed, ""

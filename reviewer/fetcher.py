@@ -103,7 +103,7 @@ class Server:
             place = related.copy(source, self._work, self._data)
         except related.ERRORS as error:
             return _said(f"It could not be fetched ({type(error).__name__}). Go on without it.", is_error=True)
-        return _said(f"Its files are in {place}", is_error=False)
+        return _said(f"Its files are in `{place}`.{related.about_omitted(source, self._data)}", is_error=False)
 
 
 def _said(text: str, *, is_error: bool) -> dict[str, Any]:

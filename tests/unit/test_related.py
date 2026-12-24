@@ -232,12 +232,12 @@ def test_what_cannot_be_copied_is_said(origin: Source, tmp_path: Path) -> None:
     )
     states = related.copy_all(repos, tmp_path / "work", data)
     assert not (data / "related/o/gone").exists()
-    good, bad, later = related.text(related.Found(repos), states, "tool", is_public=True).split("\n")
+    good, bad, later = related.text(related.Found(repos), states, "tool", data, is_public=True).split("\n")
     assert good.startswith("- `o/.claude`, in `related/o/.claude.inert/`. Good. With its pull request #3")
     assert "never quote" in good
     assert bad == "- `o/gone`, could not be fetched. Gone."
     assert later == "- `o/later`, not there yet, `tool` gets it. Later."
-    assert "never quote" not in related.text(related.Found(repos), states, "tool", is_public=False)
+    assert "never quote" not in related.text(related.Found(repos), states, "tool", data, is_public=False)
 
 
 def test_copy_has_a_time_limit(origin: Source, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -267,7 +267,7 @@ def test_fetch_tool(origin: Source, tmp_path: Path) -> None:
     names: list[Any] = ["o/other", origin.url, "../x", None, ["o/.claude"], {}]
     assert all(ask(server, name)[0] for name in names)
     assert list(data.iterdir()) == []
-    assert ask(server, origin.name) == (False, f"Its files are in {data}/related/o/.claude.inert")
+    assert ask(server, origin.name) == (False, f"Its files are in `{data}/related/o/.claude.inert`.")
     assert ask(server, origin.name)[0] is False
     is_error, text = ask(server, "o/gone")
     assert is_error
@@ -302,3 +302,28 @@ def test_waiting_refuses_and_is_shown() -> None:
     assert "o/b#1" in body
     # Something that is not in the list is only said.
     assert not Meta(bundle.REVIEW, 1, 100, 1, unlisted=("o/b#1",)).is_refused
+
+
+def test_two_open_pull_requests_of_one_repository(tmp_path: Path) -> None:
+    """Only one of them can be copied, and the reviewer has to know."""
+    fake = github(**{f"/repos/o/eager/pulls/{number}": pull() for number in (3, 4, 5)})
+    [repo] = look_up(fake, LISTED, ("o/eager", 3), ("o/eager", 4), ("o/eager", 5)).repos
+    assert (repo.pull, repo.missing) == (5, (3, 4))
+    listed = related.text(related.Found((repo,)), {"o/eager": related.EAGER}, "tool", tmp_path, is_public=True)
+    assert "With its pull request #5" in listed
+    assert "It also depends on #3, #4 there, which the copy may not have." in listed
+
+
+def test_files_that_are_not_in_a_copy_are_listed(tmp_path: Path) -> None:
+    repo = Repo(tmp_path / "origin")
+    (tmp_path / "origin/link").symlink_to("a.txt")
+    repo.commit({"a.txt": "one\n"})
+    source = Source("o/a", f"file://{tmp_path / 'origin'}", "SECRET")
+    data = tmp_path / "data"
+    data.mkdir()
+    is_error, said = ask(fetcher.Server([source], tmp_path / "work", data), "o/a")
+    assert not is_error
+    assert said.endswith("Some of its files are not in the copy, see `related/_omitted/o--a.txt`.")
+    assert (data / "related/_omitted/o--a.txt").read_text(encoding="utf-8") == "link: symbolic link\n"
+    found = related.Found((related.Repo(source, "x", is_eager=True, is_private=False),))
+    assert "see `related/_omitted/o--a.txt`" in related.text(found, {"o/a": related.EAGER}, "tool", data, is_public=True)

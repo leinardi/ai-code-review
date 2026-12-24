@@ -98,16 +98,24 @@ class Source:
         """Where the copy is in the data folder, under a name no tool takes for configuration."""
         return f"{FOLDER}/{staging.inert(self.name)}"
 
+    @property
+    def omitted(self) -> str:
+        """The file that lists what the copy does not have. No account on GitHub has an underscore."""
+        return f"{FOLDER}/_omitted/{self.name.replace('/', '--')}.txt"
+
 
 @dataclass(frozen=True)
 class Repo:
-    """A related repository that can be read. pull is the unmerged pull request the copy has, if any."""
+    """A related repository that can be read. pull is the unmerged pull request the copy has, if any, and
+    missing are others that this change also depends on, but that it does not have.
+    """
 
     source: Source
     why: str
     is_eager: bool
     is_private: bool
     pull: int = 0
+    missing: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -210,7 +218,8 @@ def look_up(access: list[Access], listed: Listed, wanted: list[tuple[str, int]],
         if state != MERGED:
             waiting.append(f"{label}: {state}")
         if repo and commit:
-            known[name.lower()] = replace(repo, source=replace(repo.source, commit=commit), is_eager=True, pull=number)
+            missing = (*repo.missing, repo.pull) if repo.pull else ()
+            known[name.lower()] = replace(repo, source=replace(repo.source, commit=commit), is_eager=True, pull=number, missing=missing)
     return Found(tuple(repo for repo in known.values() if repo), tuple(waiting), tuple(unlisted))
 
 
@@ -257,11 +266,21 @@ def copy(source: Source, work: Path, data: Path) -> Path:
     place.mkdir()
     git.create()
     git.fetch(source.url, source.token, source.commit)
-    staging.stage(git, "FETCH_HEAD", place / "files")
+    staged = staging.stage(git, "FETCH_HEAD", place / "files")
+    if staged.omitted:
+        path = data / source.omitted
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lines = [f"{name}: {reason}".replace("\n", " ") for name, reason in staged.omitted.items()]
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     target.parent.mkdir(parents=True, exist_ok=True)
     # Only a complete copy gets there.
     (place / "files").rename(target)
     return target
+
+
+def about_omitted(source: Source, data: Path) -> str:
+    """Says where the files are listed that a copy does not have, if there are any."""
+    return f" Some of its files are not in the copy, see `{source.omitted}`." if (data / source.omitted).exists() else ""
 
 
 def copy_all(repos: tuple[Repo, ...], work: Path, data: Path) -> dict[str, str]:
@@ -282,13 +301,16 @@ def copy_all(repos: tuple[Repo, ...], work: Path, data: Path) -> dict[str, str]:
     return states
 
 
-def text(found: Found, states: dict[str, str], tool: str, *, is_public: bool) -> str:
+def text(found: Found, states: dict[str, str], tool: str, data: Path, *, is_public: bool) -> str:
     """The list for the prompt. All of it is from the default branch, but for the numbers."""
     lines = []
     for repo in found.repos:
         state = states.get(repo.source.name)
         where = {EAGER: f"in `{repo.source.folder}/`", ON_DEMAND: f"not there yet, `{tool}` gets it"}.get(state or "", "could not be fetched")
         pull = f" With its pull request #{repo.pull}, which is not merged and which this change depends on." if repo.pull and state else ""
+        if pull and repo.missing:
+            pull += f" It also depends on {', '.join(f'#{number}' for number in repo.missing)} there, which the copy may not have."
+        pull += about_omitted(repo.source, data)
         private = " It is private and your answer is public: never quote or describe its code." if repo.is_private and is_public else ""
         lines.append(f"- `{repo.source.name}`, {where}. {repo.why}{pull}{private}")
     return "\n".join(lines)
