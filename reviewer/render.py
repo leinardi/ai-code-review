@@ -31,6 +31,7 @@ from typing import Any
 from reviewer import bundle, notes, text, verdict
 from reviewer.bundle import Meta
 from reviewer.contract import FIXED, WITHDRAWN, Answer, Finding
+from reviewer.identity import Identity
 from reviewer.ledger import Entry, Ledger, Notice, Report
 
 MOST_NITS = 5
@@ -323,12 +324,13 @@ def _footer(now: Ledger, *, is_record: bool = True) -> str:
     return f"<sub>Reviewed {now.reviewed.head[:7]} · round {now.round}{model}{warning}</sub>"
 
 
-def notice(meta: Meta, *, head: str, is_command: bool) -> Notice:
+def notice(meta: Meta, version: Identity | None, *, is_command: bool) -> Notice:
     """For a pull request that is not reviewed because of its size or its files."""
+    head = version.head if version else ""
     if meta.status == bundle.NOTHING:
         listed = "\n".join(f"- {item}" for item in _codes([path[:LONGEST_PATH] for path in meta.excluded[:MOST_LISTED]]))
         more = f"\n- and {len(meta.excluded) - MOST_LISTED} more" if len(meta.excluded) > MOST_LISTED else ""
         content = "Every changed file is excluded by configuration.\n\n" + _details(f"Excluded ({len(meta.excluded)})", listed + more)
-        return Notice(f"Nothing to review in {head[:7]}", content, meta.status, head)
+        return Notice(f"Nothing to review in {head[:7]}", content, meta.status, version)
     again = "Split the pull request." if is_command else "Comment `/review` to have it reviewed anyway."
-    return Notice(f"Not reviewed: {head[:7]}", f"{meta.size} changed lines are more than the limit of {meta.limit}. {again}", meta.status, head)
+    return Notice(f"Not reviewed: {head[:7]}", f"{meta.size} changed lines are more than the limit of {meta.limit}. {again}", meta.status, version)

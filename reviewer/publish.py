@@ -260,7 +260,7 @@ def _failed(context: Context, job: Job, found: list[Note]) -> None:
         reason = f"The Claude plan has no usage left{until}. Comment `/review` after that."
     reviewed = job.plan.identity if job.plan else None
     title = f"Not reviewed: {reviewed.head[:7]}" if reviewed else "Not reviewed"
-    _finish(context, found, command, _notify(context, found, Notice(title, reason, FAILED, reviewed.head if reviewed else ""), command))
+    _finish(context, found, command, _notify(context, found, Notice(title, reason, FAILED, reviewed), command))
 
 
 def _ask_again(context: Context, command: int, found: list[Note]) -> str:
@@ -280,8 +280,7 @@ def _moved(context: Context, command: int, found: list[Note]) -> None:
 def _not_reviewable(context: Context, plan: Plan, meta: Meta, found: list[Note]) -> None:
     if plan.command in records.served(found):
         return
-    head = plan.identity.head if plan.identity else ""
-    notice = render.notice(meta, head=head, is_command=bool(plan.command))
+    notice = render.notice(meta, plan.identity, is_command=bool(plan.command))
     _finish(context, found, plan.command, _notify(context, found, notice, plan.command))
 
 
@@ -320,10 +319,11 @@ def _without_notice(context: Context, found: list[Note]) -> str:
 
 def _has_old_notice(found: list[Note], now: Identity) -> bool:
     """Whether the summary has a notice about another version. One about this version stays: a review that
-    somebody asked for has failed, for example.
+    somebody asked for has failed, for example. The same commit against another branch is another version. A
+    notice of v0.8.0 names only the commit.
     """
-    heads = [note.data.get("notice") for note in found if note.kind == notes.LEDGER]
-    return any(isinstance(head, str) and head != now.head for head in heads)
+    versions = [note.data.get("notice") for note in found if note.kind == notes.LEDGER]
+    return any(version not in (now.as_dict(), now.head) for version in versions if isinstance(version, (dict, str)))
 
 
 def _approve_again(context: Context, current: Ledger, place: int) -> None:

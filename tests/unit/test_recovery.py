@@ -638,6 +638,32 @@ def test_way_back_to_the_reviewed_version_ends_a_notice(runs: Runs) -> None:
     assert (runs.check, len(runs.github.comments)) == (checks.RED, 1)
 
 
+def test_way_back_to_the_reviewed_branch_ends_a_notice(runs: Runs) -> None:
+    runs.publish(WRONG)
+    runs.push(A, base="dev")
+    runs.publish(None, meta=Meta(bundle.TOO_LARGE, 5000, 4000, 9))
+    assert runs.github.summary.startswith("### ⚠️ Not reviewed: aaaaaaa\n")
+    runs.push(A)
+    assert runs.plan().status == start.SKIP
+    runs.publish(None)
+    assert runs.github.summary.startswith("### 🔴 Changes needed\n")
+    assert "Not reviewed" not in runs.github.summary
+
+
+@pytest.mark.parametrize(("head", "is_old"), [(A, False), (B, True)])
+def test_notice_of_v0_8_0_names_only_the_commit(runs: Runs, head: str, is_old: bool) -> None:
+    runs.publish(WRONG)
+    runs.push(B)
+    runs.publish(None, meta=Meta(bundle.TOO_LARGE, 5000, 4000, 9))
+    note = next(note for note in runs.github.comments if '"kind": "ledger"' in note["body"])
+    written = json.dumps(Identity(B, "main", "m" * 40).as_dict(), sort_keys=True)
+    assert f'"notice": {written}' in note["body"]
+    note["body"] = note["body"].replace(f'"notice": {written}', f'"notice": "{head}"')
+    runs.push(A)
+    runs.publish(None)
+    assert runs.github.summary.startswith("### 🔴 Changes needed\n") is is_old
+
+
 def test_notice_about_the_reviewed_version_stays(runs: Runs) -> None:
     runs.publish(WRONG)
     runs.publish(None, command=runs.ask(50), result="failure")

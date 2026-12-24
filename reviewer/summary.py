@@ -95,9 +95,14 @@ def _text(now: Ledger, links: Mapping[str, str], room: int, notice: Notice | Non
     return text(views[fitting]) if fitting < len(views) else render.heading(now, notice)
 
 
+def _version(notice: Notice) -> dict[str, str] | bool:
+    """What the hidden data says about a notice: the version it is about, if known."""
+    return notice.version.as_dict() if notice.version else True
+
+
 def page(known: Ledger, links: Mapping[str, str], notice: Notice | None = None) -> str:
     """The summary of a finished round."""
-    hidden = notes.hide(ledger.finished(known) | ({"notice": notice.head or True} if notice else {}))
+    hidden = notes.hide(ledger.finished(known) | ({"notice": _version(notice)} if notice else {}))
     return f"{_text(known, links, LONGEST - len(hidden), notice)}\n\n{hidden}"
 
 
@@ -150,5 +155,5 @@ def with_notice(current: Ledger | None, links: Mapping[str, str], notice: Notice
     """The last round, if there is one, under the reason why the newest version has no review."""
     if current:
         return page(kept(replace(current, command=command or current.command), links, LARGEST_RECORD), links, notice)
-    hidden = notes.hide({"kind": notes.LEDGER, "command": command or None, "notice": notice.head or True})
+    hidden = notes.hide({"kind": notes.LEDGER, "command": command or None, "notice": _version(notice)})
     return f"{render.summary(None, links, notice=notice)}\n\n{hidden}"
