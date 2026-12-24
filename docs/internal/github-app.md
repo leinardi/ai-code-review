@@ -27,7 +27,7 @@ Under **Repository permissions**, set these and leave everything else at "No acc
 | --- | --- | --- |
 | Contents | Read-only, or Read and write for approvals | Read code; see below |
 | Issues | Read and write | The reaction on the pull request |
-| Pull requests | Read and write | Reviews, inline comments, the findings record |
+| Pull requests | Read and write | Reviews, inline comments, the summary |
 | Checks | Read and write | The check `ai-code-review (<branch>)`, with `approve` on |
 | Metadata | Read-only | Mandatory, GitHub selects it |
 

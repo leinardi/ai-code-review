@@ -36,12 +36,11 @@ from typing import Any
 import pytest
 from test_git import Repo
 
-from fakes import FakeGitHub
-from reviewer import bundle, dependencies, fetcher, related, render, staging, verdict
+from fakes import FakeGitHub, summary_of
+from reviewer import bundle, dependencies, fetcher, related, staging
 from reviewer.bundle import Meta
 from reviewer.contract import Answer, Checked
 from reviewer.diff import Git
-from reviewer.identity import Identity
 from reviewer.related import Access, Budget, Entry, Source, Wanted
 
 SERVER = "https://github.test"
@@ -517,14 +516,14 @@ def test_staging_keeps_to_its_time_and_space(tagged: tuple[Source, dict[str, str
 def test_what_needs_a_release_is_a_warning() -> None:
     answer = Answer("Fine.", "approve", (), (), Checked(needs_release=("`v1` has no input `x` yet @you",)))
     meta = Meta(bundle.REVIEW, 1, 100, 1, unmerged=("a#3",))
-    body = render.body(answer, meta, Identity("a" * 40, "main", "m" * 40), inline=True, remark="")
-    assert f"**Result: {verdict.CLEAN}.**" in body
+    body = summary_of(answer, meta)
+    assert "### ✅ Ready to merge\n" in body
     assert (
         "> [!WARNING]\n> This works only once the change it depends on is released:\n>\n> - `v1` has no input `x` yet @\N{ZERO WIDTH SPACE}you"
         in body
     )
     # Nothing here depends on another pull request, so it means nothing.
-    assert "released" not in render.body(answer, Meta(bundle.REVIEW, 1, 100, 1), Identity("a" * 40, "main", "m" * 40), inline=True)
+    assert "released" not in summary_of(answer, Meta(bundle.REVIEW, 1, 100, 1))
 
 
 def test_fetch_tool_speaks_the_protocol(tmp_path: Path) -> None:
@@ -549,12 +548,12 @@ def test_fetch_tool_speaks_the_protocol(tmp_path: Path) -> None:
 
 def test_dependency_is_a_warning_and_no_block() -> None:
     answer = Answer("Fine.", "approve", (), ())
-    meta = Meta(bundle.REVIEW, 1, 100, 1, unmerged=("a#3",), unused=("o/b#1: why",))
+    meta = Meta(bundle.REVIEW, 1, 100, 1, unmerged=("a#3",), unused=("o/b#1: why",), effort="medium")
     assert Meta.read(meta.as_dict()) == meta
-    body = render.body(answer, meta, Identity("a" * 40, "main", "m" * 40), inline=True, remark="")
-    assert f"**Result: {verdict.CLEAN}.**" in body
+    body = summary_of(answer, meta)
+    assert "### ✅ Ready to merge\n" in body
     # As code, GitHub tells nobody at the other pull request.
-    assert "> [!WARNING]\n> Not merged yet, and this pull request depends on it: `a#3`" in body
+    assert "> [!WARNING]\n> Not merged yet, and this pull request depends on it:\n>\n> - `a#3`" in body
     assert "- `o/b#1: why`" in body
 
 

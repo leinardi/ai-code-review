@@ -49,6 +49,7 @@ LONGEST_TEXT = 4000
 LONGEST_PART = 1500
 LONGEST_PATH = 500
 MOST_CHECKED = 5
+LONGEST_DESCRIPTION = 1000
 LONGEST_EXAMINED = 600
 LONGEST_CHECKED = 300
 
@@ -83,15 +84,6 @@ class Finding:
     is_inline: bool = False
     is_late: bool = False
     id: str = ""
-
-    @property
-    def body(self) -> str:
-        """The three parts as one text, for agents."""
-        return self.joined(LONGEST_PART)
-
-    def joined(self, longest: int) -> str:
-        """The same, with at most this much of each part, so that a long one never costs the fix."""
-        return f"{self.problem[:longest]}\n\nWhy it matters: {self.impact[:longest]}\n\nFix: {self.fix[:longest]}"
 
 
 @dataclass(frozen=True)
@@ -132,11 +124,17 @@ def _texts(value: Any) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class Answer:
+    """description is what the whole pull request does, and differs where its own text says something else.
+    summary is about the result.
+    """
+
     summary: str
     verdict: str
     findings: tuple[Finding, ...]
     earlier: tuple[Account, ...] = ()
     checked: Checked = Checked()
+    description: str = ""
+    differs: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -147,7 +145,8 @@ class Answer:
         try:
             findings = tuple(Finding(**item) for item in data["findings"])
             earlier = tuple(Account(**item) for item in data["earlier"])
-            return cls(data["summary"], data["verdict"], findings, earlier, Checked.read(data.get("checked")))
+            texts = (data["description"], data["differs"])
+            return cls(data["summary"], data["verdict"], findings, earlier, Checked.read(data.get("checked")), *texts)
         except (KeyError, TypeError) as error:
             raise InvalidAnswer(f"unexpected form: {error}") from None
 
@@ -279,6 +278,8 @@ def parse(
         raise InvalidAnswer("not JSON") from None
     if not isinstance(data, dict) or not isinstance(data.get("findings"), list):
         raise InvalidAnswer("no list of findings")
+    if not isinstance(data.get("differs"), str):
+        raise InvalidAnswer("differs is not a text")
     by_path = {change.path: change for change in changes}
     news = None if since is None else {change.path: change for change in since}
     placed = [_placed(_finding(item, by_path), by_path) for item in data["findings"]]
@@ -290,4 +291,6 @@ def parse(
         findings=tuple(findings[:MOST_FINDINGS]),
         earlier=_accounts(data.get("earlier"), known),
         checked=Checked.read(data.get("checked")),
+        description=_string(data, "description", LONGEST_DESCRIPTION),
+        differs=data["differs"].strip()[:LONGEST_DESCRIPTION],
     )

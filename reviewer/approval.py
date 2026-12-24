@@ -37,6 +37,7 @@ from reviewer.identity import Identity
 
 APPROVED = "APPROVED"
 CHANGES_REQUESTED = "CHANGES_REQUESTED"
+DISMISSED = "DISMISSED"
 
 
 def check_name(base: str) -> str:
@@ -113,6 +114,22 @@ def dismiss_all(api: Api, pr: int, app: str) -> None:
     """After a review that is only a comment. That replaces no verdict, so an older one would go on counting."""
     for review in _in_force(api, pr, app):
         dismiss(api, pr, app, review, "A newer review has replaced this one.")
+
+
+def is_requesting(api: Api, pr: int, app: str) -> bool:
+    """Whether the App's newest verdict is a request for changes. One that an approval has replaced does
+    not come back when that is dismissed.
+    """
+    own = [item for item in get_all(api, f"pulls/{pr}/reviews") if item["user"] and item["user"]["login"] == f"{app}[bot]"]
+    verdicts = [item["state"] for item in own if item["state"] in (APPROVED, CHANGES_REQUESTED, DISMISSED)]
+    return verdicts[-1:] == [CHANGES_REQUESTED]
+
+
+def dismiss_approvals(api: Api, pr: int, app: str) -> None:
+    """Every one, also for the newest version. A request for changes stays."""
+    for review, state in _in_force(api, pr, app).items():
+        if state == APPROVED:
+            dismiss(api, pr, app, review, "Findings that block the merge may be lost, so a person has to decide.")
 
 
 def dismiss_outdated(api: Api, repo: str, pr: int, app: str, now: Identity) -> None:

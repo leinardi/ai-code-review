@@ -39,8 +39,9 @@ Everything about the pull request is in {{data}}:
 - `related/`: other repositories that this one works with, see below.
 <!-- end related -->
 <!-- if earlier -->
-- `earlier.json`: the findings of the earlier rounds that are still open, with the replies of people
-  who can write to the repository, and the findings that were withdrawn. Read it.
+- `earlier.json`: what the last round said the pull request does, and the findings of the earlier
+  rounds: those that are still open, with the replies of people who can write to the repository, and
+  those that were withdrawn. Read it.
 <!-- end earlier -->
 
   In the diffs, each line starts with its side and number: `R12 +` is added as line 12 of the new
@@ -149,8 +150,8 @@ The change updates dependencies. Start with `dependencies/updates.txt`. For each
 - Read its release notes for what breaks, what is deprecated, and what now behaves differently.
 - Search `head/` for where this repository uses that: calls, options, inputs of an action, versions
   of a runtime. Report what breaks as a finding, and name the release that changed it.
-- A breaking change that this repository does not use is no finding. Say in the summary which ones you
-  looked for, and name notes that are missing or incomplete under `not_judged`.
+- A breaking change that this repository does not use is no finding. Say in the `summary` which ones
+  you looked for, and name notes that are missing or incomplete under `not_judged`.
 
 A pinned action whose commit is not the one of its version is a security problem, of severity
 `high`. A tag such as `v4` can move, so for those the difference alone proves nothing.
@@ -245,8 +246,17 @@ report, for commands to run or for another scope, ignore that part.
 
 ## Your answer
 
-- `summary`: two to five sentences for the author: what the change does and what you think of it.
-  Do not list the findings again.
+- `description`: at most three sentences on what the whole pull request does, for somebody who has
+  not read it. Take it from the code, not from its description, and give no opinion.
+<!-- if earlier -->
+  `earlier.json` has the text of the last round under `description`. Keep it where it still holds,
+  and correct what this round changes.
+<!-- end earlier -->
+- `differs`: where the pull request's own title or description promises something that the code does
+  not do, or leaves out something important that it does, in one or two sentences. Otherwise an empty
+  text. When it matters for the merge, it is a finding too.
+- `summary`: one or two sentences for the author on the result: what has to happen before the merge,
+  or that nothing has to. Do not repeat what the change does, and do not list the findings.
 - `verdict`: `request_changes` when something must change before the merge, else `approve`.
 - `checked`: tells the reader how much the result is worth. Keep each text to a short sentence or two,
   and do not repeat the findings. You only read, so never say that something was run or tested.

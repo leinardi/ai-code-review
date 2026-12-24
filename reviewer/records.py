@@ -66,8 +66,9 @@ def _read(note: Note) -> Record | None:
 
 
 def served(found: list[Note]) -> dict[int, Note]:
-    """The commands that already have a posted result, by comment ID."""
-    return {note.data["command"]: note for note in found if note.kind == notes.RESULT and isinstance(note.data.get("command"), int)}
+    """The commands that already have a posted result, by comment ID. A pending round is none yet."""
+    results = [note for note in found if note.kind == notes.RESULT or (note.kind == notes.LEDGER and not {"before", "next"} & note.data.keys())]
+    return {note.data["command"]: note for note in results if isinstance(note.data.get("command"), int)}
 
 
 def of(found: list[Note]) -> list[Record]:

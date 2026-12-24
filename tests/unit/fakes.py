@@ -28,7 +28,11 @@ import urllib.parse
 from collections.abc import Callable
 from typing import Any
 
+from reviewer import ledger, render
+from reviewer.bundle import Meta
+from reviewer.contract import Answer
 from reviewer.github import GitHubError
+from reviewer.identity import Identity
 
 APP = "reviewer-app"
 APP_ID = 77
@@ -49,6 +53,16 @@ def pull(number: int = 7, head: str = "a" * 40, base: str = "main", **changes: A
         "base": {"ref": base, "repo": HERE},
     }
     return {**values, **changes}
+
+
+def summary_of(answer: Answer, meta: Meta, *, inline: bool = True, remark: str = "") -> str:
+    """The summary after a first round with this answer. inline: the conversations are there."""
+    known = ledger.numbered(answer, 1)
+    found = render.shown(known)
+    report = ledger.Report.of(known, meta, remark=remark, more_nits=len(known.findings) - len(found))
+    done = ledger.Round(1, Identity("a" * 40, "main", "m" * 40), is_refused=bool(meta.wrong_pins), report=report)
+    links = {finding.id: f"https://github.test/{finding.id}" for finding in found if finding.is_inline and inline}
+    return render.summary(ledger.after(None, done, known, found), links)
 
 
 class FakeGitHub:
@@ -72,7 +86,13 @@ class FakeGitHub:
         self.rules: dict[str, list[dict[str, Any]]] = {}
         # Called after each change, for what happens at the same time.
         self.messages = ["x"]
+        self.written = -1
         self.on_write: Callable[[str], None] = lambda path: None
+
+    @property
+    def summary(self) -> str:
+        """The newest summary, with its hidden data."""
+        return next(str(note["body"]) for note in reversed(self.comments) if '"kind": "ledger"' in note["body"])
 
     def get(self, path: str) -> Any:
         if path.startswith("/"):
@@ -94,9 +114,19 @@ class FakeGitHub:
             if rest[0] not in self.permissions:
                 raise GitHubError(404, "Not Found")
             return {"permission": self.permissions[rest[0]]}
-        if kind == "issues" and rest[1] == "reactions":
-            return self.reactions
+        if kind == "issues":
+            return self._comment(int(rest[1])) if rest[0] == "comments" else self.reactions
         raise AssertionError(path)
+
+    def _comment(self, number: int) -> dict[str, Any]:
+        """A comment as the REST API gives it. All of them are on the one pull request."""
+        for note in self.comments:
+            if note["databaseId"] == number:
+                user = {"login": f"{note['author']['login']}[bot]", "type": "Bot"}
+                if note["author"]["__typename"] != "Bot":
+                    user = {"login": note["author"]["login"], "type": "User"}
+                return {"id": number, "body": note["body"], "user": user, "issue_url": "https://api.github.test/repos/owner/repo/issues/7"}
+        raise GitHubError(404, "Not Found")
 
     def _other(self, path: str) -> Any:
         if path not in self.others:
@@ -111,6 +141,8 @@ class FakeGitHub:
     def _pulls(self, rest: list[str], asked: dict[str, str]) -> Any:
         if not rest:
             return self.page([item for item in self.pulls.values() if item["state"] == "open" and item["base"]["ref"] == asked["base"]], asked)
+        if rest[1:2] == ["reviews"] and rest[2:]:
+            return next(self.rest(item) for item in self.reviews if item["databaseId"] == int(rest[2]))
         if rest[1:] == ["reviews"]:
             return self.page([self.rest(item) for item in self.reviews if item["pr"] == int(rest[0])], asked)
         return [{"commit": {"message": text}} for text in self.messages] if rest[1:] == ["commits"] else self.pulls[int(rest[0])]
@@ -149,7 +181,8 @@ class FakeGitHub:
             note = self.write(self.reviews, body["body"], commit=body["commit_id"], event=body["event"], state=state, pr=pr)
             return {**self.rest(note), "html_url": note["html_url"]}
         if path.endswith("/comments"):
-            return self.write(self.comments, body["body"])
+            note = self.write(self.comments, body["body"])
+            return {**note, "id": note["databaseId"]}
         if path.endswith("/reactions"):
             self.reactions.append({"id": len(self.reactions) + 1, "content": body["content"], "user": {"login": f"{APP}[bot]"}})
             return self.reactions[-1]
@@ -159,6 +192,11 @@ class FakeGitHub:
         self.reactions = [item for item in self.reactions if item["id"] != int(path.rsplit("/", 1)[1])]
 
     def put(self, path: str, body: dict[str, Any]) -> Any:
+        if not path.endswith("/dismissals"):
+            [review] = [item for item in self.reviews if path == f"pulls/{item['pr']}/reviews/{item['databaseId']}"]
+            review |= {"body": body["body"], "editor": self.actor(APP)}
+            self.on_write(path)
+            return
         assert body["event"] == "DISMISS"
         [review] = [item for item in self.reviews if path == f"pulls/{item['pr']}/reviews/{item['databaseId']}/dismissals"]
         if review["state"] not in ("APPROVED", "CHANGES_REQUESTED"):
@@ -173,7 +211,8 @@ class FakeGitHub:
             return run
         note = next(note for note in self.comments if note["databaseId"] == int(path.rsplit("/", 1)[1]))
         note |= {"body": body["body"], "editor": self.actor(APP)}
-        return note
+        self.on_write(path)
+        return {**note, "id": note["databaseId"]}
 
     def graphql(self, query: str, variables: dict[str, Any]) -> Any:
         if "minimizeComment" in query:
@@ -192,7 +231,7 @@ class FakeGitHub:
         return {"repository": {"pullRequest": {name: {"pageInfo": info, "nodes": nodes[first : first + 2]}}}}
 
     def thread(self, name: str, body: str, *replies: dict[str, Any], author: dict[str, str] | None = None) -> dict[str, Any]:
-        first = {"body": body, "author": author or self.actor(APP), "editor": None}
+        first = {"body": body, "author": author or self.actor(APP), "editor": None, "url": f"https://github.test/{name}"}
         return {"id": name, "isResolved": False, "comments": {"nodes": [first, *replies]}}
 
     def reply(self, login: str, body: str) -> dict[str, Any]:
@@ -203,7 +242,8 @@ class FakeGitHub:
         return {"__typename": kind, "login": login}
 
     def write(self, where: list[dict[str, Any]], body: str, author: dict[str, str] | None = None, **more: Any) -> dict[str, Any]:
-        number = 1000 + len(self.comments) + len(self.reviews)
+        self.written += 1
+        number = 1000 + self.written
         url = f"https://github.test/{number}"
         note = {
             "id": f"node-{number}",

@@ -36,7 +36,7 @@ _THREADS = """query($owner: String!, $name: String!, $pr: Int!, $size: Int!, $af
   repository(owner: $owner, name: $name) { pullRequest(number: $pr) { reviewThreads(first: $size, after: $after) {
     pageInfo { hasNextPage endCursor }
     nodes { id isResolved comments(first: 50) { nodes {
-      body author { __typename login } editor { __typename login } } } } } } } }"""
+      url body author { __typename login } editor { __typename login } } } } } } } }"""
 _RESOLVE = "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { isResolved } } }"
 
 LONGEST_REPLY = 2000
@@ -50,6 +50,7 @@ class Thread:
     finding: str
     is_resolved: bool
     replies: list[dict[str, Any]]
+    url: str = ""
 
 
 def of(api: Api, repo: str, pr: int, app: str) -> list[Thread]:
@@ -61,7 +62,7 @@ def of(api: Api, repo: str, pr: int, app: str) -> list[Thread]:
             continue
         data = reveal(first["body"]) or {}
         if data.get("kind") == FINDING and isinstance(data.get("id"), str):
-            found.append(Thread(thread["id"], data["id"], thread["isResolved"], replies))
+            found.append(Thread(thread["id"], data["id"], thread["isResolved"], replies, first.get("url", "")))
     return found
 
 

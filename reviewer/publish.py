@@ -32,13 +32,13 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
-from reviewer import approval, bundle, checks, identity, ledger, notes, reactions, records, render, threads, verdict
+from reviewer import approval, bundle, checks, identity, ledger, notes, reactions, records, render, summary, text, threads, verdict
 from reviewer import start as start_job
 from reviewer.bundle import Meta
 from reviewer.contract import Answer
 from reviewer.github import HTTP_UNPROCESSABLE, Api, GitHubError
 from reviewer.identity import Identity
-from reviewer.ledger import Entry
+from reviewer.ledger import Ledger, Notice, Report
 from reviewer.notes import Note
 from reviewer.start import Plan, Request
 
@@ -72,22 +72,12 @@ class Job:
 
 @dataclass(frozen=True)
 class Result:
-    """A finished review: what Claude found in which code, and what became of the earlier findings.
-
-    round is 0 while it does not count as one, because the pull request has moved on. remark says why
-    the review is no formal verdict, and is empty when it is one.
-    """
+    """A finished review: what Claude found in which code, and the command it serves."""
 
     answer: Answer
     meta: Meta
     reviewed: Identity
     command: int
-    round: int = 0
-    earlier: tuple[Entry, ...] = ()
-    remark: str = ""
-
-    def body(self, *, inline: bool) -> str:
-        return render.body(self.answer, self.meta, self.reviewed, inline=inline, earlier=self.earlier, remark=self.remark)
 
 
 @dataclass(frozen=True)
@@ -108,10 +98,12 @@ class Context:
 
 def publish(context: Context, job: Job) -> bool:
     """Posts what there is to post. False when the review failed, so that the run fails too."""
+    found, is_repaired = _recovered(context)
     if job.result == "cancelled":
         # GitHub gives no reason for a cancellation. A command stays open for the next run.
+        if is_repaired and context.approve and not _settle(context):
+            checks.unreviewed(context.api, context.app, context.pr)
         return True
-    found = _tidied(context)
     is_done, reaction = _post(context, job, found)
     reactions.finish(context.api, context.pr, context.app, reaction)
     if context.approve and not _settle(context) and reaction == reactions.NOTHING:
@@ -128,10 +120,11 @@ def reconcile(context: Context, *, may_review: bool) -> None:
 
     may_review: whoever caused this may also start a review. Nobody else can spend usage this way.
     """
+    found, _ = _recovered(context)
     if _settle(context):
         return
     checks.unreviewed(context.api, context.app, context.pr)
-    if records.pending(_notes(context)):
+    if records.pending(found):
         return
     pull = context.api.get(f"pulls/{context.pr}")
     if pull["draft"]:
@@ -150,8 +143,9 @@ def _post(context: Context, job: Job, found: list[Note]) -> tuple[bool, str]:
     if job.result == "success" and plan is not None:
         if plan.status == start_job.MOVED:
             _moved(context, plan.command, found)
-        if plan.status != start_job.RUN:
             return True, reactions.KEEP
+        if plan.status != start_job.RUN:
+            return True, _without_notice(context, found)
         if meta is not None and plan.identity is not None:
             if meta.status == bundle.UNCHANGED:
                 return True, _unchanged(context, meta, plan.identity, found)
@@ -168,14 +162,53 @@ def _notes(context: Context) -> list[Note]:
     return notes.load(context.api, context.repo, context.pr, context.app)
 
 
-def _tidied(context: Context) -> list[Note]:
-    """The notes, after closing what a run left open that ended between posting and closing."""
+def _recovered(context: Context) -> tuple[list[Note], bool]:
+    """The notes, after finishing what a run left behind that ended too early, and whether that was a round.
+
+    A posted review proves that the round took place, and not that its approval still holds.
+    """
+    pull = context.api.get(f"pulls/{context.pr}")
+    if pull["state"] != "open":
+        return _notes(context), False
+    if context.approve:
+        approval.dismiss_outdated(context.api, context.repo, context.pr, context.app, identity.of(context.api, pull))
     found = _notes(context)
+    if ledger.is_blind(found):
+        approval.dismiss_approvals(context.api, context.pr, context.app)
+    current = ledger.read(found)
+    is_pending = current is not None and current.is_pending
+    if current and is_pending:
+        if current.result == verdict.CHANGES:
+            # Can differ from what was posted, when the findings are lost.
+            approval.dismiss_approvals(context.api, context.pr, context.app)
+        _save(context, found, current)
+        found = _notes(context)
+    if current:
+        _confirm(context, found, current)
     done = records.served(found)
     left = [record.command for record in records.of(found) if record.is_open and record.command in done]
     for command in left:
         _close(context, _notes(context), command, done[command].url)
-    return _notes(context) if left else found
+    return _notes(context) if left else found, is_pending
+
+
+def _links(context: Context) -> dict[str, str]:
+    """The conversations by finding."""
+    return {thread.finding: thread.url for thread in _threads(context)}
+
+
+def _save(context: Context, found: list[Note], current: Ledger) -> str:
+    """Writes the summary of a finished round, and returns its address."""
+    links = _links(context)
+    body = summary.page(summary.kept(current, links, summary.LARGEST_RECORD), links)
+    return str(summary.put(context.api, context.pr, summary.place(context.api, context.app, context.pr, found), body)["html_url"])
+
+
+def _notify(context: Context, found: list[Note], notice: Notice, command: int) -> str:
+    """Says in the summary why the newest version has no review, and returns its address."""
+    current = ledger.read(found)
+    body = summary.with_notice(current, _links(context) if current else {}, notice, command)
+    return str(summary.put(context.api, context.pr, summary.place(context.api, context.app, context.pr, found), body)["html_url"])
 
 
 def _finish(context: Context, found: list[Note], command: int, url: str) -> None:
@@ -195,6 +228,17 @@ def _close(context: Context, found: list[Note], command: int, url: str) -> None:
             records.close(context.api, record, f"Done: {url}")
         elif record.command < command and record.target == own.target:
             records.close(context.api, record, f"Replaced by a newer `/review`: {url}")
+        else:
+            continue
+        _fold(context, record.note.node)
+
+
+def _fold(context: Context, node: str) -> None:
+    try:
+        context.api.graphql(_HIDE, {"id": node})
+    except GitHubError as error:
+        # Only tidying up: everything that counts is written.
+        print(f"::warning::An older comment is not hidden: {error}")
 
 
 def _comment(context: Context, text: str, data: dict[str, Any]) -> str:
@@ -210,13 +254,13 @@ def _failed(context: Context, job: Job, found: list[Note]) -> None:
     command = job.plan.command if job.plan else context.request.command
     if command in records.served(found):
         return
-    reason = f"the review failed ([log]({job.run_url})). Comment `/review` to try again."
+    reason = f"The review failed ([log]({job.run_url})). Comment `/review` to try again."
     if job.limit_resets is not None:
         until = f" until {datetime.fromtimestamp(job.limit_resets, UTC):%d %B, %H:%M} UTC" if job.limit_resets else ""
-        reason = f"the Claude plan has no usage left{until}. Comment `/review` after that."
-    text = f"**Not reviewed**: {reason}"
-    url = _comment(context, text, _data(FAILED, command, job.plan.identity if job.plan else None))
-    _finish(context, found, command, url)
+        reason = f"The Claude plan has no usage left{until}. Comment `/review` after that."
+    reviewed = job.plan.identity if job.plan else None
+    title = f"Not reviewed: {reviewed.head[:7]}" if reviewed else "Not reviewed"
+    _finish(context, found, command, _notify(context, found, Notice(title, reason, FAILED, reviewed.head if reviewed else ""), command))
 
 
 def _ask_again(context: Context, command: int, found: list[Note]) -> str:
@@ -229,47 +273,67 @@ def _ask_again(context: Context, command: int, found: list[Note]) -> str:
 def _moved(context: Context, command: int, found: list[Note]) -> None:
     if command in records.served(found):
         return
-    text = f"**Not reviewed**: the pull request got a newer commit.{_ask_again(context, command, found)}"
-    _finish(context, found, command, _comment(context, text, _data(FAILED, command)))
+    text = f"The pull request got a newer commit.{_ask_again(context, command, found)}"
+    _finish(context, found, command, _notify(context, found, Notice("Not reviewed", text, FAILED), command))
 
 
 def _not_reviewable(context: Context, plan: Plan, meta: Meta, found: list[Note]) -> None:
-    """Says so once: automatic runs do not repeat it on every push."""
-    # A newer review hides the notice, and then it has to be said again.
-    is_said = any(note.data.get("outcome") == meta.status and not note.is_hidden for note in found if note.kind == notes.RESULT)
-    if plan.command in records.served(found) or (is_said and not plan.command):
+    if plan.command in records.served(found):
         return
-    text = render.notice(meta, is_command=bool(plan.command))
-    _finish(context, found, plan.command, _comment(context, text, _data(meta.status, plan.command, plan.identity)))
+    head = plan.identity.head if plan.identity else ""
+    notice = render.notice(meta, head=head, is_command=bool(plan.command))
+    _finish(context, found, plan.command, _notify(context, found, notice, plan.command))
 
 
 def _unchanged(context: Context, meta: Meta, reviewed: Identity, found: list[Note]) -> str:
     """Notes that this version needs no review of its own, and shows the last result again."""
     current = ledger.read(found)
-    last = current.last(approve=context.approve) if current else None
+    last = current.last(reviewed, approve=context.approve) if current else None
+    is_old = _has_old_notice(found, reviewed)
     if current is None or last is None or last.head != meta.since:
         # Another round came in between, and this comparison is not about its code.
         return reactions.KEEP
-    if current.reviewed != reviewed or last != reviewed:
+    if current.reviewed != reviewed or last != reviewed or is_old:
         # Nothing at all is new when the target branch is the same too.
         is_same = meta.is_complete and current.checked is not None and replace(current.checked, head=reviewed.head) == reviewed
 
         current = replace(current, reviewed=reviewed, checked=reviewed if is_same else current.checked)
-        ledger.save(context.api, context.pr, current)
+        _save(context, found, current)
     if context.approve and current.checked == reviewed:
-        _approve_again(context, current)
+        _approve_again(context, current, summary.place(context.api, context.app, context.pr, found))
     return verdict.REACTIONS.get(current.result, reactions.KEEP)
 
 
-def _approve_again(context: Context, current: ledger.Ledger) -> None:
+def _without_notice(context: Context, found: list[Note]) -> str:
+    """After a push back to the version that was reviewed last, a notice about the one in between is not true
+    any more. Such a run has nothing else to do.
+    """
+    current = ledger.read(found)
+    if current is None or not _has_old_notice(found, current.reviewed):
+        return reactions.KEEP
+    pull = context.api.get(f"pulls/{context.pr}")
+    if pull["state"] != "open" or identity.of(context.api, pull) != current.reviewed:
+        return reactions.KEEP
+    _save(context, found, current)
+    return verdict.REACTIONS.get(current.result, reactions.KEEP)
+
+
+def _has_old_notice(found: list[Note], now: Identity) -> bool:
+    """Whether the summary has a notice about another version. One about this version stays: a review that
+    somebody asked for has failed, for example.
+    """
+    heads = [note.data.get("notice") for note in found if note.kind == notes.LEDGER]
+    return any(isinstance(head, str) and head != now.head for head in heads)
+
+
+def _approve_again(context: Context, current: Ledger, place: int) -> None:
     """Gives the approval to a commit in which only the message or the like is new."""
     now, pull = current.reviewed, context.api.get(f"pulls/{context.pr}")
     if current.result not in (verdict.CLEAN, verdict.NITS) or identity.of(context.api, pull) != now:
         return
     if approval.is_approved(context.api, context.repo, context.pr, context.app, now) or _remark(context, pull):
         return
-    text = f"Nothing in the code is new after round {current.round}, so that review still counts."
-    body = f"{text}\n\n{notes.hide(_data(REUSED, 0, now))}"
+    body = f"{render.LGTM_AGAIN}\n\n{notes.hide(_data(REUSED, 0, now) | {'summary': place})}"
     posted = context.api.post(f"pulls/{context.pr}/reviews", {"commit_id": now.head, "event": APPROVE, "body": body, "comments": []})
     _withdraw_if_changed(context, posted["id"], now)
 
@@ -289,64 +353,121 @@ def _withdraw_if_changed(context: Context, review: int, reviewed: Identity) -> N
 
 
 def _is_posted(context: Context, result: Result, found: list[Note]) -> bool:
-    """Whether an earlier run has already posted this review. Writes down what it did not get to."""
-    reviewed, command = result.reviewed, result.command
-    if not (command in records.served(found) if command else start_job.is_reviewed(found, reviewed, approve=context.approve)):
-        return False
-    note = start_job.unrecorded(found, reviewed)
-    number = note.data.get("round") if note else None
-    if note and isinstance(number, int) and note.data.get("command") == (command or None):
-        answer = ledger.numbered(result.answer, number)
-        done = ledger.Round(number, reviewed, result.meta.is_complete, bool(result.meta.wrong_pins))
-        ledger.save(context.api, context.pr, ledger.after(ledger.read(found), done, answer, render.shown(answer)))
-    return True
+    """Whether an earlier run has already posted this review."""
+    if result.command:
+        return result.command in records.served(found)
+    return start_job.is_reviewed(found, result.reviewed, approve=context.approve)
 
 
 def _reviewed(context: Context, result: Result, found: list[Note]) -> str:
-    """Posts the review, and returns the reaction to it."""
+    """Writes the summary, posts a review if there is something to tell, and returns the reaction to it."""
     reviewed, command, current = result.reviewed, result.command, ledger.read(found)
     if _is_posted(context, result, found):
+        _repair(context, result, found)
         return reactions.KEEP
-    number = ledger.last_round(found) + 1
-    answer = ledger.numbered(result.answer, number)
-    now = ledger.after(current, ledger.Round(number, reviewed, result.meta.is_complete, bool(result.meta.wrong_pins)), answer, render.shown(answer))
-    before = {entry.id for entry in current.open} if current else set()
-    earlier = tuple(entry for entry in now.entries if entry.id in before)
     pull = context.api.get(f"pulls/{context.pr}")
-    is_same = identity.of(context.api, pull) == reviewed
     remark = _remark(context, pull)
-    event = COMMENT if remark else (REQUEST_CHANGES if now.result == verdict.CHANGES else APPROVE)
-    posted = _review(context, replace(result, answer=answer, round=number, earlier=earlier, remark=remark), event) if is_same else None
-    if posted is None:
-        again = _ask_again(context, command, found)
-        text = f"Review of commit `{reviewed.head}` against `{reviewed.base}`. The pull request has changed since.{again}"
-        body = replace(result, earlier=earlier, remark="the pull request has changed").body(inline=False)
-        url = _comment(context, f"{text}\n\n{body}", _data(OUTDATED, command, reviewed))
-        _finish(context, found, command, url)
-        return reactions.KEEP
-    ledger.save(context.api, context.pr, now)
-    if event == APPROVE:
-        _withdraw_if_changed(context, posted["id"], reviewed)
-    if event == COMMENT:
+    now, answer = _round(result, current, remark, number=ledger.last_round(found) + 1, is_blind=ledger.is_blind(found))
+    if identity.of(context.api, pull) != reviewed:
+        return _outdated(context, result, now, found)
+    known = summary.kept(now)
+    if remark and known.is_blind:
+        approval.dismiss_approvals(context.api, context.pr, context.app)
+    elif remark:
+        # A comment replaces no verdict, so an older one would go on counting.
         approval.dismiss_all(context.api, context.pr, context.app)
+    event = COMMENT if remark else (REQUEST_CHANGES if known.result == verdict.CHANGES else APPROVE)
+    if _is_worth_a_review(context, event, known, found, has_comments=bool(render.comments(answer, result.meta))):
+        body, is_whole = summary.started(now, current, _links(context))
+        place = summary.put(context.api, context.pr, summary.place(context.api, context.app, context.pr, found), body)
+        known = replace(known, is_pending=not is_whole)
+        posted = _review(context, replace(result, answer=answer), known, event, place)
+        if posted is None:
+            return _outdated(context, result, now, _notes(context))
+        if context.stop_after_post:
+            raise Stopped
+        if event == APPROVE:
+            _withdraw_if_changed(context, posted["id"], reviewed)
+        found = _notes(context)
+    # Which findings have a conversation is only known now, and the others need their text most.
+    known = summary.kept(now, _links(context))
+    url = _save(context, found, known)
+    _confirm(context, found, known)
+    _finish(context, found, command, url)
+    _hide(context, found, known)
+    return verdict.REACTIONS[known.result]
 
-    _finish(context, found, command, posted["html_url"])
-    _hide(context, found, now)
-    return verdict.REACTIONS[now.result]
+
+def _repair(context: Context, result: Result, found: list[Note]) -> None:
+    """Writes the summary again when it is gone and this run still has the answer for the posted review."""
+    note = start_job.unrecorded(found, result.reviewed)
+    if note is None or note.data.get("command") != (result.command or None):
+        return
+    remark = _remark(context, context.api.get(f"pulls/{context.pr}"))
+    now, _ = _round(result, ledger.read(found), remark, number=note.data["round"], is_blind=ledger.is_blind(found))
+    _save(context, found, summary.kept(now, _links(context)))
 
 
-def _hide(context: Context, found: list[Note], now: ledger.Ledger) -> None:
-    """Folds older results away, except a review that still waits for a change it asked for."""
+def _round(result: Result, current: Ledger | None, remark: str, *, number: int, is_blind: bool) -> tuple[Ledger, Answer]:
+    """The state after this review, and the answer with its new IDs."""
+    answer, meta = ledger.numbered(result.answer, number), result.meta
+    shown = render.shown(answer)
+    report = Report.of(answer, meta, remark=remark, more_nits=len(answer.findings) - len(shown))
+    done = ledger.Round(number, result.reviewed, meta.is_complete, bool(meta.wrong_pins), is_blind, result.command, report)
+    return ledger.after(current, done, answer, shown), answer
+
+
+def _confirm(context: Context, found: list[Note], known: Ledger) -> None:
+    """Takes the provisional mark from the reviews whose rounds are in the summary now. When their findings
+    were lost before that, the mark for this takes its place.
+    """
+    for note in found:
+        if not note.data.get(ledger.PROVISIONAL) or note.data["round"] > known.round:
+            continue
+        data = {name: value for name, value in note.data.items() if name != ledger.PROVISIONAL} | ({"blind": True} if known.is_blind else {})
+        path = f"pulls/{context.pr}/reviews/{note.id}"
+        visible = context.api.get(path)["body"].partition("<!--")[0]
+        context.api.put(path, {"body": f"{visible}{notes.hide(data)}"})
+
+
+def _is_worth_a_review(context: Context, event: str, known: Ledger, found: list[Note], *, has_comments: bool) -> bool:
+    """Whether a review tells something that the summary alone does not, or is its lasting record."""
+    is_new_loss = known.is_blind and not any(note.data.get("blind") for note in found if note.kind == notes.RESULT)
+    if has_comments or event == APPROVE or known.is_short or is_new_loss:
+        return True
+    return event == REQUEST_CHANGES and not approval.is_requesting(context.api, context.pr, context.app)
+
+
+def _outdated(context: Context, result: Result, now: Ledger, found: list[Note]) -> str:
+    """A review of a version that was replaced meanwhile. It is no round, so it gets a comment of its own."""
+    reviewed = result.reviewed
+    again = _ask_again(context, result.command, found)
+    why = f"This is about commit {reviewed.head[:7]} against {text.code(reviewed.base)}. The pull request has changed since.{again}"
+    body = summary.outdated(now, _links(context), Notice("Outdated review", why))
+    before = ledger.read(found)
+    if before and before.is_pending:
+        _save(context, found, before)
+    elif before is None and any(note.kind == notes.LEDGER for note in found):
+        _notify(context, found, Notice("Not reviewed", f"The pull request has changed during the review.{again}", OUTDATED), 0)
+    url = _comment(context, body, _data(OUTDATED, result.command, reviewed))
+    _finish(context, found, result.command, url)
+    return reactions.KEEP
+
+
+def _hide(context: Context, found: list[Note], now: Ledger) -> None:
+    """Folds older results away. The reviews of v0.7.0 still have a text of their own: one of them stays
+    while it waits for a change it asked for. Newer reviews have none, and stay.
+    """
     try:
         resolved = {thread.finding for thread in _threads(context) if thread.is_resolved}
-        waiting = {entry.round for entry in now.open if entry.is_blocking and entry.id not in resolved}
-        for note in found:
-            is_waiting = note.data.get("outcome") == start_job.REVIEWED and note.data.get("round") in waiting
-            if note.kind == notes.RESULT and not note.is_hidden and not is_waiting:
-                context.api.graphql(_HIDE, {"id": note.node})
     except GitHubError as error:
-        # Only tidying up: the review itself is posted.
-        print(f"::warning::An older review is not hidden: {error}")
+        print(f"::warning::Older reviews are not hidden: {error}")
+        return
+    waiting = {entry.round for entry in now.open if entry.is_blocking and entry.id not in resolved}
+    for note in found:
+        is_waiting = note.data.get("outcome") == start_job.REVIEWED and note.data.get("round") in waiting
+        if note.kind == notes.RESULT and not note.is_hidden and not is_waiting and "summary" not in note.data:
+            _fold(context, note.node)
 
 
 def _threads(context: Context) -> list[threads.Thread]:
@@ -364,18 +485,22 @@ def finished_threads(context: Context) -> list[str]:
         return []
 
 
-def _review(context: Context, result: Result, event: str) -> dict[str, Any] | None:
+def _review(context: Context, result: Result, known: Ledger, event: str, place: dict[str, Any]) -> dict[str, Any] | None:
     """Posts a review on the commit that was reviewed. None if GitHub no longer takes that commit.
 
-    GitHub refuses the whole review for one comment on a line it does not know, so the second try
-    has every finding in its text.
+    GitHub refuses the whole review for one comment on a line it does not know. The second try has none,
+    and the summary then shows those findings in full.
     """
-    hidden = notes.hide(_data(start_job.REVIEWED, result.command, result.reviewed) | {"round": result.round})
+    data = _data(start_job.REVIEWED, result.command, result.reviewed) | {"round": known.round, "summary": place["id"], "result": known.result}
+    # What must not get lost with the summary.
+    marks = (("short", known.is_short), ("blind", known.is_blind), (ledger.PROVISIONAL, known.is_pending))
+    data |= {name: True for name, is_set in marks if is_set}
     comments = render.comments(result.answer, result.meta)
-    for inline in (True, False) if comments else (False,):
-        body = f"{result.body(inline=inline)}\n\n{hidden}"
+    for inline in (comments, []) if comments else ([],):
+        url = place["html_url"]
+        visible = render.approval_text(url, known.result) if event == APPROVE else render.review_text(url, len(inline))
         # Without commit_id GitHub attaches a review to the newest commit.
-        review = {"commit_id": result.reviewed.head, "event": event, "body": body, "comments": comments if inline else []}
+        review = {"commit_id": result.reviewed.head, "event": event, "body": f"{visible}\n\n{notes.hide(data)}", "comments": inline}
         try:
             posted: dict[str, Any] = context.api.post(f"pulls/{context.pr}/reviews", review)
         except GitHubError as error:

@@ -36,11 +36,15 @@ from test_git import Repo, numbered
 from test_scope import PullRequest
 
 from fakes import APP, REPO, FakeGitHub, pull
-from reviewer import bundle, cli, ledger, related, render, verdict
+from reviewer import bundle, cli, ledger, notes, related, verdict
 from reviewer.command import Options
 from reviewer.contract import Answer
 from reviewer.identity import Identity
 from reviewer.start import RUN, Plan
+
+
+def record(github: FakeGitHub, known: ledger.Ledger) -> None:
+    github.write(github.comments, notes.hide(ledger.finished(known)))
 
 
 class Round:
@@ -58,7 +62,7 @@ class Round:
 
     def reviewed(self, *, checked: Identity | None, entries: tuple[ledger.Entry, ...] = ()) -> None:
         now = Identity(self.change.reviewed, "main", self.change.base)
-        ledger.save(self.github, 7, ledger.Ledger(1, now, verdict.CLEAN, entries, checked=checked))
+        record(self.github, ledger.Ledger(1, now, verdict.CLEAN, entries, checked=checked))
 
     @property
     def first(self) -> Identity:
@@ -207,7 +211,7 @@ def test_round_after_a_skipped_rebase_knows_that_something_is_missing(rounds: Ro
     old = rounds.first
     rounds.change.repo.git("rebase", "--quiet", "main-line")
     moved = Identity(rounds.change.repo.git("rev-parse", "HEAD"), "main", base)
-    ledger.save(rounds.github, 7, ledger.Ledger(1, moved, verdict.CLEAN, checked=old))
+    record(rounds.github, ledger.Ledger(1, moved, verdict.CLEAN, checked=old))
     rounds.change.repo.commit({"b.txt": "new\n"})
     assert not rounds.run(base, approve=False)["meta"]["is_complete"]
     done = rounds.run(base, approve=True)
@@ -261,20 +265,21 @@ LOCK = '[[package]]\nname = "parser"\nversion = "{}"\n\n[[package]]\nname = "oth
 
 
 def result(rounds: Round, *findings: tuple[str, int | None]) -> str:
-    """The published result of an answer with a medium finding on each of these lines."""
+    """The result of an answer with a medium finding on each of these lines."""
     common = {"start_line": None, "side": "RIGHT", "severity": "medium", "category": "correctness", "title": "T"}
     common |= {"problem": "P", "impact": "I", "fix": "F", "sketch": None}
     items = [{**common, "path": path, "line": line, "suggestion": None} for path, line in findings]
     temp = rounds.root / f"temp{rounds.count}"
-    (temp / "answer.json").write_text(json.dumps({"summary": "S", "verdict": "approve", "earlier": [], "findings": items}), encoding="utf-8")
+    (temp / "answer.json").write_text(
+        json.dumps({"description": "D", "differs": "", "summary": "S", "verdict": "approve", "earlier": [], "findings": items}), encoding="utf-8"
+    )
     for name, value in {"ANSWER_FILE": str(temp / "answer.json"), "CLAUDE_TOKEN": "c" * 40, "GITHUB_OUTPUT": str(temp / "checked")}.items():
         rounds.monkeypatch.setenv(name, value)
     (temp / "checked").unlink(missing_ok=True)
     assert cli.run_check_answer() == 0
     text = (temp / "checked").read_text(encoding="utf-8")
     answer = Answer.read(json.loads(text.removeprefix("answer=")))
-    body = render.body(answer, bundle.Meta(bundle.REVIEW, 1, 1, since="a" * 40), rounds.first, inline=True, remark="")
-    return next(line for line in body.splitlines() if line.startswith("**Result: ")).removeprefix("**Result: ").partition(".**")[0]
+    return verdict.of(answer)
 
 
 def test_lock_file_alone_is_a_new_round(rounds: Round) -> None:

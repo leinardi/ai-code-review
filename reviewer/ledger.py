@@ -20,34 +20,51 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 #
-"""The findings of all rounds, kept in one comment of the App.
+"""The rounds of a pull request and their findings, kept in the summary, which is a comment of the App.
 
 It is a record, not a rule engine. notes.py gives it only when the App wrote the comment and nobody
 else edited it last; without it the next review is full.
+
+A round is written down before its review is posted, and is pending until the summary is finished. A
+run can end in between, so read() decides from the reviews whether a pending round took place.
 """
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, replace
+from collections.abc import Iterable
+from dataclasses import asdict, dataclass, fields, replace
+from typing import TYPE_CHECKING, Any
 
-from reviewer import notes, text, verdict
-from reviewer.contract import FIXED, OPEN, Account, Answer, Finding
-from reviewer.github import Api
+from reviewer import notes, verdict
+from reviewer.contract import OPEN, Account, Answer, Finding
 from reviewer.identity import Identity
 from reviewer.notes import Note
 
-ICONS = {OPEN: "⬜", FIXED: "✅"}
-WITHDRAWN_ICON = "\N{HEAVY MINUS SIGN}"
-# GitHub takes 65536 characters, and the hidden data is percent-encoded.
-LONGEST = 60_000
-# Of each part of a finding.
+if TYPE_CHECKING:
+    from reviewer.bundle import Meta
+
+# Of each part of a finding, and of the code of its fix. Half of the code would mislead, so more is left out.
 LONGEST_PART = 800
+LONGEST_CODE = 1_500
 LONGEST_NOTE = 300
+LONGEST_SUMMARY = 1_500
+LONGEST_ITEM = 300
+MOST_ITEMS = 20
+MOST_BARE = 5
+# The other version of a pending record. BEFORE: this is the new round, and that the one it replaces.
+# NEXT: this is still the old round, because both together do not fit.
+BEFORE = "before"
+NEXT = "next"
+# Of a review: the summary did not have the findings yet.
+PROVISIONAL = "provisional"
 
 
 @dataclass(frozen=True)
 class Entry:
-    """A published finding. line is where it was then. is_blocking: it asks for a change."""
+    """A published finding. line is where it was then. is_blocking: it asks for a change.
+
+    body is the problem, or everything in a record of v0.7.0. closed is the commit that closed it.
+    """
 
     id: str
     path: str
@@ -59,6 +76,12 @@ class Entry:
     is_blocking: bool
     status: str = OPEN
     note: str = ""
+    impact: str = ""
+    fix: str = ""
+    sketch: str = ""
+    code: str = ""
+    closed: str = ""
+    closed_round: int = 0
 
     @property
     def is_open(self) -> bool:
@@ -68,6 +91,103 @@ class Entry:
     def round(self) -> int:
         return int(self.id[1:].partition(".")[0])
 
+    @property
+    def text(self) -> str:
+        """The finding as one text, for agents."""
+        return f"{self.body}\n\nWhy it matters: {self.impact}\n\nFix: {self.fix}" if self.fix else self.body
+
+    def short(self) -> Entry:
+        """Without its texts."""
+        return replace(self, body="", impact="", fix="", sketch="", code="")
+
+
+def _items(values: Iterable[str]) -> tuple[str, ...]:
+    found = [value[:LONGEST_ITEM] for value in values]
+    return tuple(found) if len(found) <= MOST_ITEMS else (*found[:MOST_ITEMS], f"and {len(found) - MOST_ITEMS} more")
+
+
+@dataclass(frozen=True)
+class Report:
+    """What the summary says about the last round, besides its findings. remark says why it is no
+    formal verdict. The lists are those of Checked and Meta.
+    """
+
+    description: str = ""
+    differs: str = ""
+    summary: str = ""
+    remark: str = ""
+    examined: str = ""
+    looked_for: tuple[str, ...] = ()
+    not_judged: tuple[str, ...] = ()
+    needs_release: tuple[str, ...] = ()
+    more_nits: int = 0
+    model: str = ""
+    effort: str = ""
+    since: str = ""
+    files: int = 0
+    lines: int = 0
+    has_new_base: bool = False
+    excluded: tuple[str, ...] = ()
+    wrong_pins: tuple[str, ...] = ()
+    unknown_pins: tuple[str, ...] = ()
+    unmerged: tuple[str, ...] = ()
+    unused: tuple[str, ...] = ()
+    unread_rules: tuple[str, ...] = ()
+
+    @classmethod
+    def of(cls, answer: Answer, meta: Meta, *, remark: str, more_nits: int) -> Report:
+        return cls(
+            description=answer.description,
+            differs=answer.differs,
+            summary=answer.summary[:LONGEST_SUMMARY],
+            remark=remark[:LONGEST_SUMMARY],
+            **asdict(answer.checked),
+            more_nits=more_nits,
+            model=meta.model,
+            effort=meta.effort,
+            since=meta.since,
+            files=meta.count,
+            lines=meta.size,
+            has_new_base=meta.has_new_base,
+            excluded=_items(meta.excluded),
+            wrong_pins=_items(meta.wrong_pins),
+            unknown_pins=_items(meta.unknown_pins),
+            unmerged=_items(meta.unmerged),
+            unused=_items(meta.unused),
+            unread_rules=_items(meta.unread_rules),
+        )
+
+    @classmethod
+    def read(cls, data: Any) -> Report:
+        """Records of v0.7.0 have none."""
+        known = {field.name for field in fields(cls)}
+        given = data if isinstance(data, dict) else {}
+        values: dict[str, Any] = {name: tuple(value) if isinstance(value, list) else value for name, value in given.items() if name in known}
+        return cls(**values)
+
+    def bare(self) -> Report:
+        """Only what a reader cannot do without."""
+        kept = Report(self.description, self.differs, self.summary, self.remark, model=self.model, effort=self.effort, since=self.since)
+        return replace(
+            kept,
+            files=self.files,
+            lines=self.lines,
+            wrong_pins=self.wrong_pins[:MOST_BARE],
+            unmerged=self.unmerged[:MOST_BARE],
+            needs_release=self.needs_release[:MOST_BARE],
+            unread_rules=self.unread_rules[:MOST_BARE],
+        )
+
+
+@dataclass(frozen=True)
+class Notice:
+    """Why the newest version has no review. It is shown above the last one. head is that version, if known."""
+
+    title: str
+    text: str
+    outcome: str = ""
+    head: str = ""
+
 
 @dataclass(frozen=True)
 class Ledger:
@@ -76,45 +196,161 @@ class Ledger:
     checked is the version that result and entries are about, looked at together with the state of the
     target branch. It stays behind when something was skipped, and only it can carry an approval. None
     when a round has built on a skipped version: with approvals, the next review is then full.
+
+    command is the last one this record has served. is_short: findings did not fit, so the next review
+    has to be full. is_blind: findings that block may be lost, so nothing is ever approved again.
+    is_pending: the summary does not show this state yet.
     """
 
     round: int
     reviewed: Identity
     result: str
     entries: tuple[Entry, ...] = ()
-    note: int = 0
     checked: Identity | None = None
+    report: Report = Report()
+    command: int = 0
+    is_short: bool = False
+    is_blind: bool = False
+    is_pending: bool = False
+    notice: Notice | None = None
 
-    def last(self, *, approve: bool) -> Identity | None:
-        """The version to compare a new one with."""
+    def newest(self, *, approve: bool) -> Identity | None:
+        """The version that needs no review."""
         return self.checked if approve else self.reviewed
+
+    def last(self, now: Identity, *, approve: bool) -> Identity | None:
+        """The version to compare this one with. When findings are missing, that is only the same one."""
+        newest = self.newest(approve=approve)
+        return newest if newest == now or not self.is_short else None
 
     @property
     def open(self) -> list[Entry]:
         return [entry for entry in self.entries if entry.is_open]
 
+    def as_dict(self) -> dict[str, Any]:
+        """The record. Only what differs from the default, to save room."""
+        data = {"round": self.round, "result": self.result, **self.reviewed.as_dict()}
+        data["checked"] = self.checked.as_dict() if self.checked else None
+        data["entries"] = [_sparse(entry) for entry in self.entries]
+        data |= {"report": _sparse(self.report), "command": self.command or None, "short": self.is_short, "blind": self.is_blind}
+        return data
+
+
+def _sparse(item: Entry | Report) -> dict[str, Any]:
+    defaults = {field.name: field.default for field in fields(item)}
+    return {name: value for name, value in asdict(item).items() if value != defaults[name]}
+
 
 def read(found: list[Note]) -> Ledger | None:
-    """The newest ledger that is complete, or None."""
-    ledgers = [ledger for note in found if note.kind == notes.LEDGER and (ledger := _read(note))]
+    """The newest record that is complete, or None."""
+    newest = _newest(found)
+    if newest is None or not _is_blind(found, newest):
+        return newest
+    return replace(newest, is_blind=True, result=verdict.CHANGES)
+
+
+def is_blind(found: list[Note]) -> bool:
+    """Whether findings that block may be lost. The reviews know it too: unlike the summary, nobody can
+    delete them, and an edited one is not trusted, but still there.
+    """
+    return _is_blind(found, _newest(found))
+
+
+def _is_blind(found: list[Note], newest: Ledger | None) -> bool:
+    if (newest and newest.is_blind) or any(note.data.get("blind") for note in _reviews(found)):
+        return True
+    if newest is None and any(note.kind == notes.EDITED for note in found):
+        return True
+    known = newest.round if newest else 0
+    # A round whose findings did not fit, or were not written down when its review was posted, and whose
+    # record is gone.
+    return any(
+        (note.data.get("short") or note.data.get(PROVISIONAL)) and note.data.get("result") == verdict.CHANGES and note.data["round"] > known
+        for note in _reviews(found)
+    )
+
+
+def _reviews(found: list[Note]) -> list[Note]:
+    """The trusted reviews that are rounds."""
+    return [
+        note for note in found if note.kind == notes.RESULT and note.data.get("outcome") == notes.REVIEWED and isinstance(note.data.get("round"), int)
+    ]
+
+
+def _newest(found: list[Note]) -> Ledger | None:
+    ledgers = [ledger for note in found if note.kind == notes.LEDGER and (ledger := _read(note.data, found))]
     return max(ledgers, key=lambda ledger: ledger.round, default=None)
 
 
-def _read(note: Note) -> Ledger | None:
-    data = note.data
-    reviewed = Identity.read(data)
+def _read(data: dict[str, Any], found: list[Note]) -> Ledger | None:
+    """The state that counts: that of a pending round when its review was posted, else the one before."""
     try:
-        entries = tuple(Entry(**item) for item in data["entries"])
-        checked = Identity.read(data.get("checked") or {})
-        return Ledger(int(data["round"]), reviewed, str(data["result"]), entries, note.id, checked) if reviewed else None
+        if BEFORE in data:
+            new = _plain(data)
+            if new and _is_posted(new, found):
+                return replace(new, is_pending=True)
+            before = data[BEFORE]
+            # The round never happened.
+            entries = [_reopened(entry, new.round) for entry in new.entries if entry.round != new.round] if new else []
+            old = _plain({**before, "entries": []}) if before else None
+            return replace(old, entries=tuple(entries), is_pending=True) if old else None
+        old = _plain(data)
+        if NEXT not in data:
+            return old
+        new = _plain({**data[NEXT], "entries": []})
+        if new and _is_posted(new, found):
+            return _without_findings(new, old)
+        return replace(old, is_pending=True) if old else None
     except (AttributeError, KeyError, TypeError, ValueError):
         return None
 
 
+def _plain(data: dict[str, Any]) -> Ledger | None:
+    reviewed = Identity.read(data)
+    if reviewed is None or "round" not in data:
+        return None
+    entries = tuple(Entry(**item) for item in data["entries"])
+    checked = Identity.read(data.get("checked") or {})
+    known = Ledger(int(data["round"]), reviewed, str(data["result"]), entries, checked, Report.read(data.get("report")))
+    return replace(known, command=data.get("command") or 0, is_short=bool(data.get("short")), is_blind=bool(data.get("blind")))
+
+
+def _is_posted(pending: Ledger, found: list[Note]) -> bool:
+    return any(note.data["round"] == pending.round and Identity.read(note.data) == pending.reviewed for note in _reviews(found))
+
+
+def _reopened(entry: Entry, number: int) -> Entry:
+    return replace(entry, status=OPEN, note="", closed="", closed_round=0) if entry.closed_round == number else entry
+
+
+def _without_findings(new: Ledger, old: Ledger | None) -> Ledger:
+    """A round that took place, but whose findings nobody wrote down. The old ones stay open."""
+    entries = old.entries if old else ()
+    is_lost = new.result == verdict.CHANGES or bool(old and old.is_blind)
+    result = verdict.CHANGES if is_lost or any(entry.is_open and entry.is_blocking for entry in entries) else new.result
+    return replace(new, entries=entries, result=result, is_short=True, is_blind=is_lost, is_pending=True)
+
+
+def pending(new: Ledger, old: Ledger | None) -> dict[str, Any]:
+    """The record of a round before its review is posted. Nothing of the old one is missing in it."""
+    before = {name: value for name, value in old.as_dict().items() if name != "entries"} if old else None
+    return {"kind": notes.LEDGER, **new.as_dict(), BEFORE: before}
+
+
+def announced(new: Ledger, old: Ledger | None) -> dict[str, Any]:
+    """The old record as it is, and a note of fixed size about the new round."""
+    small = {name: value for name, value in new.as_dict().items() if name not in ("entries", "report")}
+    return {"kind": notes.LEDGER, **(old.as_dict() if old else {}), NEXT: small}
+
+
+def finished(ledger: Ledger) -> dict[str, Any]:
+    return {"kind": notes.LEDGER, **ledger.as_dict()}
+
+
 def last_round(found: list[Note]) -> int:
     """The highest round of any trusted result. A lost ledger must not make IDs come back."""
-    rounds = [note.data.get("round") for note in found if note.kind in (notes.LEDGER, notes.RESULT)]
-    return max((number for number in rounds if isinstance(number, int)), default=0)
+    current = _newest(found)
+    return max([current.round if current else 0, *(int(note.data["round"]) for note in _reviews(found))])
 
 
 def numbered(answer: Answer, number: int) -> Answer:
@@ -125,73 +361,39 @@ def numbered(answer: Answer, number: int) -> Answer:
 @dataclass(frozen=True)
 class Round:
     """A review that goes into the ledger. is_complete: it knew everything the target branch gained.
-    is_refused: a script has found something that must change.
+    is_refused: a script has found something that must change. command is the one it serves.
     """
 
     number: int
     reviewed: Identity
     is_complete: bool = True
     is_refused: bool = False
+    is_blind: bool = False
+    command: int = 0
+    report: Report = Report()
 
 
 def after(current: Ledger | None, done: Round, answer: Answer, shown: list[Finding]) -> Ledger:
     """The ledger after a review. An open finding the answer does not account for stays open."""
     accounts = {account.id: account for account in answer.earlier}
-    entries = [_accounted(entry, accounts.get(entry.id)) for entry in current.entries] if current else []
+    entries = [_accounted(entry, accounts.get(entry.id), done) for entry in current.entries] if current else []
     entries += [_entry(finding) for finding in shown]
     # Never the older version: the result is not about that one any more.
     checked = done.reviewed if done.is_complete else None
-    new = Ledger(done.number, done.reviewed, "", tuple(entries), current.note if current else 0, checked)
-    return replace(new, result=verdict.of(answer, new.open, is_refused=done.is_refused))
+    new = Ledger(done.number, done.reviewed, "", tuple(entries), checked, done.report, done.command, is_blind=done.is_blind)
+    return replace(new, result=verdict.of(answer, new.open, is_refused=done.is_refused or done.is_blind))
 
 
-def _accounted(entry: Entry, account: Account | None) -> Entry:
+def _accounted(entry: Entry, account: Account | None, done: Round) -> Entry:
     if not entry.is_open or account is None:
         return entry
-    return replace(entry, status=account.status, note=account.note[:LONGEST_NOTE])
+    known = replace(entry, status=account.status, note=account.note[:LONGEST_NOTE])
+    return known if known.is_open else replace(known, closed=done.reviewed.head, closed_round=done.number)
 
 
 def _entry(finding: Finding) -> Entry:
     where = (finding.id, finding.path, finding.line, finding.severity, finding.category)
-    return Entry(*where, finding.title, finding.joined(LONGEST_PART), verdict.is_blocking(finding))
-
-
-def save(api: Api, pr: int, ledger: Ledger) -> None:
-    """Writes the ledger into its comment, or a new one."""
-    body = _fitting(ledger)
-    if body is None:
-        # The old one stays: the next round then looks at everything since that.
-        print("::warning::The findings do not fit into one comment, so the record of the rounds is not updated.")
-    elif ledger.note:
-        api.patch(f"issues/comments/{ledger.note}", {"body": body})
-    else:
-        api.post(f"issues/{pr}/comments", {"body": body})
-
-
-def _fitting(ledger: Ledger) -> str | None:
-    """The comment, with less about finished findings, and then about open ones, until it fits."""
-    closed = tuple(entry if entry.is_open else replace(entry, body="") for entry in ledger.entries)
-    short = tuple(replace(entry, body="") for entry in closed)
-    for entries in (closed, short, tuple(entry for entry in short if entry.is_open)):
-        body = _body(replace(ledger, entries=entries))
-        if len(body) <= LONGEST:
-            return body
-    return None
-
-
-def _body(ledger: Ledger) -> str:
-    data = {"kind": notes.LEDGER, "round": ledger.round, "result": ledger.result, **ledger.reviewed.as_dict()}
-    data["checked"] = ledger.checked.as_dict() if ledger.checked else None
-    hidden = notes.hide({**data, "entries": [asdict(entry) for entry in ledger.entries]})
-    lines = [f"- {line(entry)}" for entry in ledger.entries] or ["None so far."]
-    head = f"**Findings after round {ledger.round}**, up to commit {text.code(ledger.reviewed.head[:7])}"
-    listed = "\n".join(lines)
-    note = "<sub>The reviewer keeps its record in this comment. If somebody edits it, the next review starts over.</sub>"
-    return f"{head}\n\n<details>\n<summary>{len(ledger.open)} open, {len(ledger.entries)} in all</summary>\n\n{listed}\n\n</details>\n\n{note}\n\n{hidden}"
-
-
-def line(entry: Entry) -> str:
-    """One finding as an item of a list, with what the last round said about it."""
-    icon = ICONS.get(entry.status, WITHDRAWN_ICON)
-    reason = f" ({text.line(entry.note)})" if entry.note else ""
-    return f"{icon} {entry.status} · {entry.severity} · {entry.id} · {text.code(entry.path)}: {text.line(entry.title)}{reason}"
+    problem, impact, fix = (part[:LONGEST_PART] for part in (finding.problem, finding.impact, finding.fix))
+    codes = (finding.sketch, finding.code if finding.suggestion is None else finding.suggestion)
+    sketch, code = (code if code and len(code) <= LONGEST_CODE else "" for code in codes)
+    return Entry(*where, finding.title, problem, verdict.is_blocking(finding), impact=impact, fix=fix, sketch=sketch, code=code)

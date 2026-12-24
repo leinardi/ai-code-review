@@ -120,7 +120,7 @@ def answer(root: Path) -> dict[str, Any]:
     """
     place = {"path": "a.py", "line": 1, "start_line": None, "side": "RIGHT", "severity": "low", "category": "tests", "title": "t"}
     finding = {**place, "problem": "p", "impact": "i", "fix": "f", "suggestion": None, "sketch": "-a\n+b"}
-    given: dict[str, Any] = {"summary": "ok", "verdict": "approve", "findings": [finding], "earlier": []}
+    given: dict[str, Any] = {"description": "d", "differs": "", "summary": "ok", "verdict": "approve", "findings": [finding], "earlier": []}
     return {**given, "checked": ["not an object", 1]} if (root / "mcp.json").exists() else given
 
 

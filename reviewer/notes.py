@@ -48,6 +48,10 @@ USAGE = "usage"
 LEDGER = "ledger"
 FINDING = "finding"
 QUEUED = "queued"
+# A review of the App that somebody else has edited. Only that there is one counts, never its text.
+EDITED = "edited"
+# The outcome of a result that counts as a round.
+REVIEWED = "reviewed"
 
 _QUERY = """query($owner: String!, $name: String!, $pr: Int!, $size: Int!, $after: String) {
   repository(owner: $owner, name: $name) { pullRequest(number: $pr) { CONNECTION(first: $size, after: $after) {
@@ -93,13 +97,16 @@ def is_app(actor: dict[str, Any] | None, app: str) -> bool:
 
 
 def load(api: Api, repo: str, pr: int, app: str) -> list[Note]:
-    """Every trusted note on the pull request."""
+    """Every trusted note on the pull request, and that there are edited reviews."""
     found = []
     for connection in ("comments", "reviews"):
         for node in pages(api, repo, pr, _QUERY.replace("CONNECTION", connection), connection):
-            if not is_app(node["author"], app) or (node["editor"] and not is_app(node["editor"], app)):
+            if not is_app(node["author"], app):
                 continue
-            data = reveal(node["body"])
+            is_edited = node["editor"] and not is_app(node["editor"], app)
+            if is_edited and connection != "reviews":
+                continue
+            data = {"kind": EDITED} if is_edited else reveal(node["body"])
             if data is not None:
                 found.append(Note(node["databaseId"], node["url"], data, node["id"], node["isMinimized"]))
     return found
