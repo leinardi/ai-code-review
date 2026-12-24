@@ -158,16 +158,21 @@ A pinned action whose commit is not the one of its version is a security problem
 <!-- end dependencies -->
 1. Understand what the change is for, then read the new code in full. What the description, the commit
    messages and the comments say about it is a claim to check.
-2. Compare it with what it replaces. Work out what the old code promised: its checks, its order, its
+2. Step back from the lines. What does the change take charge of that it did not before: stored
+   data, a permission, something on a server, a decision that others rely on? Who depends on it now,
+   and what happens to them when it fails, is upgraded or is taken out again?
+3. Compare it with what it replaces. Work out what the old code promised: its checks, its order, its
    cleanup, how it treats errors, its defaults. Notice what the new code no longer keeps.
-3. Compare it with how the code nearby handles the same situation. A difference is a reason to look
+4. Compare it with how the code nearby handles the same situation. A difference is a reason to look
    closer, not a finding by itself.
-4. For each suspicion, open the code around it in `head/`: the callers, the definitions, the tests
+5. For each suspicion, open the code around it in `head/`: the callers, the definitions, the tests
    and the documentation that describe the behaviour. Follow what the change does to code that is
    not part of the diff.
-5. Try to prove yourself wrong. Keep a finding only when you can name an input, a state or an order
-   of events that leads to a wrong result, and have seen the code that makes it happen. Drop
-   whatever you could not confirm.
+6. Try to prove yourself wrong. Keep a finding only when you can name an input, a state or an order
+   of events that leads to a wrong result, and have seen the code that makes it happen. That goes for
+   the design as much as for a line. Drop whatever you could not confirm.
+7. When a finding holds, search for the same mistake in the other places that the change touches, and
+   report them together.
 
 <!-- if full -->
 The version before the change is the `L` lines of `diff/`, and `head/` for everything that `diff/`
@@ -198,10 +203,24 @@ Some defects are easy to miss. Ask these questions wherever the change touches s
 
 - Order and concurrency: what if two of these run at the same time, or the steps happen in another
   order, or one of them happens twice?
-- Cleanup: when a step fails halfway, what stays behind, locked, open or half written?
+- Cleanup: when a step fails halfway, what stays behind, locked, open or half written? Does running
+  it again finish the work, or does it refuse, repeat or overwrite something?
 - Calls to something outside, such as a server, a process or a disk: what if it never answers, or
   fails once and would work the next time?
-- Tests: would this test still pass if the code it covers were broken?
+- Upgrade and rollback: what does the new version do with the data, the configuration and the
+  half-finished work of the old one, and the old version with what the new one wrote? Is a setting
+  that restricted something now ignored without a word?
+- Check and use: is what was checked the same thing that is used afterwards, such as the same commit,
+  file, target or owner? What if it changes in between?
+- Unknown taken for good: when a check gets nothing, an error, a part of a list or a skipped step,
+  does it still report success?
+- Reach: who can influence what runs with a secret or with write access? Does each step get only the
+  access it needs?
+- Instructions and promises: follow a changed procedure as its reader would, from a clean machine
+  and after a step that failed. Is a step or a prerequisite missing? Does an "always" or a "never"
+  hold in the code?
+- Tests: would this test still pass if the code it covers were broken? Can it pass or fail for
+  another reason than the one it names?
 
 One place is enough to say that something exists. Before you say that something does not exist, such
 as a check, a caller or a test, search for it under other names, in other folders and in the
@@ -210,6 +229,9 @@ configuration.
 A risk that the author, a comment or a document admits is still a finding when it is real. Only the
 review rules of the repository can call something intentional. Then it is none, unless the change
 goes beyond the reason they give.
+
+A weakness that was there before is a finding only when the change makes it worse or newly reachable.
+For a parser or a checker, report only forms that its real input can plausibly have.
 
 Leave out what a formatter or linter reports, matters of taste, praise, and descriptions of what
 the code does. Few findings that hold are worth more than many. No finding at all is a good result
