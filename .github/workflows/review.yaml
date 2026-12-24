@@ -51,7 +51,7 @@ on:
         default: 4000
         type: number
       guidance-file:
-        description: "The repository's review rules, read from the default branch. Fine if it is missing"
+        description: "Files with the repository's review rules on the default branch, one path per line"
         required: false
         default: .agents/skills/adversarial-review/SKILL.md
         type: string

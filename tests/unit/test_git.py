@@ -222,9 +222,55 @@ def test_guidance_stays_in_the_workspace(tmp_path: Path) -> None:
     (tmp_path / "secret").write_text("secret", encoding="utf-8")
     (workspace / "rules.md").write_text("rules", encoding="utf-8")
     (workspace / "link.md").symlink_to(tmp_path / "secret")
-    assert bundle.guidance(workspace, "rules.md") == "rules"
-    for name in ("", "missing.md", "../secret", "link.md", str(tmp_path / "secret")):
-        assert bundle.guidance(workspace, name) == ""
+    (workspace / "folder").mkdir()
+    assert bundle.guidance(workspace, "rules.md") == ('<rules file="rules.md">\nrules\n</rules>', ())
+    assert bundle.guidance(workspace, "") == ("", ())
+    for name in ("missing.md", "../secret", "link.md", str(tmp_path / "secret"), "folder", "x" * 5000):
+        text, [problem] = bundle.guidance(workspace, name)
+        assert not text
+        assert problem.endswith(": there is no such file on the default branch")
+
+
+def test_several_guidance_files(tmp_path: Path) -> None:
+    (tmp_path / "a.md").write_text("first\n", encoding="utf-8")
+    (tmp_path / "AGENTS.md").write_text("second\n", encoding="utf-8")
+    (tmp_path / "CLAUDE.md").symlink_to("AGENTS.md")
+    text, problems = bundle.guidance(tmp_path, "\n AGENTS.md \nCLAUDE.md\na.md\n./a.md\n")
+    assert text == '<rules file="AGENTS.md">\nsecond\n</rules>\n\n<rules file="a.md">\nfirst\n</rules>'
+    assert problems == ()
+
+
+def test_missing_guidance_is_fine_only_at_the_default_path(tmp_path: Path) -> None:
+    (tmp_path / "a.md").write_text("rules", encoding="utf-8")
+    assert bundle.guidance(tmp_path, bundle.DEFAULT_GUIDANCE) == ("", ())
+    text, problems = bundle.guidance(tmp_path, f"./{bundle.DEFAULT_GUIDANCE}\na.md\nAGENT.md")
+    assert "rules" in text
+    assert problems == ("AGENT.md: there is no such file on the default branch",)
+
+
+def test_long_guidance_is_cut_and_said(tmp_path: Path) -> None:
+    line = "x" * 99
+    (tmp_path / "a.md").write_text(f"{line}\n" * 300, encoding="utf-8")
+    (tmp_path / "b.md").write_text(f"{line}\n" * 300, encoding="utf-8")
+    (tmp_path / "c.md").write_text("y" * 5000, encoding="utf-8")
+    text, (cut, left_out) = bundle.guidance(tmp_path, "a.md\nb.md\nc.md")
+    # Only whole lines, and nothing of a file after a cut.
+    assert text.count(line) == 400
+    assert set(text.splitlines()) == {line, '<rules file="a.md">', '<rules file="b.md">', "</rules>", ""}
+    assert cut.startswith("b.md: only the first 9999 of 29999 characters are used")
+    assert left_out.startswith("c.md: left out, because")
+    (tmp_path / "a.md").write_text("z" * (bundle.LONGEST_GUIDANCE + 1), encoding="utf-8")
+    text, (cut, left_out) = bundle.guidance(tmp_path, "a.md\nc.md")
+    assert text.count("z") == bundle.LONGEST_GUIDANCE
+    assert cut.startswith("a.md: only the first 40000 of 40001")
+    assert left_out.startswith("c.md: left out")
+
+
+def test_problems_with_guidance_are_bounded(tmp_path: Path) -> None:
+    _, problems = bundle.guidance(tmp_path, "\n".join(f"{number}{'x' * 5000}" for number in range(300)))
+    assert len(problems) == bundle.MOST_PROBLEMS + 1
+    assert problems[-1] == "and 295 more"
+    assert all(len(problem) < 300 for problem in problems)
 
 
 def test_prompt(tmp_path: Path) -> None:

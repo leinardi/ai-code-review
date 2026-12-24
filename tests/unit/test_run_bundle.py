@@ -297,6 +297,13 @@ def test_private_related_repository_needs_a_private_one_or_an_opt_in(rounds: Rou
     assert "never quote or describe its code" not in done["prompt"]
 
 
+def test_review_rules(rounds: Round) -> None:
+    (rounds.root / "AGENTS.md").write_text("Be careful.\n", encoding="utf-8")
+    done = rounds.run(rounds.change.base, approve=False, GUIDANCE_FILE="AGENTS.md\nAGENT.md\n")
+    assert '<rules file="AGENTS.md">\nBe careful.\n</rules>' in done["prompt"]
+    assert done["meta"]["unread_rules"] == ["AGENT.md: there is no such file on the default branch"]
+
+
 def test_long_list_is_read_to_its_end(rounds: Round) -> None:
     """Unlike the review rules, which are cut."""
     seen: list[str] = []

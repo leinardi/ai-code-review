@@ -255,12 +255,24 @@ def _stage(git: Git, reviewed: Identity, data: Path, changes: list[Change], abou
     bundle.write(data, staged, changes, replace(meta, excluded=tuple(left_out)), about)
 
 
-def _write_prompt(data: Path, parts: set[str], listed: str, *, may_fetch: bool) -> None:
+def _rules() -> tuple[str, tuple[str, ...]]:
+    rules, problems = bundle.guidance(Path.cwd(), os.environ["GUIDANCE_FILE"])
+    print(f"Review rules: {len(rules)} characters")
+    for problem in problems:
+        print(f"::warning::Review rules: {problem}")
+    return rules, problems
+
+
+def _write_prompt(data: Path, parts: set[str], rules: str, listed: str, *, may_fetch: bool) -> None:
     parts |= {name for name, is_wanted in ((bundle.RELATED_PART, listed), (bundle.FETCH_PART, may_fetch)) if is_wanted}
     template = (ROOT / "prompts/review.md").read_text(encoding="utf-8")
-    rules = bundle.guidance(Path.cwd(), os.environ["GUIDANCE_FILE"])
-    print(f"Review rules: {len(rules)} characters from {os.environ['GUIDANCE_FILE'] or 'no file'}")
     _long_output("prompt", bundle.prompt(template, data, parts, rules, os.environ["EXTRA_PROMPT"], related=listed))
+
+
+def _is_gapless(current: Ledger | None, reviewed: Identity) -> bool:
+    """Without approvals, a round only follows the last one, which may have skipped something."""
+    seen_all = current.checked if current and current.checked == current.reviewed else None
+    return seen_all is not None and seen_all.merge_base == reviewed.merge_base
 
 
 def run_bundle() -> int:
@@ -295,17 +307,14 @@ def run_bundle() -> int:
     tier = plan.options.tier or ("weak" if since else "strong")
     model = os.environ["LATE_MODEL"] if tier == "weak" else os.environ["MODEL"]
     meta = replace(meta, model=model, effort=plan.options.effort or os.environ["EFFORT"], since=seen if since else "")
-    # Without approvals, this round only follows the last one, which may have skipped something.
-    seen_all = current.checked if current and current.checked == current.reviewed else None
-    is_gapless = seen_all is not None and seen_all.merge_base == reviewed.merge_base
-
-    meta = replace(meta, is_complete=not since or _is_approving() or is_gapless, has_new_base=has_new_base)
+    meta = replace(meta, is_complete=not since or _is_approving() or _is_gapless(current, reviewed), has_new_base=has_new_base)
     print(f"{meta.status}: {meta.count} files, {meta.size} changed lines, {len(meta.excluded)} files excluded")
     data, mcp_config = work / "data", ""
     if meta.status == bundle.REVIEW:
         report = dependencies.look_up(api, about["commit messages"], changes)
         print(f"Dependencies: {len(report.updates)} updates, {len(report.pins)} new pins, {len(report.wrong)} of them wrong")
-        meta = replace(meta, wrong_pins=report.wrong, unknown_pins=report.unknown, unmerged=repos.unmerged, unused=repos.unused)
+        rules, unread = _rules()
+        meta = replace(meta, wrong_pins=report.wrong, unknown_pins=report.unknown, unmerged=repos.unmerged, unused=repos.unused, unread_rules=unread)
         _stage(git, reviewed, data, changes, about, meta)
         parts = {bundle.INCREMENTAL_PART if since else bundle.FULL_PART}
         if report:
@@ -319,7 +328,7 @@ def run_bundle() -> int:
             bundle.write_base(data, diff.read(git, before.merge_base, reviewed.merge_base, _excluded()))
             parts.add(bundle.BASE_PART)
         listed, mcp_config = _copy_related(work, data, repos, is_public=not is_private)
-        _write_prompt(data, parts, listed, may_fetch=bool(mcp_config))
+        _write_prompt(data, parts, rules, listed, may_fetch=bool(mcp_config))
     _output(status=meta.status, meta=meta.as_dict(), model=meta.model, effort=meta.effort, data_dir=str(data), mcp_config=mcp_config)
     return 0
 

@@ -28,8 +28,9 @@ All of this is in `reviewer/`, and no step trusts what the one before it read fr
    Links, submodules and very large files are left out and listed. A name that Claude Code or git
    could take for configuration gets the suffix `.inert`.
 7. **Prompt** (`bundle.py`, `prompts/review.md`): only our own text and the default branch's
-   review rules. The title, the description, the commit messages and the diff are files in the data
-   folder.
+   review rules, from one or more files with one limit for all. What is missing or cut is a warning
+   in the log and in the review. The title, the description, the commit messages and the diff are
+   files in the data folder.
 8. **Run Claude** (`review/`), and compare the session with the expected one (`session.py`).
 9. **Check the answer** (`contract.py`, `leaks.py`): until here it is only a file, because the log
    shows every variable of a step. It must match the schema, and it is discarded
@@ -205,6 +206,7 @@ Run on 2026-12-23 with Claude, on small changes with Sonnet and the planted bugs
 | `/review` within five times the limit, and over it | reviewed; a notice |
 | A push while the review is being published | a comment that names the reviewed commit, then a review of the new one |
 | A review that fails, and one that times out | "Not reviewed", and the run fails |
+| Two files with review rules and a third one that does not exist, on 2026-12-24 | the rules of both are followed, and a warning names the third |
 
 ### Round results
 
