@@ -95,7 +95,7 @@ def body(  # noqa: PLR0913
     found = shown(answer)
     apart = [finding for finding in found if not (inline and _is_inline(finding, meta))]
     head = f"### Review of {text.code(reviewed.head[:7])} against {text.code(reviewed.base)}"
-    start = [head, text.clean(answer.summary), _result(answer, meta, earlier, remark), *_pins(meta)]
+    start = [head, text.clean(answer.summary), _result(answer, meta, earlier, remark), *_notes(meta)]
     if earlier:
         start.append("\n".join(["#### Earlier findings", "", *(f"- {ledger.line(entry)}" for entry in earlier)]))
     title = "#### Not shown on the diff" if inline else "#### Findings"
@@ -106,7 +106,7 @@ def body(  # noqa: PLR0913
     while len(whole) > LONGEST and count >= 0:
         whole = "\n\n".join([*start, *_apart(title, apart, count), _scope(meta)])
         count -= 1
-    return whole if len(whole) <= LONGEST else "\n\n".join([*start[:3], *_pins(meta), _scope(meta)])
+    return whole if len(whole) <= LONGEST else "\n\n".join([*start[:3], *_notes(meta), _scope(meta)])
 
 
 def _apart(title: str, findings: list[Finding], count: int) -> list[str]:
@@ -118,9 +118,15 @@ def _apart(title: str, findings: list[Finding], count: int) -> list[str]:
     return [title, *(f"{_place(finding)}\n\n{_finding(finding)}" for finding in findings[:count]), *more]
 
 
-def _pins(meta: Meta) -> list[str]:
+def _notes(meta: Meta) -> list[str]:
     """What a script found, so it is here whatever Claude says about it."""
     parts = []
+    if meta.unmerged:
+        # As code, so that GitHub makes no link and tells nobody over there.
+        named = ", ".join(text.code(item) for item in meta.unmerged)
+        parts.append(f"> [!WARNING]\n> Not merged yet, and this pull request depends on it: {named}")
+    if meta.unused:
+        parts.append(f"#### `Depends-On` without effect\n\n{_list(meta.unused)}")
     if meta.wrong_pins:
         parts.append(f"#### Pinned to another commit than the version says\n\nThis has to change before the merge.\n\n{_list(meta.wrong_pins)}")
     if meta.unknown_pins:

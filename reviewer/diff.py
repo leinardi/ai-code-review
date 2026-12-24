@@ -46,9 +46,10 @@ LEFT = "LEFT"
 
 
 class Git:
-    """Git on one bare repository."""
+    """Git on one bare repository. seconds is how long one command may take."""
 
-    def __init__(self, directory: Path) -> None:
+    def __init__(self, directory: Path, seconds: float | None = None) -> None:
+        self._seconds = seconds
         self._base = ["git", "--git-dir", str(directory)]
         self._env = {
             "PATH": os.environ["PATH"],
@@ -60,7 +61,7 @@ class Git:
         }
 
     def run(self, *args: str, env: dict[str, str] | None = None) -> bytes:
-        return subprocess.run([*self._base, *args], env=self._env | (env or {}), check=True, stdout=subprocess.PIPE).stdout
+        return subprocess.run([*self._base, *args], env=self._env | (env or {}), check=True, stdout=subprocess.PIPE, timeout=self._seconds).stdout
 
     def open(self, *args: str) -> subprocess.Popen[bytes]:
         return subprocess.Popen([*self._base, *args], env=self._env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)

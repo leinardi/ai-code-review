@@ -30,6 +30,12 @@ inputs:
     description: The effort level.
     required: false
     default: medium
+  mcp-config:
+    description: >-
+      The absolute path of the configuration for the tool that fetches related repositories. Without
+      it, there is no such tool.
+    required: false
+    default: ""
   max-turns:
     description: The turn limit.
     required: false
@@ -64,6 +70,8 @@ runs:
     #   --tools              nothing that runs, writes or fetches
     #   --permission-mode    whatever is not allowed is refused, without asking
     #   --setting-sources    must not be empty: the action would then load every source
+    #   --mcp-config         one server of our own with one tool, if at all; --strict-mcp-config
+    #                        keeps out any other
     - name: Prepare the arguments
       id: arguments
       shell: bash
@@ -73,9 +81,10 @@ runs:
         MODEL: ${{ inputs.model }}
         EFFORT: ${{ inputs.effort }}
         MAX_TURNS: ${{ inputs.max-turns }}
+        MCP_CONFIG: ${{ inputs.mcp-config }}
       run: |
         set -euo pipefail
-        for value in "${DATA_DIR}" "${MODEL}" "${EFFORT}" "${MAX_TURNS}"; do
+        for value in "${DATA_DIR}" "${MODEL}" "${EFFORT}" "${MAX_TURNS}" "${MCP_CONFIG:-none}"; do
           [[ "${value}" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::Unexpected character in an input."; exit 1; }
         done
         schema="$(jq -c . "${SCHEMA}")"
@@ -86,6 +95,10 @@ runs:
           echo "--tools Read,Grep,Glob"
           echo "--permission-mode dontAsk"
           echo "--strict-mcp-config"
+          if [[ -n "${MCP_CONFIG}" ]]; then
+            echo "--mcp-config ${MCP_CONFIG}"
+            echo "--allowedTools mcp__related__fetch"
+          fi
           echo "--disable-slash-commands"
           echo "--setting-sources user"
           echo "--add-dir ${DATA_DIR}"
@@ -120,6 +133,7 @@ runs:
       env:
         EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
         DATA_DIR: ${{ inputs.data-dir }}
+        MCP_CONFIG: ${{ inputs.mcp-config }}
         RUN: ${{ github.action_path }}/../run.py
       run: python3 -I "${RUN}" check-session
 

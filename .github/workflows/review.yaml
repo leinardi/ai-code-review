@@ -60,6 +60,16 @@ on:
         required: false
         default: ""
         type: string
+      related-file:
+        description: "The list of related repositories, read from the default branch. Fine if it is missing"
+        required: false
+        default: .github/ai-review-related.yaml
+        type: string
+      allow-private-related:
+        description: "Lets a public repository's reviews read private related ones. Their code can then show up in public"
+        required: false
+        default: false
+        type: boolean
       approve:
         description: "Approve or request changes, and report the check ai-code-review (branch). See the README first"
         required: false
@@ -82,6 +92,9 @@ on:
       claude-code-oauth-token:
         description: "The token of claude setup-token"
         required: true
+      related-token:
+        description: "A token that can only read the private related repositories. Public ones need none"
+        required: false
     outputs:
       pr:
         description: "The number of the pull request"
@@ -203,6 +216,9 @@ jobs:
           EFFORT: ${{ inputs.effort }}
           GUIDANCE_FILE: ${{ inputs.guidance-file }}
           EXTRA_PROMPT: ${{ inputs.extra-prompt }}
+          RELATED_FILE: ${{ inputs.related-file }}
+          ALLOW_PRIVATE_RELATED: ${{ inputs.allow-private-related }}
+          RELATED_TOKEN: ${{ secrets.related-token }}
         run: python3 -I .ai-code-review/run.py bundle
 
       # Shorter than the job's limit, so that a timeout is a failure and not a cancellation.
@@ -220,6 +236,7 @@ jobs:
           allow-fork: ${{ needs.gate.outputs.fork }}
           model: ${{ steps.bundle.outputs.model }}
           effort: ${{ steps.bundle.outputs.effort }}
+          mcp-config: ${{ steps.bundle.outputs.mcp-config }}
 
       - name: Check the answer
         id: check
@@ -227,6 +244,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CLAUDE_TOKEN: ${{ secrets.claude-code-oauth-token }}
+          RELATED_TOKEN: ${{ secrets.related-token }}
           PLAN: ${{ steps.start.outputs.plan }}
           ANSWER_FILE: ${{ steps.review.outputs.answer-file }}
         run: python3 -I .ai-code-review/run.py check-answer

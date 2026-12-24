@@ -30,6 +30,8 @@ jobs:
     secrets:
       app-private-key: ${{ secrets.REVIEW_APP_PRIVATE_KEY }}
       claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      # Only for private related repositories, see the README.
+      # related-token: ${{ secrets.REVIEW_RELATED_TOKEN }}
 
   # Optional: resolves the threads whose finding was fixed. Leave it out to resolve them by hand.
   resolve:

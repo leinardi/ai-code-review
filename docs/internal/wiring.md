@@ -6,7 +6,7 @@ holds both secrets.
 | Job | Holds | Does |
 | --- | --- | --- |
 | `gate` | the App's key | authorises, and records a `/review` command |
-| `review` | the Claude token and a read-only `GITHUB_TOKEN` | runs Claude on inert files |
+| `review` | the Claude token, a read-only `GITHUB_TOKEN` and, if set, the read-only `related-token` | runs Claude on inert files |
 | `publish` | the App's key | posts the result, once, on the commit that was reviewed |
 | `reconcile` | the App's key | looks at the check of a pull request again, see [Approvals](#approvals) |
 | `resolve` | a `GITHUB_TOKEN` with `contents: write` | resolves the App's own review threads |
@@ -115,6 +115,29 @@ All of this is only there with `approve` on.
   reviewed even if nothing else changes, and a new version in one is a new round.
 - Nothing here can fail a review: what cannot be read is listed as such, and the time, the number of
   repositories and the length of the notes are limited.
+
+## Related repositories
+
+- **The list** is read from the checkout of the default branch, with the runner's `yq`. An entry that
+  makes no sense is left out with a warning, which gives its number and not its name.
+- **Access:** the job's own token first, which sees public repositories. For the rest there is the
+  optional secret `related-token`, a fine-grained token that can only read. It is not the App's key:
+  that would be in the same job as the Claude token, and the public App would have to be installed on
+  private repositories, where its key could write.
+- **Private or not** is asked on every run. Unless the reviewed repository is private too, or
+  `allow-private-related` is on, a private one is left out.
+- **A copy** is fetched from git without history and staged like the pull request: plain files under
+  harmless names. Each has a time limit, and all eager ones together have another. What is left then
+  can still be fetched on demand.
+- **The fetch tool** is a small MCP server (`reviewer/fetcher.py`) that Claude Code starts. It takes
+  one of the names that were fixed before, and writes a copy into the data folder. It exists only
+  when there is something to fetch on demand. Its token is in a file Claude cannot read, and
+  `isolation-test` runs a second time with it.
+- **`Depends-On`** is read when the review starts. It is context and no gate: the copy is made at the
+  head of the open pull request instead of the default branch, with a list of the files that it
+  changes. The review shows a warning while it is not merged, which changes neither the result nor
+  the check. The name is looked up in the list only, so a pull request cannot make the job read
+  another repository. The warning is written as code, so that GitHub links nothing.
 
 ## Order and cancellation
 
@@ -239,6 +262,21 @@ Run on 2026-12-23 with Sonnet.
 
 The release notes were also collected for nine real pull requests of Dependabot in other repositories,
 with GitHub Actions, pre-commit hooks, Cargo, npm, uv and Docker.
+
+### Related repository results
+
+Run on 2026-12-24 with Sonnet and approvals on. The list had an eager repository, two on demand and
+one that does not exist.
+
+| Case | Result |
+| --- | --- |
+| A workflow calls an action of an on-demand repository with a wrong input name | fetched by the reviewer, which found the required input and the script that fails without it; one high finding |
+| The repository that does not exist | a warning with the number of the entry; the review went on |
+| `Depends-On: ai-code-review#16`, which was open and added a workflow input | the reviewer accepted that input and reported one that does not exist there either; warning shown |
+| `Depends-On` a repository that is not in the list | named in the review as without effect |
+| A clean change that depends on an open pull request | approved, check green, warning shown |
+
+A private related repository, with the token for it, is covered by unit tests only.
 
 ### Wiring results
 

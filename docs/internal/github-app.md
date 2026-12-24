@@ -67,8 +67,8 @@ Needs `ai-code-review-sandbox` to exist.
 
 1. On the App's page, click **Install App**, then **Install** next to your account.
 2. Choose **Only select repositories** and select `ai-code-review-sandbox` only. Never choose all
-   repositories: an App belongs only on those that use the action, and on the private related
-   repositories it must read.
+   repositories: an App belongs only on those that use the action. Private related repositories are
+   read with [a token of their own](../../README.md#related-repositories).
 3. Click **Install**.
 
 ## 4. Store the credentials
