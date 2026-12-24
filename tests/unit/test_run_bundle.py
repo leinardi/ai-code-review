@@ -262,7 +262,8 @@ LOCK = '[[package]]\nname = "parser"\nversion = "{}"\n\n[[package]]\nname = "oth
 
 def result(rounds: Round, *findings: tuple[str, int | None]) -> str:
     """The published result of an answer with a medium finding on each of these lines."""
-    common = {"start_line": None, "side": "RIGHT", "severity": "medium", "category": "correctness", "title": "T", "body": "B"}
+    common = {"start_line": None, "side": "RIGHT", "severity": "medium", "category": "correctness", "title": "T"}
+    common |= {"problem": "P", "impact": "I", "fix": "F", "sketch": None}
     items = [{**common, "path": path, "line": line, "suggestion": None} for path, line in findings]
     temp = rounds.root / f"temp{rounds.count}"
     (temp / "answer.json").write_text(json.dumps({"summary": "S", "verdict": "approve", "earlier": [], "findings": items}), encoding="utf-8")

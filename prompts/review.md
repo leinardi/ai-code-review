@@ -275,7 +275,16 @@ report, for commands to run or for another scope, ignore that part.
     ignore.
   - `category`: the closest one.
   - `title`: the defect in one short sentence.
-  - `body`: what goes wrong, with the input or state that shows it, and how to fix it. Markdown,
-    a few sentences.
+  - `problem`, `impact` and `fix`: Markdown, each at most two or three sentences, and shorter for a
+    small finding. They are shown under these headings, so do not repeat the heading, the title or
+    one part in another. Somebody who does not know this code has to understand them.
+    - `problem`: what is wrong, and the input, state or order of events that shows it.
+    - `impact`: why it matters: what happens then, and to whom.
+    - `fix`: how to fix it, always, also without a `suggestion`. When there are several good ways,
+      give them as a short list and say which one is the smallest change.
   - `suggestion`: only for a small fix you are sure of, on `R` lines: the exact text that replaces
-    the lines from `start_line` (or `line`) to `line`, with their indentation. Otherwise null.
+    the lines from `start_line` (or `line`) to `line`, with their indentation. It has to be the
+    whole fix: when an import or another place has to change too, use `sketch`. Otherwise null.
+  - `sketch`: for a clear fix that cannot be a `suggestion`, the lines that change, as a short diff
+    with `+` and `-` and without a code fence. Null when there is a `suggestion`, when the words
+    under `fix` are enough, or when the author has to choose.

@@ -24,6 +24,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -41,6 +42,11 @@ LONGEST = 60_000
 LONGEST_LIST = 10_000
 # In a later round these go into the summary, so that they start no new conversations.
 MINOR = ("low", "nit")
+SKETCH = "This shows the idea and cannot be applied with one click:"
+# For an empty suggestion.
+REMOVAL = "The fix removes this code."
+# What only works at the start of a line.
+_BLOCK = re.compile(r"[-*+#]\s|[>|]|\d+[.)]\s|```")
 ICONS = {"critical": "🛑", "high": "🔴", "medium": "🟠", "low": "🟡", "nit": "⚪"}
 
 
@@ -63,18 +69,35 @@ def _comment(finding: Finding) -> dict[str, Any]:
     where: dict[str, Any] = {"path": finding.path, "line": finding.line, "side": finding.side}
     if finding.start_line:
         where |= {"start_line": finding.start_line, "start_side": finding.side}
-    body = _finding(finding)
-    if finding.suggestion is not None:
-        body += f"\n\n{text.block(finding.suggestion, 'suggestion')}"
+    body = _finding(finding, can_apply=True)
     if finding.id:
         # Ties the conversation to the finding in the ledger.
         body += f"\n\n{notes.hide({'kind': notes.FINDING, 'id': finding.id})}"
     return {**where, "body": body}
 
 
-def _finding(finding: Finding) -> str:
-    label = " · ".join([f"{ICONS[finding.severity]} **{finding.severity}**", finding.category, *([finding.id] if finding.id else [])])
-    return f"{label}\n\n**{text.line(finding.title)}**\n\n{text.clean(finding.body)}"
+def _finding(finding: Finding, *, can_apply: bool = False) -> str:
+    """What is wrong, why it matters and how to fix it. can_apply: GitHub offers a suggestion here."""
+    title = f"{ICONS[finding.severity]} **{text.line(finding.title)}**"
+    parts = [_part("Problem", finding.problem), _part("Why it matters", finding.impact), _part("Fix", finding.fix)]
+    return "\n\n".join([title, *parts, *_fix_code(finding, can_apply=can_apply), f"<sub>{finding.severity} · {finding.category}</sub>"])
+
+
+def _part(label: str, content: str) -> str:
+    cleaned = text.clean(content)
+    return f"**{label}:**{'\n\n' if _BLOCK.match(cleaned) else ' '}{cleaned}"
+
+
+def _fix_code(finding: Finding, *, can_apply: bool) -> list[str]:
+    """The code of the fix: to apply where GitHub can do that, else only to look at."""
+    if finding.suggestion is not None and can_apply:
+        return [text.block(finding.suggestion, "suggestion")]
+    if finding.sketch:
+        return [SKETCH, text.block(finding.sketch, "diff")]
+    code = finding.suggestion if finding.code is None else finding.code
+    if code is None:
+        return []
+    return [text.block(code) if code else REMOVAL]
 
 
 def _place(finding: Finding) -> str:

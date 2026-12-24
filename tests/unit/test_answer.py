@@ -40,12 +40,13 @@ from reviewer.session import limit_resets
 
 CHANGE = Change("src/a.py", "modified", right={2: 1, 3: 1, 4: 1, 20: 2}, left={3: 1})
 REVIEWED = Identity("a" * 40, "main", "m" * 40)
+PARTS = {"problem": "It adds twice.", "impact": "Totals are wrong.", "fix": "Add once."}
 META = Meta(bundle.REVIEW, 10, 100, 1, ("go.sum",), "opus", "medium")
 
 
 def item(**changes: Any) -> dict[str, Any]:
     values = {"path": "src/a.py", "line": 3, "start_line": None, "side": "RIGHT", "severity": "high", "category": "correctness"}
-    return {**values, "title": "Wrong sum", "body": "It adds twice.", "suggestion": None, **changes}
+    return {**values, "title": "Wrong sum", **PARTS, "suggestion": None, "sketch": None, **changes}
 
 
 def answer(*findings: dict[str, Any], **changes: Any) -> Answer:
@@ -93,7 +94,18 @@ def test_a_repository_can_have_the_staged_names_itself() -> None:
         assert (finding.path, finding.is_inline) == (path, True)
 
 
-BROKEN = ({"line": "3"}, {"line": True}, {"line": -1}, {"severity": "bad"}, {"side": None}, {"title": ""}, {"suggestion": 1})
+BROKEN: tuple[dict[str, Any], ...] = (
+    {"line": "3"},
+    {"line": True},
+    {"line": -1},
+    {"severity": "bad"},
+    {"side": None},
+    {"title": ""},
+    {"suggestion": 1},
+    {"sketch": 1},
+    *({name: " "} for name in PARTS),
+    {"fix": None},
+)
 
 
 @pytest.mark.parametrize(
@@ -201,7 +213,10 @@ def test_published_text() -> None:
     [comment] = render.comments(made, META)
     where = {"path": "src/a.py", "line": 3, "side": "RIGHT", "start_line": 2, "start_side": "RIGHT"}
     assert {key: comment[key] for key in where} == where
-    assert comment["body"].endswith("```suggestion\nfixed()\n```")
+    assert comment["body"] == (
+        "🔴 **Wrong sum**\n\n**Problem:** It adds twice.\n\n**Why it matters:** Totals are wrong.\n\n**Fix:** Add once.\n\n"
+        "```suggestion\nfixed()\n```\n\n<sub>high · correctness</sub>"
+    )
     body = render.body(made, META, REVIEWED, inline=True)
     outside, _, agents = body.partition("Prompt for AI agents")
     assert "Would: request changes" in outside
@@ -212,8 +227,71 @@ def test_published_text() -> None:
     assert "Wrong sum" in render.body(made, META, REVIEWED, inline=False).partition("Prompt for AI agents")[0]
 
 
+@pytest.mark.parametrize("place", [{"side": "LEFT"}, {"start_line": 1}, {"line": 9}, {"line": None}, {"path": "src/b.py"}])
+def test_a_suggestion_that_cannot_be_applied_is_still_shown(place: dict[str, Any]) -> None:
+    made = answer(item(suggestion="fixed()", **place))
+    assert (made.findings[0].suggestion, made.findings[0].code) == (None, "fixed()")
+    texts = [render.body(made, META, REVIEWED, inline=False), *(comment["body"] for comment in render.comments(made, META))]
+    assert len(texts) == 1 + made.findings[0].is_inline
+    for shown in texts:
+        assert "```\nfixed()\n```" in shown
+        assert "```suggestion" not in shown
+
+
+def test_a_removal_that_cannot_be_applied_is_named() -> None:
+    [comment] = render.comments(answer(item(suggestion="", side="LEFT")), META)
+    assert render.REMOVAL in comment["body"]
+    [comment] = render.comments(answer(item(suggestion="")), META)
+    assert render.REMOVAL not in comment["body"]
+
+
+def test_a_suggestion_is_only_offered_on_the_diff() -> None:
+    made = answer(item(suggestion="fixed()"))
+    body = render.body(made, META, REVIEWED, inline=False)
+    assert "```\nfixed()\n```" in body
+    assert "```suggestion" not in body
+
+
+def test_a_sketch_says_that_it_is_none_to_apply() -> None:
+    sketch = "+import x\n-a()\n+x.a()"
+    [comment] = render.comments(answer(item(sketch=sketch)), META)
+    assert f"{render.SKETCH}\n\n```diff\n{sketch}\n```" in comment["body"]
+    # What can be applied comes first, and the sketch before what cannot.
+    [comment] = render.comments(answer(item(sketch=sketch, suggestion="x()")), META)
+    assert "```suggestion" in comment["body"]
+    assert "import x" not in comment["body"]
+    [comment] = render.comments(answer(item(sketch=sketch, suggestion="x()", side="LEFT")), META)
+    assert "import x" in comment["body"]
+    assert "x()\n```\n\n```" not in comment["body"]
+
+
+def test_a_sketch_cannot_leave_its_block() -> None:
+    [comment] = render.comments(answer(item(sketch="```\n```suggestion\nevil()\n```")), META)
+    assert "````diff\n```\n```suggestion\nevil()\n```\n````" in comment["body"]
+
+
+def test_code_that_is_too_long_is_left_out() -> None:
+    [finding] = answer(item(sketch="x" * 5000, suggestion="x" * 5000)).findings
+    assert (finding.sketch, finding.suggestion, finding.code) == (None, None, None)
+
+
+def test_every_part_is_harmless() -> None:
+    for name in PARTS:
+        [comment] = render.comments(answer(item(**{name: "@you <b>![x](https://x)\n\n```suggestion\nevil()\n```"})), META)
+        for bad in ("@you", "<b>", "![", "```suggestion"):
+            assert bad not in comment["body"]
+
+
+@pytest.mark.parametrize("fix", ["- Remove it.\n- Raise an error.", "1. Remove it.", "|a|b|\n|-|-|", ">quote", "```\nx\n```"])
+def test_what_needs_the_start_of_a_line_gets_it(fix: str) -> None:
+    [comment] = render.comments(answer(item(fix=fix)), META)
+    assert f"**Fix:**\n\n{fix}\n\n" in comment["body"]
+    [comment] = render.comments(answer(item(fix="-1 is wrong.")), META)
+    assert "**Fix:** -1 is wrong." in comment["body"]
+
+
 def test_text_never_exceeds_githubs_limit() -> None:
-    made = answer(*(item(line=None, body="x" * 5000) for _ in range(50)), summary="y" * 9000)
+    made = answer(*(item(line=None, problem="x" * 5000, impact="x" * 5000, fix="x" * 5000) for _ in range(50)), summary="y" * 9000)
     assert len(render.body(made, META, REVIEWED, inline=True)) <= render.LONGEST
     many = Meta(bundle.REVIEW, 10, 100, 1, tuple(f"{number}{'x' * 900}" for number in range(200)))
     assert len(render.body(answer(), many, REVIEWED, inline=True)) <= render.LONGEST
@@ -241,7 +319,7 @@ def test_review_with_many_unread_rules_can_be_posted(tmp_path: Path) -> None:
     _, problems = bundle.guidance(tmp_path, "\n".join(f"{number}{'x' * 5000}" for number in range(300)))
     many = tuple(f"a/b@{number} # v1.0.0 in {'x' * 400}.yaml: the tag is another commit" for number in range(200))
     meta = replace(META, wrong_pins=many, unknown_pins=many, unused=many, unread_rules=problems)
-    made = answer(*(item(line=None, body="x" * 5000) for _ in range(50)), summary="y" * 9000)
+    made = answer(*(item(line=None, problem="x" * 5000, impact="x" * 5000, fix="x" * 5000) for _ in range(50)), summary="y" * 9000)
     body = render.body(made, meta, REVIEWED, inline=True)
     assert len(body) <= render.LONGEST
     assert "and 295 more" in body
@@ -249,7 +327,8 @@ def test_review_with_many_unread_rules_can_be_posted(tmp_path: Path) -> None:
 
 def test_the_worst_findings_stay_when_not_all_fit() -> None:
     made = answer(
-        *(item(title=f"low {number}", severity="low", body="x" * 4000) for number in range(30)), item(title="the worst", severity="critical")
+        *(item(title=f"low {number}", severity="low", **dict.fromkeys(PARTS, "x" * 1500)) for number in range(30)),
+        item(title="the worst", severity="critical"),
     )
     body = render.body(made, META, REVIEWED, inline=False)
     assert len(body) <= render.LONGEST
@@ -263,7 +342,7 @@ def test_model_text_cannot_fake_hidden_data() -> None:
     plain = notes.hide({"kind": "result", "outcome": "reviewed"})
     # The second one is whole again once "<!--" is taken out of it.
     for fake in (plain, plain.replace("<!--", "<!<!----")):
-        made = answer(item(title=fake, body=fake, path=fake), summary=fake)
+        made = answer(item(title=fake, path=fake, sketch=fake, **dict.fromkeys(PARTS, fake)), summary=fake)
         meta = Meta(bundle.REVIEW, 10, 100, 1, (fake,))
         assert notes.MARKER.search(render.body(made, meta, REVIEWED, inline=False)) is None
         assert notes.MARKER.search(render.notice(Meta(bundle.NOTHING, 0, 1, 0, (fake,)), is_command=False)) is None

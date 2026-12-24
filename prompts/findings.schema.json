@@ -34,7 +34,10 @@
           "severity",
           "category",
           "title",
-          "body",
+          "problem",
+          "impact",
+          "fix",
+          "sketch",
           "suggestion"
         ],
         "properties": {
@@ -86,8 +89,20 @@
           "title": {
             "type": "string"
           },
-          "body": {
+          "problem": {
             "type": "string"
+          },
+          "impact": {
+            "type": "string"
+          },
+          "fix": {
+            "type": "string"
+          },
+          "sketch": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "suggestion": {
             "type": [

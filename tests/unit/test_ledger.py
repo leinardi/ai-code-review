@@ -45,7 +45,7 @@ CLEAN = Answer("Fine.", "approve", ())
 
 
 def finding(title: str = "Title", severity: str = "high", **changes: Any) -> Finding:
-    return replace(Finding("a.py", 3, 0, "RIGHT", severity, "correctness", title, "Body", None, is_inline=True), **changes)
+    return replace(Finding("a.py", 3, 0, "RIGHT", severity, "correctness", title, "Problem", "Impact", "Fix", None, is_inline=True), **changes)
 
 
 def review(github: FakeGitHub, head: str, answer: Answer, meta: Meta = FULL) -> list[str]:
@@ -101,6 +101,29 @@ def test_open_finding_keeps_a_clean_round_from_approving() -> None:
     assert "**Would: request changes.**" in github.reviews[1]["body"]
     assert "(an earlier finding): Title" in github.reviews[1]["body"]
     assert [item["content"] for item in github.reactions] == ["-1"]
+
+
+def test_the_record_keeps_every_part_of_a_finding() -> None:
+    github = FakeGitHub(pull())
+    review(github, A, Answer("One.", "approve", (finding(), finding(problem="p" * 1500, impact="i" * 1500, fix="f" * 1500))))
+    short, long = known(github).open
+    assert short.body == "Problem\n\nWhy it matters: Impact\n\nFix: Fix"
+    assert long.body.endswith("Fix: " + "f" * ledger.LONGEST_PART)
+
+
+def test_record_of_v0_7_0_goes_on() -> None:
+    github = FakeGitHub(pull())
+    entry = {"id": "r1.1", "path": "a.py", "line": 3, "severity": "high", "category": "correctness", "title": "Old", "body": "It fails. Fix it."}
+    entry |= {"is_blocking": True, "status": "open", "note": ""}
+    reviewed = {"head": A, "base": "main", "merge_base": "m" * 40}
+    old = {"kind": "ledger", "round": 1, "result": "request changes", "entries": [entry], "checked": reviewed, **reviewed}
+    github.write(github.comments, notes.hide(old))
+    review(github, B, Answer("One more.", "approve", (finding(),)), later(A))
+    assert [(item.id, item.title, item.body) for item in known(github).open] == [
+        ("r1.1", "Old", "It fails. Fix it."),
+        ("r2.1", "Title", "Problem\n\nWhy it matters: Impact\n\nFix: Fix"),
+    ]
+    assert "It fails. Fix it." in github.reviews[0]["body"].partition("Prompt for AI agents")[2]
 
 
 @pytest.mark.parametrize("who", ["User", "Bot"])
@@ -195,7 +218,8 @@ def test_minor_findings_of_a_later_round_start_no_conversation() -> None:
 def test_late_findings() -> None:
     changes = [Change("a.py", "modified", right={1: 1, 9: 2}), Change("b.py", "modified", right={1: 1})]
     since = [Change("a.py", "modified", right={9: 1})]
-    common = {"start_line": None, "side": "RIGHT", "category": "tests", "title": "t", "body": "b", "suggestion": None}
+    common = {"start_line": None, "side": "RIGHT", "category": "tests", "title": "t", "suggestion": None, "sketch": None}
+    common |= {"problem": "p", "impact": "i", "fix": "f"}
     places = [("a.py", 9), ("a.py", 1), ("b.py", 1), ("a.py", None), ("other.py", 4)]
     for severity, late in (("medium", verdict.NITS), ("high", verdict.CHANGES)):
         for (path, line), is_late in zip(places, [False, True, True, False, True], strict=True):

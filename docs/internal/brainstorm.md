@@ -116,8 +116,10 @@ model, effort. Only people with write access can use it:
   so such a review is hidden at the next run.
 - Every finding is checked against the code before it is reported. One that cannot be confirmed is
   dropped.
-- Each inline comment has a severity and a category, and a one-click `suggestion` block when the fix
-  is small.
+- Each inline comment has a title, the parts Problem, Why it matters and Fix, and in small text the
+  severity and the category. All three parts are required, so no finding comes without a way to fix
+  it. When the fix is small, there is a one-click `suggestion` block. When it cannot be applied like
+  that, a short diff shows it and says so.
 - It says briefly what was examined and what could not be judged. Without findings, it names the
   problems that were looked for, so that a careful review does not look like a superficial one. This
   is information only. A script adds that nothing was run.
