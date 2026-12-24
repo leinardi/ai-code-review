@@ -133,13 +133,11 @@ All of this is only there with `approve` on.
   one of the names that were fixed before, and writes a copy into the data folder. It exists only
   when there is something to fetch on demand. Its token is in a file Claude cannot read, and
   `isolation-test` runs a second time with it.
-- **`Depends-on`** is read when the review starts. A listed pull request that is not known to be
-  merged is treated like a wrong pin: a script requests changes, whatever Claude says. Its open
-  version is what gets copied. One that is not in the list is only named in the review, but when
-  some of the list could not be used, or more than ten are named, the review requests changes too.
-  When such a line is new and the code is not, there is a short review, so that an older good result
-  is not used again.
-- A merge in the other repository starts nothing here, so the review asks for a `/review` then.
+- **`Depends-On`** is read when the review starts. It is context and no gate: the copy is made at the
+  head of the open pull request instead of the default branch, with a list of the files that it
+  changes. The review shows a warning while it is not merged, which changes neither the result nor
+  the check. The name is looked up in the list only, so a pull request cannot make the job read
+  another repository. The warning is written as code, so that GitHub links nothing.
 
 ## Order and cancellation
 
@@ -274,9 +272,9 @@ one that does not exist.
 | --- | --- |
 | A workflow calls an action of an on-demand repository with a wrong input name | fetched by the reviewer, which found the required input and the script that fails without it; one high finding |
 | The repository that does not exist | a warning with the number of the entry; the review went on |
-| `Depends-on` an open pull request, after the finding was fixed | no finding left, but changes requested and the check red |
-| `Depends-on` a repository that is not in the list | only named in the review |
-| `Depends-on` a merged pull request, then `/review` | approved, check green, no bypass needed |
+| `Depends-On: ai-code-review#16`, which was open and added a workflow input | the reviewer accepted that input and reported one that does not exist there either; warning shown |
+| `Depends-On` a repository that is not in the list | named in the review as without effect |
+| A clean change that depends on an open pull request | approved, check green, warning shown |
 
 A private related repository, with the token for it, is covered by unit tests only.
 

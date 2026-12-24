@@ -21,8 +21,8 @@ paid for by a Claude subscription.
 - Knows what a dependency update brings: it reads the release notes between the two versions, looks
   for where the repository uses what changed, and reports what breaks. A script compares each newly
   pinned GitHub Action with the tag in its comment, and a wrong commit blocks the pull request.
-- Can look into [related repositories](#related-repositories), such as a shared library, and waits for
-  a pull request there that this one depends on.
+- Can look into [related repositories](#related-repositories), such as a shared library, also as
+  they are in an open pull request there.
 - Posts one review with inline findings, each with a severity, and a small suggested change where one
   fits. It also shows a prompt with all findings, to hand to a coding agent.
 - Reacts to the pull request: 👀 while it works, then 👍 (nothing found), 😕 (remarks only) or
@@ -128,10 +128,22 @@ The reviewer gets files of the default branch, to read only. When a repository c
 review goes on without it, and the log says so.
 
 **A pull request that needs an unmerged one elsewhere** says so in its description, on a line of its
-own: `Depends-on: leinardi/rust-common#12`. The reviewer then reads that version, and the result
-requests changes until the other pull request is merged. Comment `/review` after that. It works only
-for repositories in the list, and not on pull requests of bots. The line counts when a review starts:
-adding it later changes nothing until the next one.
+own:
+
+```text
+Depends-On: rust-common#12
+```
+
+The reviewer then gets `rust-common` as it is in that pull request, and a list of the files it changes.
+The review warns while the other one is not merged, but the result does not depend on it. Once it is
+merged or closed, the default branch is used again.
+
+- `owner/repo#12` and the address of the pull request work too, but GitHub then leaves a "mentioned"
+  notice on the other pull request. The short form does not.
+- It works for repositories in the list, and for the first five pull requests named. The review says
+  so when a line has no effect.
+- The line counts when a review starts. After adding it to an open pull request, comment `/review`.
+- It is ignored on pull requests of bots.
 
 **Private repositories** need a token, because the workflow's own token sees only public ones. Create
 a [fine-grained token](https://github.com/settings/personal-access-tokens) for just those

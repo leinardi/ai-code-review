@@ -41,15 +41,18 @@ from reviewer.diff import Git
 from reviewer.github import Api, GitHubError
 
 NAME = re.compile(r"[\w-]+/(?!\.{1,2}$)[\w.-]+", re.ASCII)
-DEPENDS = re.compile(r"^[ \t]*(?:[-*][ \t]+)?Depends-on:(.*)$", re.IGNORECASE | re.MULTILINE)
-PULL = re.compile(r"(?<![\w./-])(?:https://github\.com/)?([\w-]+/[\w.-]+)(?:#|/pull/)([1-9]\d{0,9})\b", re.ASCII)
+DEPENDS = re.compile(r"^[ \t]*(?:[-*][ \t]+)?Depends-On:(.*)$", re.IGNORECASE | re.MULTILINE)
+# repo#6, owner/repo#6, or the address of the pull request.
+PULL = re.compile(r"(?<![\w./-])(?:https://github\.com/([\w-]+/[\w.-]+)/pull/|((?:[\w-]+/)?[\w.-]+)#)([1-9]\d{0,9})\b", re.ASCII)
 # Code is kept: a comment in it is none.
 COMMENT = re.compile(r"(```.*?```|(`+)[^\n]*?\2)|<!--.*?(?:-->|\Z)", re.DOTALL)
 KEYS = {"repo", "repos", "why", "clone"}
 EAGER, ON_DEMAND = "eager", "on-demand"
-MERGED = "merged"
 MOST = 50
-MOST_WANTED = 10
+MOST_WANTED = 5
+# Of the files a pull request changes. GitHub gives this many at once.
+MOST_FILES = 100
+LONGEST_LINE = 100
 LONGEST_WHY = 1000
 # For one copy, and for all that are made before Claude starts.
 SECONDS = 60
@@ -66,14 +69,6 @@ class Entry:
     repos: tuple[str, ...]
     why: str
     is_eager: bool = True
-
-
-@dataclass(frozen=True)
-class Listed:
-    """The list. is_complete is false when some of it could not be used."""
-
-    entries: tuple[Entry, ...] = ()
-    is_complete: bool = True
 
 
 @dataclass(frozen=True)
@@ -107,7 +102,8 @@ class Source:
 @dataclass(frozen=True)
 class Repo:
     """A related repository that can be read. pull is the unmerged pull request the copy has, if any, and
-    missing are others that this change also depends on, but that it does not have.
+    missing are others that this change also depends on, but that it does not have. changes are the
+    files that pull changes.
     """
 
     source: Source
@@ -116,42 +112,48 @@ class Repo:
     is_private: bool
     pull: int = 0
     missing: tuple[int, ...] = ()
+    changes: tuple[str, ...] = ()
+
+    @property
+    def listing(self) -> str:
+        """The file with the changes, next to the copies."""
+        return f"{FOLDER}/_pulls/{self.source.name.replace('/', '--')}.txt"
 
 
 @dataclass(frozen=True)
 class Found:
-    """What this run can use. waiting are the pull requests that have to be merged first, each with its
-    state, and unlisted those of repositories that are not in the list.
+    """What this run can use. unmerged are the open pull requests the change depends on, and unused what
+    it names besides, each with the reason why it has no effect.
     """
 
     repos: tuple[Repo, ...] = ()
-    waiting: tuple[str, ...] = ()
-    unlisted: tuple[str, ...] = ()
+    unmerged: tuple[str, ...] = ()
+    unused: tuple[str, ...] = ()
 
 
 def _warn(text: str) -> None:
     print(f"::warning::Related repositories: {text}")
 
 
-def load(text: str) -> Listed:
-    """The list, which is YAML. Entries that make no sense are left out."""
+def load(text: str) -> list[Entry]:
+    """The entries of the list, which is YAML. Those that make no sense are left out."""
     if not text.strip():
-        return Listed()
+        return []
     try:
         # The runner's own yq: Python has nothing for YAML.
         done = subprocess.run(["yq", "-o=json", ".", "-"], input=text.encode(), check=True, capture_output=True, timeout=SECONDS)
         data = json.loads(done.stdout)
     except ERRORS as error:
         _warn(f"the list cannot be read ({type(error).__name__})")
-        return Listed(is_complete=False)
+        return []
     return entries(data)
 
 
-def entries(data: Any) -> Listed:
+def entries(data: Any) -> list[Entry]:
     items = data.get("repositories") if isinstance(data, dict) else None
     if not isinstance(items, list):
         _warn("the list has no repositories")
-        return Listed(is_complete=False)
+        return []
     found: list[Entry] = []
     left = MOST
     for number, item in enumerate(items, 1):
@@ -165,7 +167,7 @@ def entries(data: Any) -> Listed:
             break
         left -= len(entry.repos)
         found.append(entry)
-    return Listed(tuple(found), len(found) == len(items))
+    return found
 
 
 def _entry(item: Any) -> Entry:
@@ -183,44 +185,67 @@ def _entry(item: Any) -> Entry:
     return Entry(tuple(repos), " ".join(why.split())[:LONGEST_WHY], clone == EAGER)
 
 
-def depends(description: str) -> list[tuple[str, int]]:
-    """The pull requests that "Depends-on:" lines name, each once."""
-    lines = DEPENDS.findall(COMMENT.sub(lambda match: match[1] or "", description))
-    found = dict.fromkeys((match[1], int(match[2])) for line in lines for match in PULL.finditer(line))
-    return list(found)
+@dataclass(frozen=True)
+class Wanted:
+    """What the "Depends-On:" lines name: pull requests, and lines that name none."""
+
+    pulls: tuple[tuple[str, int], ...] = ()
+    others: tuple[str, ...] = ()
+
+    def __bool__(self) -> bool:
+        return bool(self.pulls or self.others)
 
 
-def look_up(access: list[Access], listed: Listed, wanted: list[tuple[str, int]], server: str, *, may_private: bool) -> Found:
+def depends(description: str) -> Wanted:
+    pulls: dict[tuple[str, int], None] = {}
+    others: list[str] = []
+    for line in DEPENDS.findall(COMMENT.sub(lambda match: match[1] or "", description)):
+        named = [(match[1] or match[2], int(match[3])) for match in PULL.finditer(line)]
+        pulls |= dict.fromkeys(named)
+        if not named:
+            others.append(line.strip()[:LONGEST_LINE])
+    return Wanted(tuple(pulls), tuple(others[:MOST_WANTED]))
+
+
+def look_up(access: list[Access], listed: list[Entry], wanted: Wanted, server: str, *, may_private: bool) -> Found:
     """Asks GitHub about every repository in the list, and about the pull requests that are named.
 
     may_private: private repositories can be used. Without it, one is left out and only its number in
-    the list is logged. Whatever nobody can say to be merged is waited for.
+    the list is logged.
     """
     known: dict[str, Repo | None] = {}
-    for number, entry in enumerate(listed.entries, 1):
+    for number, entry in enumerate(listed, 1):
         for name in entry.repos:
             if name.lower() not in known:
                 known[name.lower()] = _usable(_repo(access, name, entry, server), number, may_private=may_private)
-    waiting, unlisted = [], []
     apis = {item.token: item.api for item in access}
-    if len(wanted) > MOST_WANTED:
-        waiting.append(f"{len(wanted) - MOST_WANTED} more: only the first {MOST_WANTED} are looked at")
-    for name, number in wanted[:MOST_WANTED]:
-        label = f"{name}#{number}"
-        if name.lower() not in known and listed.is_complete:
-            unlisted.append(label)
+    unmerged: list[str] = []
+    unused = [f"{line or '(empty)'}: this names no pull request" for line in wanted.others]
+    for name, number in wanted.pulls[:MOST_WANTED]:
+        try:
+            key = _key(name, list(known))
+            repo = known[key]
+            if repo is None:
+                raise ValueError("its repository cannot be read here")
+            known[key] = _with_pull(apis[repo.source.token], repo, number)
+        except ValueError as error:
+            unused.append(f"{name}#{number}: {error}")
             continue
-        if name.lower() not in known:
-            waiting.append(f"{label}: the list of related repositories cannot be read completely")
-            continue
-        repo = known[name.lower()]
-        state, commit = _pull(apis[repo.source.token], repo.source.name, number) if repo else ("its repository cannot be used here", "")
-        if state != MERGED:
-            waiting.append(f"{label}: {state}")
-        if repo and commit:
-            missing = (*repo.missing, repo.pull) if repo.pull else ()
-            known[name.lower()] = replace(repo, source=replace(repo.source, commit=commit), is_eager=True, pull=number, missing=missing)
-    return Found(tuple(repo for repo in known.values() if repo), tuple(waiting), tuple(unlisted))
+        if known[key] is not repo:
+            unmerged.append(f"{name}#{number}")
+    if len(wanted.pulls) > MOST_WANTED:
+        unused.append(f"{len(wanted.pulls) - MOST_WANTED} more: only the first {MOST_WANTED} are used")
+    return Found(tuple(repo for repo in known.values() if repo), tuple(unmerged), tuple(unused))
+
+
+def _key(name: str, known: list[str]) -> str:
+    """The repository in the list that a name with or without its owner means."""
+    found = [key for key in known if name.lower() in (key, key.split("/")[1])]
+    if not found:
+        raise ValueError("its repository is not in the list of related ones")
+    if len(found) > 1:
+        raise ValueError("several related repositories have this name, so write it as owner/name")
+    return found[0]
 
 
 def _repo(access: list[Access], name: str, entry: Entry, server: str) -> Repo | None:
@@ -244,15 +269,25 @@ def _usable(repo: Repo | None, number: int, *, may_private: bool) -> Repo | None
     return repo
 
 
-def _pull(api: Api, name: str, number: int) -> tuple[str, str]:
-    """The state of a pull request, and its commit while it is open."""
+def _with_pull(api: Api, repo: Repo, number: int) -> Repo:
+    """The repository at the head of this pull request while it is open. A merged one changes nothing."""
+    where = f"/repos/{repo.source.name}/pulls/{number}"
     try:
-        pull = api.get(f"/repos/{name}/pulls/{number}")
-        if pull["merged"]:
-            return MERGED, ""
-        return ("open", str(pull["head"]["sha"])) if pull["state"] == "open" else ("closed without a merge", "")
+        pull = api.get(where)
+        commit, is_open, is_merged = str(pull["head"]["sha"]), pull["state"] == "open", bool(pull["merged"])
+        files = api.get(f"{where}/files?per_page={MOST_FILES}&page=1") if is_open else []
+        changes = [f"{item['status']}: {item['filename']}".replace("\n", " ") for item in files]
     except (GitHubError, LookupError, TypeError, ValueError):
-        return "it cannot be read", ""
+        raise ValueError("it cannot be read, so the default branch is used") from None
+    if not is_open:
+        if not is_merged:
+            raise ValueError("it was closed without a merge, so the default branch is used")
+        return repo
+    if len(changes) == MOST_FILES:
+        changes.append("(there can be more)")
+    missing = (*repo.missing, repo.pull) if repo.pull else ()
+    source = replace(repo.source, commit=commit)
+    return replace(repo, source=source, is_eager=True, pull=number, missing=missing, changes=tuple(changes))
 
 
 def copy(source: Source, work: Path, data: Path) -> Path:
@@ -295,6 +330,10 @@ def copy_all(repos: tuple[Repo, ...], work: Path, data: Path) -> dict[str, str]:
             continue
         try:
             copy(repo.source, work, data)
+            if repo.changes:
+                path = data / repo.listing
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("\n".join(repo.changes) + "\n", encoding="utf-8")
             states[name] = EAGER
         except ERRORS as error:
             _warn(f"a copy failed ({type(error).__name__})")
@@ -308,6 +347,8 @@ def text(found: Found, states: dict[str, str], tool: str, data: Path, *, is_publ
         state = states.get(repo.source.name)
         where = {EAGER: f"in `{repo.source.folder}/`", ON_DEMAND: f"not there yet, `{tool}` gets it"}.get(state or "", "could not be fetched")
         pull = f" With its pull request #{repo.pull}, which is not merged and which this change depends on." if repo.pull and state else ""
+        if pull and repo.changes:
+            pull += f" `{repo.listing}` lists the files it changes."
         if pull and repo.missing:
             pull += f" It also depends on {', '.join(f'#{number}' for number in repo.missing)} there, which the copy may not have."
         pull += about_omitted(repo.source, data)

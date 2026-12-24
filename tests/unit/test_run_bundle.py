@@ -250,17 +250,21 @@ def relate(rounds: Round, *, is_eager: bool, **changes: Any) -> None:
         head = Repo(rounds.root / "o/shared").commit({"shared.txt": "one\n"})
         rounds.github.others["/repos/o/shared"] = {"private": False}
         rounds.github.others["/repos/o/shared/pulls/3"] = {"state": "open", "merged": False, "head": {"sha": head}}
-    rounds.github.pulls[7] = pull(**{"title": "T", "body": "Depends-on: o/shared#3", **changes})
-    rounds.monkeypatch.setattr(related, "load", lambda _: related.Listed((related.Entry(("o/shared",), "The parser.", is_eager),)))
+        rounds.github.others["/repos/o/shared/pulls/3/files"] = [{"status": "added", "filename": "shared.txt"}]
+    rounds.github.pulls[7] = pull(**{"title": "T", "body": "Depends-On: shared#3", **changes})
+    rounds.monkeypatch.setattr(related, "load", lambda _: [related.Entry(("o/shared",), "The parser.", is_eager)])
 
 
-def test_related_repository_is_copied_and_waited_for(rounds: Round) -> None:
+def test_pull_request_it_depends_on_is_copied(rounds: Round) -> None:
     relate(rounds, is_eager=False)
     done = rounds.run(rounds.change.base, approve=True)
-    assert done["meta"]["waiting"] == ["o/shared#3: open"]
+    assert done["meta"]["unmerged"] == ["shared#3"]
     assert "- `o/shared`, in `related/o/shared/`. The parser. With its pull request #3" in done["prompt"]
     assert "mcp-config=\n" in done["prompt"]
-    assert (rounds.root / "temp1/ai-code-review/data/related/o/shared/shared.txt").exists()
+    folder = rounds.root / "temp1/ai-code-review/data/related"
+    assert (folder / "o/shared/shared.txt").exists()
+    assert "`related/_pulls/o--shared.txt` lists the files it changes." in done["prompt"]
+    assert (folder / "_pulls/o--shared.txt").read_text(encoding="utf-8") == "added: shared.txt\n"
 
 
 def test_related_repository_on_demand(rounds: Round) -> None:
@@ -275,20 +279,9 @@ def test_related_repository_on_demand(rounds: Round) -> None:
     assert "token" not in (work / "mcp.json").read_text(encoding="utf-8")
 
 
-def test_new_dependency_is_a_new_round(rounds: Round) -> None:
-    """Otherwise the good result of the last round would be used again."""
-    rounds.reviewed(checked=rounds.first)
-    rounds.change.repo.git("commit", "--quiet", "--amend", "--message=y")
-    relate(rounds, is_eager=True, body="")
-    assert rounds.run(rounds.change.base, approve=True)["meta"]["status"] == bundle.UNCHANGED
-    relate(rounds, is_eager=True)
-    done = rounds.run(rounds.change.base, approve=True)
-    assert (done["meta"]["status"], done["meta"]["waiting"]) == (bundle.REVIEW, ["o/shared#3: open"])
-
-
 def test_release_notes_of_a_bot_are_no_dependency(rounds: Round) -> None:
     relate(rounds, is_eager=True, user=BOT)
-    assert rounds.run(rounds.change.base, approve=True)["meta"]["waiting"] == []
+    assert rounds.run(rounds.change.base, approve=True)["meta"]["unmerged"] == []
 
 
 def test_private_related_repository_needs_a_private_one_or_an_opt_in(rounds: Round) -> None:
@@ -308,9 +301,9 @@ def test_long_list_is_read_to_its_end(rounds: Round) -> None:
     """Unlike the review rules, which are cut."""
     seen: list[str] = []
 
-    def load(text: str) -> related.Listed:
+    def load(text: str) -> list[related.Entry]:
         seen.append(text)
-        return related.Listed()
+        return []
 
     rounds.monkeypatch.setattr(related, "load", load)
     (rounds.root / "related.yaml").write_text("x" * (bundle.LONGEST_GUIDANCE + 1), encoding="utf-8")

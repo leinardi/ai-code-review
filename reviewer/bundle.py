@@ -60,7 +60,7 @@ FETCH_PART = "fetch"
 CHUNK = 40_000
 LONGEST_GUIDANCE = 40_000
 MOST_LISTED = 200
-LISTS = ("excluded", "wrong_pins", "unknown_pins", "waiting", "unlisted")
+LISTS = ("excluded", "wrong_pins", "unknown_pins", "unmerged", "unused")
 
 
 @dataclass(frozen=True)
@@ -69,8 +69,8 @@ class Meta:
     what came after it was reviewed. is_complete is false when something is new that no round has
     listed or looked at, in the target branch or in excluded files. has_new_base is true when this
     round looks at what the target branch gained. wrong_pins are the actions whose commit is not the
-    one of the version next to it, and unknown_pins those that could not be compared. waiting are the pull requests
-    elsewhere that have to be merged first, and unlisted those of repositories nobody has listed.
+    one of the version next to it, and unknown_pins those that could not be compared. unmerged are the pull requests
+    elsewhere that this one depends on, and unused what its Depends-On lines name without effect.
     """
 
     status: str
@@ -85,13 +85,8 @@ class Meta:
     has_new_base: bool = False
     wrong_pins: tuple[str, ...] = ()
     unknown_pins: tuple[str, ...] = ()
-    waiting: tuple[str, ...] = ()
-    unlisted: tuple[str, ...] = ()
-
-    @property
-    def is_refused(self) -> bool:
-        """Whether a script has found something that must change before the merge."""
-        return bool(self.wrong_pins or self.waiting)
+    unmerged: tuple[str, ...] = ()
+    unused: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return {**self.__dict__, **{name: list(getattr(self, name)[:MOST_LISTED]) for name in LISTS}}

@@ -54,7 +54,6 @@ from reviewer import (
     staging,
     start,
     threads,
-    verdict,
 )
 from reviewer.bundle import Meta
 from reviewer.contract import Answer, InvalidAnswer
@@ -218,8 +217,8 @@ def _related(api: Api, about: dict[str, Any]) -> tuple[related.Found, bool]:
     """The related repositories this run can use, and whether the reviewed one is private."""
     listed = related.load(bundle.own_file(Path.cwd(), os.environ["RELATED_FILE"]))
     # A bot's description has the release notes of others in it.
-    wanted = [] if about["author is a bot"] else related.depends(about["description"])
-    if not listed.entries and not wanted:
+    wanted = related.Wanted() if about["author is a bot"] else related.depends(about["description"])
+    if not listed and not wanted:
         return related.Found(), False
     is_private = _is_private(api)
     access = [related.Access(api, os.environ["GH_TOKEN"])]
@@ -276,8 +275,6 @@ def run_bundle() -> int:
     last, news, has_new_base = _compared(git, before, reviewed, is_update=is_update)
 
     repos, is_private = _related(api, about)
-    # An older result must not turn the check green while there is something to wait for.
-    news = news or (bool(repos.waiting) and current is not None and current.result != verdict.CHANGES)
     scope = rounds.scope(plan, current, is_comparable=last is not None, has_news=news or has_new_base)
     print(f"Scope: {scope}{', with a new state of the target branch' if has_new_base else ''}, after round {current.round if current else 0}")
     seen = before.head if before else ""
@@ -308,7 +305,7 @@ def run_bundle() -> int:
     if meta.status == bundle.REVIEW:
         report = dependencies.look_up(api, about["commit messages"], changes)
         print(f"Dependencies: {len(report.updates)} updates, {len(report.pins)} new pins, {len(report.wrong)} of them wrong")
-        meta = replace(meta, wrong_pins=report.wrong, unknown_pins=report.unknown, waiting=repos.waiting, unlisted=repos.unlisted)
+        meta = replace(meta, wrong_pins=report.wrong, unknown_pins=report.unknown, unmerged=repos.unmerged, unused=repos.unused)
         _stage(git, reviewed, data, changes, about, meta)
         parts = {bundle.INCREMENTAL_PART if since else bundle.FULL_PART}
         if report:
