@@ -31,7 +31,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from reviewer import diff
@@ -58,9 +58,14 @@ DEPENDENCIES_PART = "dependencies"
 RELATED_PART = "related"
 FETCH_PART = "fetch"
 CHUNK = 40_000
+# As in review.yaml. Most repositories have no such file, so only another one is missed.
+DEFAULT_GUIDANCE = ".agents/skills/adversarial-review/SKILL.md"
+# For all files with review rules together.
 LONGEST_GUIDANCE = 40_000
+MOST_PROBLEMS = 5
+LONGEST_NAME = 200
 MOST_LISTED = 200
-LISTS = ("excluded", "wrong_pins", "unknown_pins", "unmerged", "unused")
+LISTS = ("excluded", "wrong_pins", "unknown_pins", "unmerged", "unused", "unread_rules")
 
 
 @dataclass(frozen=True)
@@ -71,6 +76,7 @@ class Meta:
     round looks at what the target branch gained. wrong_pins are the actions whose commit is not the
     one of the version next to it, and unknown_pins those that could not be compared. unmerged are the pull requests
     elsewhere that this one depends on, and unused what its Depends-On lines name without effect.
+    unread_rules are the files with review rules that Claude did not get, or not in full.
     """
 
     status: str
@@ -87,6 +93,7 @@ class Meta:
     unknown_pins: tuple[str, ...] = ()
     unmerged: tuple[str, ...] = ()
     unused: tuple[str, ...] = ()
+    unread_rules: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return {**self.__dict__, **{name: list(getattr(self, name)[:MOST_LISTED]) for name in LISTS}}
@@ -193,18 +200,56 @@ def _chunks(changes: list[Change]) -> list[str]:
     return [*parts, "\n".join(current)]
 
 
-def guidance(workspace: Path, name: str) -> str:
-    """The repository's own review rules. Empty without."""
-    return own_file(workspace, name)[:LONGEST_GUIDANCE]
+def guidance(workspace: Path, names: str) -> tuple[str, tuple[str, ...]]:
+    """The repository's own review rules, and which of its files are missing in them, with the reason.
+
+    names has one path per line, the most important one first: together they have one limit.
+    """
+    parts, problems = [], []
+    seen: set[Path] = set()
+    left = LONGEST_GUIDANCE
+    for name in filter(None, map(str.strip, names.splitlines())):
+        path = _own_path(workspace, name)
+        if path is None:
+            if PurePosixPath(name) != PurePosixPath(DEFAULT_GUIDANCE):
+                problems.append(f"{name[:LONGEST_NAME]}: there is no such file on the default branch")
+            continue
+        # CLAUDE.md is often a link to AGENTS.md.
+        if path in seen:
+            continue
+        seen.add(path)
+        whole = path.read_text(encoding="utf-8", errors="replace").strip()
+        kept = whole if len(whole) <= left else _whole_lines(whole[:left])
+        if len(kept) < len(whole):
+            what = f"only the first {len(kept)} of {len(whole)} characters are used" if kept else "left out"
+            problems.append(f"{name[:LONGEST_NAME]}: {what}, because all review rules together are limited to {LONGEST_GUIDANCE}")
+        if kept:
+            parts.append(f'<rules file="{name}">\n{kept}\n</rules>')
+        # Nothing after a cut, so that the order is what decides.
+        left = left - len(kept) if kept == whole else 0
+    more = [f"and {len(problems) - MOST_PROBLEMS} more"] if len(problems) > MOST_PROBLEMS else []
+    return "\n\n".join(parts), (*problems[:MOST_PROBLEMS], *more)
+
+
+def _whole_lines(text: str) -> str:
+    """Without the last line, which is cut, unless it is the only one."""
+    return (text.rpartition("\n")[0] or text).rstrip()
 
 
 def own_file(workspace: Path, name: str) -> str:
     """A file of the checkout of the default branch. Empty if there is none."""
+    path = _own_path(workspace, name)
+    return path.read_text(encoding="utf-8", errors="replace") if path else ""
+
+
+def _own_path(workspace: Path, name: str) -> Path | None:
     root = workspace.resolve()
-    path = (root / name).resolve()
-    if not name or not path.is_relative_to(root) or not path.is_file():
-        return ""
-    return path.read_text(encoding="utf-8", errors="replace")
+    try:
+        path = (root / name).resolve()
+        return path if name and path.is_relative_to(root) and path.is_file() else None
+    except OSError:
+        # A name that is too long, for example.
+        return None
 
 
 def prompt(template: str, data: Path, parts: set[str], rules: str, extra: str, *, related: str = "") -> str:  # noqa: PLR0913
@@ -212,7 +257,7 @@ def prompt(template: str, data: Path, parts: set[str], rules: str, extra: str, *
     chosen = SECTION.sub(lambda match: match[2] if match[1] in parts else "", template)
     sections = []
     if rules.strip():
-        sections.append(f"## This repository's review rules\n\n<rules>\n{rules.strip()}\n</rules>")
+        sections.append(f"## This repository's review rules\n\n{rules.strip()}")
     if extra.strip():
         sections.append(f"## More from the maintainers\n\n{extra.strip()}")
     texts = {"data": str(data), "rules": "\n\n".join(sections), "related": related}

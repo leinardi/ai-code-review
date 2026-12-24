@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -182,6 +183,23 @@ def test_wrong_pins_stay_when_nothing_else_fits(monkeypatch: pytest.MonkeyPatch)
     body = render.body(answer(), meta, REVIEWED, inline=True)
     assert "Pinned to another commit than the version says" in body
     assert "a/b@0 # v1.0.0" in body
+
+
+def test_unread_rules_are_a_warning_and_change_nothing() -> None:
+    meta = replace(META, unread_rules=("AGENT.md: there is no such file", "and 3 more"))
+    body = render.body(answer(), meta, REVIEWED, inline=True)
+    assert "> [!WARNING]\n> Not all review rules of this repository were used:\n>\n> - `AGENT.md: there is no such file`\n> - `and 3 more`" in body
+    assert "Would: approve" in body
+
+
+def test_review_with_many_unread_rules_can_be_posted(tmp_path: Path) -> None:
+    _, problems = bundle.guidance(tmp_path, "\n".join(f"{number}{'x' * 5000}" for number in range(300)))
+    many = tuple(f"a/b@{number} # v1.0.0 in {'x' * 400}.yaml: the tag is another commit" for number in range(200))
+    meta = replace(META, wrong_pins=many, unknown_pins=many, unused=many, unread_rules=problems)
+    made = answer(*(item(line=None, body="x" * 5000) for _ in range(50)), summary="y" * 9000)
+    body = render.body(made, meta, REVIEWED, inline=True)
+    assert len(body) <= render.LONGEST
+    assert "and 295 more" in body
 
 
 def test_the_worst_findings_stay_when_not_all_fit() -> None:

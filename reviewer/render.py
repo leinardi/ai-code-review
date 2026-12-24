@@ -125,6 +125,9 @@ def _notes(meta: Meta) -> list[str]:
         # As code, so that GitHub makes no link and tells nobody over there.
         named = ", ".join(text.code(item) for item in meta.unmerged)
         parts.append(f"> [!WARNING]\n> Not merged yet, and this pull request depends on it: {named}")
+    if meta.unread_rules:
+        listed = "\n".join(f"> - {text.code(line)}" for line in meta.unread_rules)
+        parts.append(f"> [!WARNING]\n> Not all review rules of this repository were used:\n>\n{listed}")
     if meta.unused:
         parts.append(f"#### `Depends-On` without effect\n\n{_list(meta.unused)}")
     if meta.wrong_pins:

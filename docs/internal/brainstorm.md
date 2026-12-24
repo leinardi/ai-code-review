@@ -87,9 +87,11 @@ reviewed" notice.
 - Each repository can say what its reviews should look for. By default the action reads the
   repository's `adversarial-review` skill (`.agents/skills/adversarial-review/SKILL.md`), the same
   file ARL uses, so both reviewers follow the same rules.
-- An input can name another file or add an extra prompt.
+- An input can name other files, such as `AGENTS.md`, so that no rule needs a copy that drifts apart.
+  Another input adds an extra prompt.
 - The guidance is read from the default branch. Without the file, the review uses the built-in
-  prompt alone.
+  prompt alone. A configured file that is missing, or rules over the limit, give a warning in the
+  review, because its rules would otherwise only seem to be active.
 
 ### Manual reviews
 

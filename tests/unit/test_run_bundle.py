@@ -297,6 +297,23 @@ def test_private_related_repository_needs_a_private_one_or_an_opt_in(rounds: Rou
     assert "never quote or describe its code" not in done["prompt"]
 
 
+def test_review_rules(rounds: Round) -> None:
+    (rounds.root / "AGENTS.md").write_text("Be careful.\n", encoding="utf-8")
+    done = rounds.run(rounds.change.base, approve=False, GUIDANCE_FILE="AGENTS.md\nAGENT.md\n")
+    assert '<rules file="AGENTS.md">\nBe careful.\n</rules>' in done["prompt"]
+    assert done["meta"]["unread_rules"] == ["AGENT.md: there is no such file on the default branch"]
+
+
+@pytest.mark.parametrize("effort", ["hgih", "", "High", "max", "low\n"])
+def test_wrong_effort_ends_before_anything_is_fetched(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], effort: str) -> None:
+    # Nothing else is set, so any further step would raise.
+    monkeypatch.setenv("EFFORT", effort)
+    monkeypatch.delenv("PLAN", raising=False)
+    assert cli.main(["bundle"]) == 1
+    [line] = capsys.readouterr().out.splitlines()
+    assert line == f"::error::The input effort is {json.dumps(effort)}, but it has to be low, medium or high."
+
+
 def test_long_list_is_read_to_its_end(rounds: Round) -> None:
     """Unlike the review rules, which are cut."""
     seen: list[str] = []

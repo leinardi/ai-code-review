@@ -27,6 +27,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from reviewer import bundle
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -44,6 +46,11 @@ def test_no_job_holds_both_secrets() -> None:
         "publish": {"app-private-key"},
         "reconcile": {"app-private-key"},
     }
+
+
+def test_the_default_guidance_is_the_one_that_may_be_missing() -> None:
+    text = (ROOT / ".github/workflows/review.yaml").read_text(encoding="utf-8")
+    assert re.findall(r"^      guidance-file:\n(?:        .*\n)*?        default: (.*)$", text, re.MULTILINE) == [bundle.DEFAULT_GUIDANCE]
 
 
 def test_the_whole_secrets_context_is_never_used() -> None:
