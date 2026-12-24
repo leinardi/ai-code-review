@@ -1,8 +1,8 @@
 # AI code review action: brainstorm
 
 Status: brainstorm finished, with the main decisions recorded below. Reviews run in rounds,
-approvals are opt-in, and dependency updates come with their release notes, see
-[wiring.md](wiring.md). Last updated 2026-12-23.
+approvals are opt-in, dependency updates come with their release notes, and
+related repositories can be read, see [wiring.md](wiring.md). Last updated 2026-12-23.
 
 ## Goal
 
@@ -210,8 +210,9 @@ Checked on 2026-12-23 against the official documentation and the action's source
 ## Decisions
 
 1. **Identity.** A dedicated GitHub App posts the reviews and approvals. It has its own name, needs
-   no repository setting, and can read private related repositories. There is one App per trust
-   boundary: sandbox, public repositories, private repositories.
+   no repository setting. There is one App per trust boundary: sandbox, public repositories, private
+   repositories. It does not read private related repositories: an optional read-only token does, so
+   that no App key gets into the job that runs Claude.
 2. **Fork pull requests** are reviewed only through a manual command from someone with write access.
 3. **Skipped pushes.** An approval is posted again on the new commit, without calling Claude, only
    when nothing it relied on changed: the same base branch, the same merge base and an identical

@@ -55,10 +55,12 @@ INCREMENTAL_PART = "incremental"
 EARLIER_PART = "earlier"
 BASE_PART = "base"
 DEPENDENCIES_PART = "dependencies"
+RELATED_PART = "related"
+FETCH_PART = "fetch"
 CHUNK = 40_000
 LONGEST_GUIDANCE = 40_000
 MOST_LISTED = 200
-LISTS = ("excluded", "wrong_pins", "unknown_pins")
+LISTS = ("excluded", "wrong_pins", "unknown_pins", "waiting", "unlisted")
 
 
 @dataclass(frozen=True)
@@ -67,7 +69,8 @@ class Meta:
     what came after it was reviewed. is_complete is false when something is new that no round has
     listed or looked at, in the target branch or in excluded files. has_new_base is true when this
     round looks at what the target branch gained. wrong_pins are the actions whose commit is not the
-    one of the version next to it, and unknown_pins those that could not be compared.
+    one of the version next to it, and unknown_pins those that could not be compared. waiting are the pull requests
+    elsewhere that have to be merged first, and unlisted those of repositories nobody has listed.
     """
 
     status: str
@@ -82,6 +85,13 @@ class Meta:
     has_new_base: bool = False
     wrong_pins: tuple[str, ...] = ()
     unknown_pins: tuple[str, ...] = ()
+    waiting: tuple[str, ...] = ()
+    unlisted: tuple[str, ...] = ()
+
+    @property
+    def is_refused(self) -> bool:
+        """Whether a script has found something that must change before the merge."""
+        return bool(self.wrong_pins or self.waiting)
 
     def as_dict(self) -> dict[str, Any]:
         return {**self.__dict__, **{name: list(getattr(self, name)[:MOST_LISTED]) for name in LISTS}}
@@ -189,15 +199,20 @@ def _chunks(changes: list[Change]) -> list[str]:
 
 
 def guidance(workspace: Path, name: str) -> str:
-    """The repository's own review rules, from the checkout of the default branch. Empty without."""
+    """The repository's own review rules. Empty without."""
+    return own_file(workspace, name)[:LONGEST_GUIDANCE]
+
+
+def own_file(workspace: Path, name: str) -> str:
+    """A file of the checkout of the default branch. Empty if there is none."""
     root = workspace.resolve()
     path = (root / name).resolve()
     if not name or not path.is_relative_to(root) or not path.is_file():
         return ""
-    return path.read_text(encoding="utf-8", errors="replace")[:LONGEST_GUIDANCE]
+    return path.read_text(encoding="utf-8", errors="replace")
 
 
-def prompt(template: str, data: Path, parts: set[str], rules: str, extra: str) -> str:
+def prompt(template: str, data: Path, parts: set[str], rules: str, extra: str, *, related: str = "") -> str:  # noqa: PLR0913
     """The instructions for this round. parts names the optional sections of the template to keep."""
     chosen = SECTION.sub(lambda match: match[2] if match[1] in parts else "", template)
     sections = []
@@ -205,5 +220,7 @@ def prompt(template: str, data: Path, parts: set[str], rules: str, extra: str) -
         sections.append(f"## This repository's review rules\n\n<rules>\n{rules.strip()}\n</rules>")
     if extra.strip():
         sections.append(f"## More from the maintainers\n\n{extra.strip()}")
-    # The rules last, so that nothing in them is taken for a placeholder.
-    return re.sub(r"\n{3,}", "\n\n", chosen).replace("{{data}}", str(data)).replace("{{rules}}", "\n\n".join(sections)).strip()
+    texts = {"data": str(data), "rules": "\n\n".join(sections), "related": related}
+    # In one go, so that nothing in a text is taken for a placeholder.
+    whole = re.sub(r"\n{3,}", "\n\n", chosen)
+    return re.sub(r"\{\{([a-z]+)\}\}", lambda match: texts[match[1]], whole).strip()

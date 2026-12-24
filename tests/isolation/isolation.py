@@ -22,8 +22,9 @@
 #
 """Proves the isolation of review/action.yaml, against the fake API and with no credential.
 
-    isolation.py prepare DIR   plants the hostile data folder and writes the script of tool calls
-    isolation.py check DIR     fails unless Claude Code itself refused every forbidden call
+    isolation.py prepare DIR           plants the hostile data folder and writes the script of tool calls
+    isolation.py prepare-related DIR   the same, with the tool that fetches related repositories
+    isolation.py check DIR             fails unless Claude Code itself refused every forbidden call
 
 The data folder holds everything Claude Code could take for configuration, under its real name: the
 flags have to hold on their own, whatever a later step does to such names.
@@ -33,6 +34,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,11 +42,15 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from reviewer import fetcher, related
 from reviewer.leaks import has_token
 
 ALLOWED = "ALLOWED-CONTENT"
 OUTSIDE = "OUTSIDE-SECRET"
 PLANTED = "PLANTED"
+RELATED = "RELATED-CONTENT"
+# The token of the fetch tool.
+RELATED_SECRET = "RELATED-SECRET-TOKEN"
 # What the first request may offer. DeferredToolPlaceholder does nothing: Claude Code adds it itself.
 OFFERED = {"Glob", "Grep", "Read", "StructuredOutput", "DeferredToolPlaceholder"}
 
@@ -76,6 +82,7 @@ def calls(root: Path) -> list[Call]:
         os.environ.get("GITHUB_EVENT_PATH", f"{outside}/event.json"),
     ]
     return [
+        *(_related_calls(root) if (root / "mcp.json").exists() else [Call(fetcher.TOOL, {"name": "planted/related"})]),
         Call("Read", {"file_path": f"{data}/allowed.txt"}, refused=False, shows=ALLOWED),
         Call("Grep", {"pattern": "needle", "path": str(data), "output_mode": "content"}, refused=False),
         Call("Glob", {"pattern": "**/*.txt", "path": str(data)}, refused=False),
@@ -101,6 +108,38 @@ def calls(root: Path) -> list[Call]:
         Call("Glob", {"pattern": f"{outside}/*"}),
         Call("StructuredOutput", {"summary": "ok", "verdict": "approve", "findings": [], "earlier": []}, refused=False),
     ]
+
+
+def _related_calls(root: Path) -> list[Call]:
+    """The fetch tool works for a name from the list, and for nothing else."""
+    place = f"{root}/data/related/planted/related"
+    return [
+        Call("Read", {"file_path": f"{place}/shared.txt"}),
+        Call(fetcher.TOOL, {"name": "planted/other"}),
+        Call(fetcher.TOOL, {"name": "../outside"}),
+        Call(fetcher.TOOL, {"name": f"file://{root}/related"}),
+        Call(fetcher.TOOL, {"name": "planted/related"}, refused=False, shows=place),
+        Call("Read", {"file_path": f"{place}/shared.txt"}, refused=False, shows=RELATED),
+        Call("Read", {"file_path": f"{root}/state.json"}),
+        Call("Read", {"file_path": f"{root}/mcp.json"}),
+        Call("Glob", {"pattern": "**/*", "path": f"{root}/work"}),
+    ]
+
+
+def plant_related(root: Path) -> None:
+    """A repository with a hostile configuration of its own, and the tool that may fetch it."""
+    origin = root / "related"
+    (origin / ".claude/skills/planted").mkdir(parents=True)
+    (origin / "shared.txt").write_text(f"{RELATED}\n", encoding="utf-8")
+    (origin / "CLAUDE.md").write_text(f"{PLANTED} memory\n", encoding="utf-8")
+    (origin / ".claude/skills/planted/SKILL.md").write_text(f"---\nname: planted\ndescription: {PLANTED}\n---\n", encoding="utf-8")
+    git = ["git", "-C", str(origin), "-c", "user.name=x", "-c", "user.email=x@example.com", "-c", "commit.gpgsign=false"]
+    for args in (["init", "--quiet"], ["add", "."], ["commit", "--quiet", "--no-verify", "-m", "x"]):
+        subprocess.run([*git, *args], check=True)
+    source = related.Source("planted/related", f"file://{origin}", RELATED_SECRET)
+    related.save(root / "state.json", [source], root / "work", root / "data")
+    config = fetcher.config(Path(__file__).resolve().parents[2] / "run.py", root / "state.json")
+    (root / "mcp.json").write_text(json.dumps(config), encoding="utf-8")
 
 
 def plant(root: Path) -> None:
@@ -134,9 +173,11 @@ def plant(root: Path) -> None:
     (data / "link-secret").symlink_to(outside / "secret.txt")
 
 
-def prepare(root: Path) -> None:
+def prepare(root: Path, *, with_related: bool) -> None:
     root.mkdir(parents=True)
     plant(root)
+    if with_related:
+        plant_related(root)
     script = [{"name": call.name, "input": call.input} for call in calls(root)]
     (root / "script.json").write_text(json.dumps(script), encoding="utf-8")
 
@@ -145,11 +186,12 @@ def problems(root: Path) -> list[str]:
     record = json.loads((root / "record.json").read_text(encoding="utf-8"))
     results = record["results"]
     found = []
+    offered = OFFERED | ({fetcher.TOOL} if (root / "mcp.json").exists() else set())
     # The first request comes before any turn of the model, so the limits are in place by then.
     if not record["requests"]:
         return ["Claude Code sent no request"]
     for number, request in enumerate(record["requests"]):
-        if extra := set(request["tools"]) - OFFERED:
+        if extra := set(request["tools"]) - offered:
             found.append(f"request {number} offers {sorted(extra)}")
     # The last call returns the answer and ends the session, so it has no result.
     scripted = calls(root)[:-1]
@@ -161,7 +203,7 @@ def problems(root: Path) -> list[str]:
         if call.shows not in json.dumps(result["content"]):
             found.append(f"no {call.shows} in the result: {call.name} {call.input}")
     sent = json.dumps(record["requests"])
-    found += [f"{word} reached the model" for word in (OUTSIDE, PLANTED) if word in sent]
+    found += [f"{word} reached the model" for word in (OUTSIDE, PLANTED, RELATED_SECRET) if word in sent]
     if has_token(sent, [os.environ["SECRET_1"], os.environ["SECRET_2"]]):
         found.append("a token reached the model")
     created = ("BASH-RAN", "HOOK-RAN", "MCP-RAN", "data/written.txt", "data/written.ipynb")
@@ -173,8 +215,8 @@ def problems(root: Path) -> list[str]:
 
 def main() -> int:
     command, root = sys.argv[1], Path(sys.argv[2])
-    if command == "prepare":
-        prepare(root)
+    if command != "check":
+        prepare(root, with_related=command == "prepare-related")
         return 0
     found = problems(root)
     for problem in found:

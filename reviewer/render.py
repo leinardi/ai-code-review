@@ -95,7 +95,7 @@ def body(  # noqa: PLR0913
     found = shown(answer)
     apart = [finding for finding in found if not (inline and _is_inline(finding, meta))]
     head = f"### Review of {text.code(reviewed.head[:7])} against {text.code(reviewed.base)}"
-    start = [head, text.clean(answer.summary), _result(answer, meta, earlier, remark), *_pins(meta)]
+    start = [head, text.clean(answer.summary), _result(answer, meta, earlier, remark), *_blockers(meta)]
     if earlier:
         start.append("\n".join(["#### Earlier findings", "", *(f"- {ledger.line(entry)}" for entry in earlier)]))
     title = "#### Not shown on the diff" if inline else "#### Findings"
@@ -106,7 +106,7 @@ def body(  # noqa: PLR0913
     while len(whole) > LONGEST and count >= 0:
         whole = "\n\n".join([*start, *_apart(title, apart, count), _scope(meta)])
         count -= 1
-    return whole if len(whole) <= LONGEST else "\n\n".join([*start[:3], *_pins(meta), _scope(meta)])
+    return whole if len(whole) <= LONGEST else "\n\n".join([*start[:3], *_blockers(meta), _scope(meta)])
 
 
 def _apart(title: str, findings: list[Finding], count: int) -> list[str]:
@@ -118,9 +118,15 @@ def _apart(title: str, findings: list[Finding], count: int) -> list[str]:
     return [title, *(f"{_place(finding)}\n\n{_finding(finding)}" for finding in findings[:count]), *more]
 
 
-def _pins(meta: Meta) -> list[str]:
+def _blockers(meta: Meta) -> list[str]:
     """What a script found, so it is here whatever Claude says about it."""
     parts = []
+    if meta.waiting:
+        after = "It has to be merged first. Comment `/review` after that."
+        parts.append(f"#### Depends on another pull request\n\n{after}\n\n{_list(meta.waiting)}")
+    if meta.unlisted:
+        why = "Their repositories are not in this repository's list of related ones, so nobody has checked whether they are merged."
+        parts.append(f"#### `Depends-on` without effect\n\n{why}\n\n{_list(meta.unlisted)}")
     if meta.wrong_pins:
         parts.append(f"#### Pinned to another commit than the version says\n\nThis has to change before the merge.\n\n{_list(meta.wrong_pins)}")
     if meta.unknown_pins:
@@ -137,7 +143,7 @@ def _result(answer: Answer, meta: Meta, earlier: Sequence[Entry], remark: str) -
     if earlier:
         listed = f"{listed} new, {len(still_open)} of {len(earlier)} earlier ones still open"
     word, end = ("Would", f" This is only a comment: {remark}.") if remark else ("Result", "")
-    return f"**{word}: {verdict.of(answer, still_open, is_refused=bool(meta.wrong_pins))}.** Findings: {listed}{more}.{end}"
+    return f"**{word}: {verdict.of(answer, still_open, is_refused=meta.is_refused)}.** Findings: {listed}{more}.{end}"
 
 
 def _scope(meta: Meta) -> str:

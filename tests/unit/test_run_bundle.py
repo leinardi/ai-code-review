@@ -29,11 +29,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_git import numbered
+from test_git import Repo, numbered
 from test_scope import PullRequest
 
 from fakes import APP, REPO, FakeGitHub, pull
-from reviewer import bundle, cli, ledger, verdict
+from reviewer import bundle, cli, ledger, related, verdict
 from reviewer.identity import Identity
 from reviewer.start import RUN, Plan
 
@@ -81,6 +81,9 @@ class Round:
             "EFFORT": "medium",
             "GUIDANCE_FILE": "",
             "EXTRA_PROMPT": "",
+            "RELATED_FILE": "related.yaml",
+            "RELATED_TOKEN": "",
+            "ALLOW_PRIVATE_RELATED": "false",
             **more,
         }
         for name, value in values.items():
@@ -238,3 +241,78 @@ def test_wrong_pin_is_in_the_result(rounds: Round) -> None:
     done = rounds.run(rounds.change.base, approve=False)
     assert done["meta"]["wrong_pins"] == ["a/b@111111111111 # v1.0.0 in ci.yaml: the tag is another commit, 222222222222"]
     assert "dependencies" in done["data"]
+
+
+def relate(rounds: Round, *, is_eager: bool, **changes: Any) -> None:
+    """A related repository, which the pull request needs a change of."""
+    if not (rounds.root / "o").exists():
+        (rounds.root / "o").mkdir()
+        head = Repo(rounds.root / "o/shared").commit({"shared.txt": "one\n"})
+        rounds.github.others["/repos/o/shared"] = {"private": False}
+        rounds.github.others["/repos/o/shared/pulls/3"] = {"state": "open", "merged": False, "head": {"sha": head}}
+    rounds.github.pulls[7] = pull(**{"title": "T", "body": "Depends-on: o/shared#3", **changes})
+    rounds.monkeypatch.setattr(related, "load", lambda _: related.Listed((related.Entry(("o/shared",), "The parser.", is_eager),)))
+
+
+def test_related_repository_is_copied_and_waited_for(rounds: Round) -> None:
+    relate(rounds, is_eager=False)
+    done = rounds.run(rounds.change.base, approve=True)
+    assert done["meta"]["waiting"] == ["o/shared#3: open"]
+    assert "- `o/shared`, in `related/o/shared/`. The parser. With its pull request #3" in done["prompt"]
+    assert "mcp-config=\n" in done["prompt"]
+    assert (rounds.root / "temp1/ai-code-review/data/related/o/shared/shared.txt").exists()
+
+
+def test_related_repository_on_demand(rounds: Round) -> None:
+    relate(rounds, is_eager=False, body="")
+    done = rounds.run(rounds.change.base, approve=True)
+    work = rounds.root / "temp1/ai-code-review"
+    assert f"mcp-config={work}/mcp.json\n" in done["prompt"]
+    assert "`mcp__related__fetch` gets it" in done["prompt"]
+    assert "worth fetching" in done["prompt"]
+    assert "related" not in done["data"]
+    # The token is in neither the configuration nor the data.
+    assert "token" not in (work / "mcp.json").read_text(encoding="utf-8")
+
+
+def test_new_dependency_is_a_new_round(rounds: Round) -> None:
+    """Otherwise the good result of the last round would be used again."""
+    rounds.reviewed(checked=rounds.first)
+    rounds.change.repo.git("commit", "--quiet", "--amend", "--message=y")
+    relate(rounds, is_eager=True, body="")
+    assert rounds.run(rounds.change.base, approve=True)["meta"]["status"] == bundle.UNCHANGED
+    relate(rounds, is_eager=True)
+    done = rounds.run(rounds.change.base, approve=True)
+    assert (done["meta"]["status"], done["meta"]["waiting"]) == (bundle.REVIEW, ["o/shared#3: open"])
+
+
+def test_release_notes_of_a_bot_are_no_dependency(rounds: Round) -> None:
+    relate(rounds, is_eager=True, user=BOT)
+    assert rounds.run(rounds.change.base, approve=True)["meta"]["waiting"] == []
+
+
+def test_private_related_repository_needs_a_private_one_or_an_opt_in(rounds: Round) -> None:
+    relate(rounds, is_eager=True, body="")
+    rounds.github.others["/repos/o/shared"] = {"private": True}
+    assert "related" not in rounds.run(rounds.change.base, approve=True)["data"]
+    done = rounds.run(rounds.change.base, approve=True, ALLOW_PRIVATE_RELATED="true")
+    assert "related" in done["data"]
+    assert "never quote or describe its code" in done["prompt"]
+    rounds.github.others[f"/repos/{REPO}"] = {"private": True}
+    done = rounds.run(rounds.change.base, approve=True)
+    assert "related" in done["data"]
+    assert "never quote or describe its code" not in done["prompt"]
+
+
+def test_long_list_is_read_to_its_end(rounds: Round) -> None:
+    """Unlike the review rules, which are cut."""
+    seen: list[str] = []
+
+    def load(text: str) -> related.Listed:
+        seen.append(text)
+        return related.Listed()
+
+    rounds.monkeypatch.setattr(related, "load", load)
+    (rounds.root / "related.yaml").write_text("x" * (bundle.LONGEST_GUIDANCE + 1), encoding="utf-8")
+    rounds.run(rounds.change.base, approve=False)
+    assert len(seen[0]) == bundle.LONGEST_GUIDANCE + 1

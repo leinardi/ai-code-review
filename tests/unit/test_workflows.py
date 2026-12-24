@@ -40,7 +40,7 @@ def test_no_job_holds_both_secrets() -> None:
     found = {name: set(re.findall(r"secrets\.([a-z-]+)", text)) for name, text in jobs("review.yaml").items()}
     assert found == {
         "gate": {"app-private-key"},
-        "review": {"claude-code-oauth-token"},
+        "review": {"claude-code-oauth-token", "related-token"},
         "publish": {"app-private-key"},
         "reconcile": {"app-private-key"},
     }

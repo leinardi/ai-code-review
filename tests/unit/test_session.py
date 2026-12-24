@@ -63,6 +63,16 @@ def test_any_difference_is_a_problem(change: dict[str, Any]) -> None:
     assert len(problems([START, {**START, **change}], "/data")) == 1
 
 
+@pytest.mark.parametrize("status", ["connected", "failed"])
+def test_session_with_the_fetch_tool(status: str) -> None:
+    tools = [*START["tools"], "mcp__related__fetch"] if status == "connected" else START["tools"]
+    start = {**START, "tools": tools, "mcp_servers": [{"name": "related", "status": status}]}
+    assert problems([start], "/data", may_fetch=True) == []
+    assert problems([start], "/data")
+    assert problems([{**start, "tools": [*tools, "mcp__related__other"]}], "/data", may_fetch=True)
+    assert problems([{**start, "mcp_servers": [*start["mcp_servers"], {"name": "planted"}]}], "/data", may_fetch=True)
+
+
 def test_missing_start_or_field_is_a_problem() -> None:
     assert problems([], "/data")
     assert problems([{key: value for key, value in START.items() if key != "mcp_servers"}], "/data")

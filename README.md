@@ -21,6 +21,8 @@ paid for by a Claude subscription.
 - Knows what a dependency update brings: it reads the release notes between the two versions, looks
   for where the repository uses what changed, and reports what breaks. A script compares each newly
   pinned GitHub Action with the tag in its comment, and a wrong commit blocks the pull request.
+- Can look into [related repositories](#related-repositories), such as a shared library, and waits for
+  a pull request there that this one depends on.
 - Posts one review with inline findings, each with a severity, and a small suggested change where one
   fits. It also shows a prompt with all findings, to hand to a coding agent.
 - Reacts to the pull request: 👀 while it works, then 👍 (nothing found), 😕 (remarks only) or
@@ -103,6 +105,41 @@ What to expect:
   red for both. When one of them is closed or changes, the other one gets its check back, or a new
   review.
 
+### Related repositories
+
+When a change depends on code in another repository, list that repository in
+`.github/ai-review-related.yaml` on the default branch:
+
+```yaml
+repositories:
+  - repo: leinardi/rust-common
+    why: The crates this project builds on. Their public API is the shared contract.
+  - repos: [leinardi/make-common, leinardi/gh-reusable-workflows]
+    why: Makefile snippets and workflows, pinned by version. Look there when a call to one changes.
+    clone: on-demand
+```
+
+- `repo` is one repository, `repos` a group with the same reason.
+- `why` tells the reviewer what is there and when to look.
+- `clone` is `eager` (the default: copied before every review) or `on-demand` (fetched only when the
+  reviewer asks for it).
+
+The reviewer gets files of the default branch, to read only. When a repository cannot be read, the
+review goes on without it, and the log says so.
+
+**A pull request that needs an unmerged one elsewhere** says so in its description, on a line of its
+own: `Depends-on: leinardi/rust-common#12`. The reviewer then reads that version, and the result
+requests changes until the other pull request is merged. Comment `/review` after that. It works only
+for repositories in the list, and not on pull requests of bots. The line counts when a review starts:
+adding it later changes nothing until the next one.
+
+**Private repositories** need a token, because the workflow's own token sees only public ones. Create
+a [fine-grained token](https://github.com/settings/personal-access-tokens) for just those
+repositories with **Contents: Read-only** and **Pull requests: Read-only**, and pass it as the secret
+`related-token`. The reviews of a public repository leave private ones out, unless
+`allow-private-related` is `true`. **Their code can then show up in a public review**: the reviewer
+is told not to quote it, but a pull request can try to talk it into that.
+
 ### Inputs
 
 All are optional, except `app-client-id`.
@@ -118,6 +155,8 @@ All are optional, except `app-client-id`.
 | `max-changed-lines` | `4000` | a larger change gets a notice instead of a review; `/review` allows five times as much |
 | `guidance-file` | `.agents/skills/adversarial-review/SKILL.md` | the repository's review rules, read from the default branch |
 | `extra-prompt` |  | more instructions for the reviewer |
+| `related-file` | `.github/ai-review-related.yaml` | the list of [related repositories](#related-repositories), read from the default branch |
+| `allow-private-related` | `false` | let the reviews of a public repository read private related ones |
 | `approve` | `false` | approve or request changes, and report the check; see [Approvals](#approvals) |
 | `claude-timeout-minutes` | `20` | how long Claude may take, at most 40 |
 
@@ -127,7 +166,8 @@ What a pull request says is data for this action, never an instruction, and Clau
 act on it:
 
 - Claude has three tools, which read, find and search files. It has no shell, no web access and
-  nothing that writes.
+  nothing that writes. With related repositories to fetch on demand, there is a fourth one, which takes
+  a name from the list on the default branch and nothing else.
 - It sees the pull request as plain files. Nothing is checked out or run, and settings, skills and
   agents in it are not loaded.
 - Release notes are fetched before Claude starts, by a script that asks only GitHub's API. They are

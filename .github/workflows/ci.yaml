@@ -158,6 +158,40 @@ jobs:
           [[ "$(jq -r .summary "${ANSWER_FILE}")" == ok ]]
           [[ ! -e "${RUNNER_TEMP}/claude-execution-output.json" ]]
 
+      # The same again with the tool that fetches related repositories.
+      - name: Start another fake Claude API
+        run: |
+          set -euo pipefail
+          root="${RUNNER_TEMP}/isolation-related"
+          python3 -I tests/isolation/isolation.py prepare-related "${root}"
+          python3 -I tests/isolation/fake_api.py \
+            "${root}/script.json" "${root}/record.json" "${root}/port" >"${root}/fake.log" 2>&1 &
+          for _ in {1..50}; do [[ -s "${root}/port" ]] && break; sleep 0.1; done
+          echo "ANTHROPIC_BASE_URL=http://127.0.0.1:$(<"${root}/port")" >>"${GITHUB_ENV}"
+
+      - name: Run Claude with the fetch tool
+        id: related
+        uses: ./review
+        with:
+          claude-code-oauth-token: fake-oauth-token
+          github-token: ${{ github.token }}
+          prompt: Review the change.
+          data-dir: ${{ runner.temp }}/isolation-related/data
+          mcp-config: ${{ runner.temp }}/isolation-related/mcp.json
+          allowed-bots: "dependabot[bot]"
+          allow-fork: "false"
+
+      - name: Check that the tool fetches only what is listed
+        env:
+          ANSWER_FILE: ${{ steps.related.outputs.answer-file }}
+          SECRET_1: fake-oauth-token
+          SECRET_2: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -I tests/isolation/isolation.py check "${RUNNER_TEMP}/isolation-related"
+          [[ "$(jq -r .summary "${ANSWER_FILE}")" == ok ]]
+          [[ ! -e "${RUNNER_TEMP}/claude-execution-output.json" ]]
+
   # Reports inline PR review comments over a diff range; a push or a manual dispatch has neither a
   # pull request to comment on nor a base ref to diff against. Annotation only: pre-commit-all is
   # the gate, so none of these jobs is needed by ci-result.

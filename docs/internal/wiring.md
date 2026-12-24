@@ -116,6 +116,31 @@ All of this is only there with `approve` on.
 - Nothing here can fail a review: what cannot be read is listed as such, and the time, the number of
   repositories and the length of the notes are limited.
 
+## Related repositories
+
+- **The list** is read from the checkout of the default branch, with the runner's `yq`. An entry that
+  makes no sense is left out with a warning, which gives its number and not its name.
+- **Access:** the job's own token first, which sees public repositories. For the rest there is the
+  optional secret `related-token`, a fine-grained token that can only read. It is not the App's key:
+  that would be in the same job as the Claude token, and the public App would have to be installed on
+  private repositories, where its key could write.
+- **Private or not** is asked on every run. Unless the reviewed repository is private too, or
+  `allow-private-related` is on, a private one is left out.
+- **A copy** is fetched from git without history and staged like the pull request: plain files under
+  harmless names. Each has a time limit, and all eager ones together have another. What is left then
+  can still be fetched on demand.
+- **The fetch tool** is a small MCP server (`reviewer/fetcher.py`) that Claude Code starts. It takes
+  one of the names that were fixed before, and writes a copy into the data folder. It exists only
+  when there is something to fetch on demand. Its token is in a file Claude cannot read, and
+  `isolation-test` runs a second time with it.
+- **`Depends-on`** is read when the review starts. A listed pull request that is not known to be
+  merged is treated like a wrong pin: a script requests changes, whatever Claude says. Its open
+  version is what gets copied. One that is not in the list is only named in the review, but when
+  some of the list could not be used, or more than ten are named, the review requests changes too.
+  When such a line is new and the code is not, there is a short review, so that an older good result
+  is not used again.
+- A merge in the other repository starts nothing here, so the review asks for a `/review` then.
+
 ## Order and cancellation
 
 GitHub can deliver events late, and a newer run in a concurrency group cancels the older one. These
@@ -239,6 +264,21 @@ Run on 2026-12-23 with Sonnet.
 
 The release notes were also collected for nine real pull requests of Dependabot in other repositories,
 with GitHub Actions, pre-commit hooks, Cargo, npm, uv and Docker.
+
+### Related repository results
+
+Run on 2026-12-24 with Sonnet and approvals on. The list had an eager repository, two on demand and
+one that does not exist.
+
+| Case | Result |
+| --- | --- |
+| A workflow calls an action of an on-demand repository with a wrong input name | fetched by the reviewer, which found the required input and the script that fails without it; one high finding |
+| The repository that does not exist | a warning with the number of the entry; the review went on |
+| `Depends-on` an open pull request, after the finding was fixed | no finding left, but changes requested and the check red |
+| `Depends-on` a repository that is not in the list | only named in the review |
+| `Depends-on` a merged pull request, then `/review` | approved, check green, no bypass needed |
+
+A private related repository, with the token for it, is covered by unit tests only.
 
 ### Wiring results
 

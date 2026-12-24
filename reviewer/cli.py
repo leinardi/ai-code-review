@@ -41,31 +41,39 @@ from reviewer import (
     contract,
     dependencies,
     diff,
+    fetcher,
     gate,
     leaks,
     ledger,
     notes,
     publish,
     reactions,
+    related,
     rounds,
     session,
     staging,
     start,
     threads,
+    verdict,
 )
 from reviewer.bundle import Meta
 from reviewer.contract import Answer, InvalidAnswer
 from reviewer.diff import Change, Git
-from reviewer.github import GitHub, GitHubError
+from reviewer.github import Api, GitHub, GitHubError
 from reviewer.identity import Identity
 from reviewer.ledger import Ledger
 from reviewer.start import Plan, Request
 
 FALLBACK_API = "https://api.github.com"
+ROOT = Path(__file__).resolve().parent.parent
 
 
 def _api() -> GitHub:
-    return GitHub(os.environ["GH_TOKEN"], os.environ["GITHUB_REPOSITORY"], os.environ.get("GITHUB_API_URL", FALLBACK_API))
+    return _api_with(os.environ["GH_TOKEN"])
+
+
+def _api_with(token: str) -> GitHub:
+    return GitHub(token, os.environ["GITHUB_REPOSITORY"], os.environ.get("GITHUB_API_URL", FALLBACK_API))
 
 
 def _output(**values: object) -> None:
@@ -198,11 +206,62 @@ def _has_new_pin(git: Git, plan: Plan, since: str) -> bool:
     return bool(dependencies.pins(_news(git, plan, since) or []))
 
 
-def _write_prompt(data: Path, parts: set[str]) -> None:
-    template = (Path(__file__).resolve().parent.parent / "prompts/review.md").read_text(encoding="utf-8")
+def _is_private(api: Api) -> bool:
+    """Whether the reviewed repository is private. One that nobody can say it of counts as public."""
+    try:
+        return bool(api.get(f"/repos/{os.environ['GITHUB_REPOSITORY']}")["private"])
+    except GitHubError:
+        return False
+
+
+def _related(api: Api, about: dict[str, Any]) -> tuple[related.Found, bool]:
+    """The related repositories this run can use, and whether the reviewed one is private."""
+    listed = related.load(bundle.own_file(Path.cwd(), os.environ["RELATED_FILE"]))
+    # A bot's description has the release notes of others in it.
+    wanted = [] if about["author is a bot"] else related.depends(about["description"])
+    if not listed.entries and not wanted:
+        return related.Found(), False
+    is_private = _is_private(api)
+    access = [related.Access(api, os.environ["GH_TOKEN"])]
+    if token := os.environ["RELATED_TOKEN"]:
+        access.append(related.Access(_api_with(token), token))
+    may_private = is_private or os.environ["ALLOW_PRIVATE_RELATED"] == "true"
+    return related.look_up(access, listed, wanted, os.environ["GITHUB_SERVER_URL"], may_private=may_private), is_private
+
+
+def _copy_related(work: Path, data: Path, found: related.Found, *, is_public: bool) -> tuple[str, str]:
+    """Gets the related repositories. Returns the text for the prompt, and the configuration of the
+    tool for those that are fetched only when Claude asks. Both are empty when there are none.
+    """
+    if not found.repos:
+        return "", ""
+    states = related.copy_all(found.repos, work / related.FOLDER, data)
+    print(f"Related repositories: {list(states.values()).count(related.EAGER)} copied, {len(found.repos)} in all")
+    listed = related.text(found, states, fetcher.TOOL, is_public=is_public)
+    sources = [repo.source for repo in found.repos if states.get(repo.source.name) == related.ON_DEMAND]
+    if not sources:
+        return listed, ""
+    # Both are outside the data folder, so Claude cannot read them.
+    state, config = work / "related.json", work / "mcp.json"
+    related.save(state, sources, work / related.FOLDER, data)
+    config.write_text(json.dumps(fetcher.config(ROOT / "run.py", state)), encoding="utf-8")
+    return listed, str(config)
+
+
+def _stage(git: Git, reviewed: Identity, data: Path, changes: list[Change], about: dict[str, Any], meta: Meta) -> None:  # noqa: PLR0913, PLR0917
+    data.mkdir()
+    staged = staging.stage(git, reviewed.head, data / "head")
+    # The list goes with the whole diff, also when the review is only about what is new.
+    left_out = bundle.excluded_files(git, reviewed.merge_base, reviewed.head, _excluded())
+    bundle.write(data, staged, changes, replace(meta, excluded=tuple(left_out)), about)
+
+
+def _write_prompt(data: Path, parts: set[str], listed: str, *, may_fetch: bool) -> None:
+    parts |= {name for name, is_wanted in ((bundle.RELATED_PART, listed), (bundle.FETCH_PART, may_fetch)) if is_wanted}
+    template = (ROOT / "prompts/review.md").read_text(encoding="utf-8")
     rules = bundle.guidance(Path.cwd(), os.environ["GUIDANCE_FILE"])
     print(f"Review rules: {len(rules)} characters from {os.environ['GUIDANCE_FILE'] or 'no file'}")
-    _long_output("prompt", bundle.prompt(template, data, parts, rules, os.environ["EXTRA_PROMPT"]))
+    _long_output("prompt", bundle.prompt(template, data, parts, rules, os.environ["EXTRA_PROMPT"], related=listed))
 
 
 def run_bundle() -> int:
@@ -216,6 +275,9 @@ def run_bundle() -> int:
     is_update = about["author is a bot"] and bool(dependencies.updates(about["commit messages"], []))
     last, news, has_new_base = _compared(git, before, reviewed, is_update=is_update)
 
+    repos, is_private = _related(api, about)
+    # An older result must not turn the check green while there is something to wait for.
+    news = news or (bool(repos.waiting) and current is not None and current.result != verdict.CHANGES)
     scope = rounds.scope(plan, current, is_comparable=last is not None, has_news=news or has_new_base)
     print(f"Scope: {scope}{', with a new state of the target branch' if has_new_base else ''}, after round {current.round if current else 0}")
     seen = before.head if before else ""
@@ -242,16 +304,12 @@ def run_bundle() -> int:
 
     meta = replace(meta, is_complete=not since or _is_approving() or is_gapless, has_new_base=has_new_base)
     print(f"{meta.status}: {meta.count} files, {meta.size} changed lines, {len(meta.excluded)} files excluded")
-    data = work / "data"
+    data, mcp_config = work / "data", ""
     if meta.status == bundle.REVIEW:
         report = dependencies.look_up(api, about["commit messages"], changes)
         print(f"Dependencies: {len(report.updates)} updates, {len(report.pins)} new pins, {len(report.wrong)} of them wrong")
-        meta = replace(meta, wrong_pins=report.wrong, unknown_pins=report.unknown)
-        data.mkdir()
-        staged = staging.stage(git, reviewed.head, data / "head")
-        # The list goes with the whole diff, also when the review is only about what is new.
-        left_out = bundle.excluded_files(git, reviewed.merge_base, reviewed.head, _excluded())
-        bundle.write(data, staged, changes, replace(meta, excluded=tuple(left_out)), about)
+        meta = replace(meta, wrong_pins=report.wrong, unknown_pins=report.unknown, waiting=repos.waiting, unlisted=repos.unlisted)
+        _stage(git, reviewed, data, changes, about, meta)
         parts = {bundle.INCREMENTAL_PART if since else bundle.FULL_PART}
         if report:
             dependencies.write(data / "dependencies", report)
@@ -263,8 +321,9 @@ def run_bundle() -> int:
         if before and has_new_base:
             bundle.write_base(data, diff.read(git, before.merge_base, reviewed.merge_base, _excluded()))
             parts.add(bundle.BASE_PART)
-        _write_prompt(data, parts)
-    _output(status=meta.status, meta=meta.as_dict(), model=meta.model, effort=meta.effort, data_dir=str(data))
+        listed, mcp_config = _copy_related(work, data, repos, is_public=not is_private)
+        _write_prompt(data, parts, listed, may_fetch=bool(mcp_config))
+    _output(status=meta.status, meta=meta.as_dict(), model=meta.model, effort=meta.effort, data_dir=str(data), mcp_config=mcp_config)
     return 0
 
 
@@ -283,7 +342,7 @@ def run_check_answer() -> int:
         return 1
     # As Claude wrote it, and as it is after sorting and cutting.
     found = [*leaks.texts(json.loads(raw)), *leaks.texts(answer.as_dict())]
-    if leaks.has_token("\n".join(found), (os.environ["CLAUDE_TOKEN"], os.environ["GH_TOKEN"])):
+    if leaks.has_token("\n".join(found), (os.environ["CLAUDE_TOKEN"], os.environ["GH_TOKEN"], os.environ["RELATED_TOKEN"])):
         print("::error::Claude's answer contains one of the job's tokens, so it is discarded.")
         return 1
     if any(leaks.has_credential(text) for text in found):
@@ -291,6 +350,13 @@ def run_check_answer() -> int:
         return 1
     print(f"{len(answer.findings)} findings, {sum(finding.is_inline for finding in answer.findings)} on lines of the diff")
     _output(answer=answer.as_dict())
+    return 0
+
+
+def run_serve_related() -> int:
+    """Not a step: Claude Code starts it, for the one tool that fetches."""
+    sources, work, data = related.saved(Path(os.environ["RELATED_STATE"]))
+    fetcher.Server(sources, work, data).serve(sys.stdin, sys.stdout)
     return 0
 
 
@@ -305,7 +371,7 @@ def run_explain_failure() -> int:
 
 def run_check_session() -> int:
     messages = json.loads(Path(os.environ["EXECUTION_FILE"]).read_text(encoding="utf-8"))
-    problems = session.problems(messages, os.environ["DATA_DIR"])
+    problems = session.problems(messages, os.environ["DATA_DIR"], may_fetch=bool(os.environ["MCP_CONFIG"]))
     for problem in problems:
         print(f"::error::Claude Code did not start as expected, so its result is discarded: {problem}")
     if problems:
@@ -366,6 +432,7 @@ COMMANDS: dict[str, Callable[[], int]] = {
     "check-answer": run_check_answer,
     "explain-failure": run_explain_failure,
     "check-session": run_check_session,
+    "serve-related": run_serve_related,
     "publish": run_publish,
     "reconcile": run_reconcile,
     "resolve": run_resolve,

@@ -37,6 +37,7 @@ from reviewer.diff import Change
 
 CLAUDE = "claude-token-0123456789"
 JOB = "job-token-9876543210"
+RELATED = "related-token-5555555555"
 GOOGLE = "AIza" + "b" * 35
 
 
@@ -46,7 +47,8 @@ def output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path.touch()
     (tmp_path / "ai-code-review").mkdir()
     (tmp_path / "ai-code-review/round.json").write_text(json.dumps({"since": "", "known": [], "is_all_new": False}), encoding="utf-8")
-    for name, value in {"CLAUDE_TOKEN": CLAUDE, "GH_TOKEN": JOB, "GITHUB_OUTPUT": str(path), "RUNNER_TEMP": str(tmp_path)}.items():
+    tokens = {"CLAUDE_TOKEN": CLAUDE, "GH_TOKEN": JOB, "RELATED_TOKEN": RELATED}
+    for name, value in {**tokens, "GITHUB_OUTPUT": str(path), "RUNNER_TEMP": str(tmp_path)}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(cli, "_plan", lambda: None)
     monkeypatch.setattr(cli, "_measured", lambda git, plan, since: (Meta(bundle.REVIEW, 1, 1), [Change("a.py", "modified", right={1: 1})]))
@@ -73,6 +75,7 @@ def test_ordinary_answer_leaves(output: Path, monkeypatch: pytest.MonkeyPatch) -
     [
         CLAUDE,
         JOB,
+        RELATED,
         f"{CLAUDE[:9]}\n{CLAUDE[9:]}",
         "\n".join(CLAUDE),
         "\N{ZERO WIDTH SPACE}".join(CLAUDE),

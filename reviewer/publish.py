@@ -297,7 +297,7 @@ def _is_posted(context: Context, result: Result, found: list[Note]) -> bool:
     number = note.data.get("round") if note else None
     if note and isinstance(number, int) and note.data.get("command") == (command or None):
         answer = ledger.numbered(result.answer, number)
-        done = ledger.Round(number, reviewed, result.meta.is_complete, bool(result.meta.wrong_pins))
+        done = ledger.Round(number, reviewed, result.meta.is_complete, result.meta.is_refused)
         ledger.save(context.api, context.pr, ledger.after(ledger.read(found), done, answer, render.shown(answer)))
     return True
 
@@ -309,7 +309,7 @@ def _reviewed(context: Context, result: Result, found: list[Note]) -> str:
         return reactions.KEEP
     number = ledger.last_round(found) + 1
     answer = ledger.numbered(result.answer, number)
-    now = ledger.after(current, ledger.Round(number, reviewed, result.meta.is_complete, bool(result.meta.wrong_pins)), answer, render.shown(answer))
+    now = ledger.after(current, ledger.Round(number, reviewed, result.meta.is_complete, result.meta.is_refused), answer, render.shown(answer))
     before = {entry.id for entry in current.open} if current else set()
     earlier = tuple(entry for entry in now.entries if entry.id in before)
     pull = context.api.get(f"pulls/{context.pr}")
