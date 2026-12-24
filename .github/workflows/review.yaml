@@ -219,6 +219,7 @@ jobs:
           RELATED_FILE: ${{ inputs.related-file }}
           ALLOW_PRIVATE_RELATED: ${{ inputs.allow-private-related }}
           RELATED_TOKEN: ${{ secrets.related-token }}
+          CLAUDE_TIMEOUT: ${{ inputs.claude-timeout-minutes }}
         run: python3 -I .ai-code-review/run.py bundle
 
       # Shorter than the job's limit, so that a timeout is a failure and not a cancellation.

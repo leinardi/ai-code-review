@@ -51,8 +51,9 @@ usage left, the notice says so, with the time it is back.
   posted on the current code writes to it.
 - **What is new** (`diff.replay`): the last reviewed version is moved to today's merge base with `git
   merge-tree`, and the new head is compared with that tree. So code that only came in with a rebase
-  or an "Update branch" is not in the difference. If the two are equal, or differ in excluded files
-  only, an automatic run stops and the ledger moves on to the new commit.
+  or an "Update branch" is not in the difference. If the two are equal, or differ
+  only in excluded files that are no lock files, an automatic run stops and the ledger moves on to
+  the new commit. For lock files see [Dependency updates](#dependency-updates).
 - **Full again:** another base branch, a rebase over changes in the same place, a commit GitHub no
   longer has, or a ledger that is missing or was edited.
 - **Every open finding is accounted for** as fixed, withdrawn or open. One the answer leaves out stays
@@ -115,6 +116,12 @@ All of this is only there with `approve` on.
 
 - **Lock files** are left out of reviews, but a bot's pull request that updates dependencies is
   reviewed even if nothing else changes, and a new version in one is a new round.
+- **What changes in a lock file** (`locks.py`) is in `locks/`, to look up versions. The files are known
+  by name, and up to 200,000 bytes of their patches are read, as a stream. A push that changes
+  nothing else is a new round too, whoever it comes from.
+- **A new version can break code that nobody touched.** Such a finding belongs on the line that brings
+  the version, which is new in this round, so it is not late. In a lock file that is exactly a line
+  that was added or removed. Everything else in old code is late as before.
 - Nothing here can fail a review: what cannot be read is listed as such, and the time, the number of
   repositories and the length of the notes are limited.
 
@@ -132,14 +139,30 @@ All of this is only there with `approve` on.
   harmless names. Each has a time limit, and all eager ones together have another. What is left then
   can still be fetched on demand.
 - **The fetch tool** is a small MCP server (`reviewer/fetcher.py`) that Claude Code starts. It takes
-  one of the names that were fixed before, and writes a copy into the data folder. It exists only
-  when there is something to fetch on demand. Its token is in a file Claude cannot read, and
-  `isolation-test` runs a second time with it.
+  one of the names that were fixed before, and writes a copy into the data folder. It exists whenever
+  a related repository can be read, because an eager copy is not the version in use either. Its token
+  is in a file Claude cannot read, and `isolation-test` runs a second time with it.
+- **A version** is a tag, fetched as `refs/tags/<version>` and nothing else. So a hash, a branch, a
+  pull request or a refspec is refused, and with them every commit of a fork. It has a folder of its
+  own, `related/<owner>/<name>@<tag>`, and the answer names its commit. When the caller gives the hash
+  that is pinned, the tool compares it on every request, also with a copy it made before, and returns
+  no mismatched one. The reviewer finds the pins itself, because each ecosystem writes them in
+  another way.
+- **What floats** is decided by the script, because it affects the result: a tag with one or two
+  numbers of up to three digits at its end (`v1`, `name-v1.2`), `latest`, `stable` and `nightly`. Every
+  other tag is fixed, and so is one that was compared with a hash.
+- **What the tool may cost** (`related.Budget`): ten versions, failures included; 180 seconds, but at
+  most a quarter of the review's time and nothing in its last quarter; 1 GiB on the disk at the peak,
+  with the copies that stay, git's objects and the files being written. Git can only be limited per
+  file, so a fetch has to stay in one pack: with its two index files, it can use three quarters of
+  what is left. Git's objects are deleted after each copy, and a failed attempt leaves nothing.
 - **`Depends-On`** is read when the review starts. It is context and no gate: the copy is made at the
   head of the open pull request instead of the default branch, with a list of the files that it
-  changes. The review shows a warning while it is not merged, which changes neither the result nor
-  the check. The name is looked up in the list only, so a pull request cannot make the job read
-  another repository. The warning is written as code, so that GitHub links nothing.
+  changes. The version in use is checked as well: what is missing in a fixed one is a finding on the
+  pin, and what is missing in a floating one is a warning (`needs_release`). The review also shows a
+  warning while the other pull request is not merged, which changes neither the result nor the check.
+  The name is looked up in the list only, so a pull request cannot make the job read another
+  repository. The warning is written as code, so that GitHub links nothing.
 
 ## Order and cancellation
 
@@ -294,6 +317,21 @@ one that does not exist.
 | A clean change that depends on an open pull request | approved, check green, warning shown |
 
 A private related repository, with the token for it, is covered by unit tests only.
+
+Versions, on the same day with shared actions that have the tags `v1.0.0`, `v1.1.0` and `v1`, and other
+inputs on the default branch:
+
+| Case | Result |
+| --- | --- |
+| A call that is right in the pinned `v1.0.0` and wrong on the default branch | no finding, approved |
+| The reverse | one high finding |
+| A tag that does not exist | approved, with the version named as not judged |
+| A moved tag: pinned to an older commit with `# v1` | approved, with the pinned commit named as not judged; nothing is taken from today's `v1` |
+| `Depends-On` with an input that only the open pull request has, and the pin `v1` | approved, with a warning that it needs the release |
+| The same with a pinned `v1.0.0` | changes requested, on the pin |
+| `Depends-On` a pull request that renames an input the change uses | one high finding |
+| A push of `Cargo.lock` alone, by a person and without approvals | a new round; a medium finding on the changed line counts for the result |
+| A review with a limit of two minutes | finished, the pinned version read |
 
 ### Wiring results
 

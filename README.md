@@ -163,6 +163,18 @@ repositories:
 The reviewer gets files of the default branch, to read only. When a repository cannot be read, the
 review goes on without it, and the log says so.
 
+**When this repository pins a version**, the reviewer can fetch that one too, also of a repository
+that was copied before. It works for tags:
+
+| Pin | What is read |
+| --- | --- |
+| a hash with a version, such as `@<sha> # v1.2.3`, or a hash in a lock file next to a tag | the tag, but only if it is that commit |
+| a tag, such as `@v1` | the tag as it is now |
+| a range of versions, or a package from a registry | the tag of the version in the lock file |
+| a hash without a version, a branch, or a range without a lock file | nothing |
+
+What cannot be read is named in the review as not judged, and no other version is taken for it.
+
 **A pull request that needs an unmerged one elsewhere** says so in its description, on a line of its
 own:
 
@@ -171,8 +183,13 @@ Depends-On: rust-common#12
 ```
 
 The reviewer then gets `rust-common` as it is in that pull request, and a list of the files it changes.
-The review warns while the other one is not merged, but the result does not depend on it. Once it is
-merged or closed, the default branch is used again.
+The review warns while the other one is not merged, but that alone does not change the result. Once
+it is merged or closed, the default branch is used again.
+
+The change is also checked against the version in use today. If that is a fixed one, such as
+`v1.2.3` or a hash, and the change does not work with it, that is a finding: it stays broken until
+this pull request moves the pin. A floating tag, such as `v1`, can get what is missing with the next
+release, so then the review only warns.
 
 - `owner/repo#12` and the address of the pull request work too, but GitHub then leaves a "mentioned"
   notice on the other pull request. The short form does not.
@@ -214,8 +231,9 @@ What a pull request says is data for this action, never an instruction, and Clau
 act on it:
 
 - Claude has three tools, which read, find and search files. It has no shell, no web access and
-  nothing that writes. With related repositories to fetch on demand, there is a fourth one, which takes
-  a name from the list on the default branch and nothing else.
+  nothing that writes. With related repositories, there is a fourth one, which fetches a copy of one.
+  It takes a name from the list on the default branch and, if wanted, a tag of that repository. It
+  never fetches a commit by its hash, because GitHub would also serve one from a fork.
 - It sees the pull request as plain files. Nothing is checked out or run, and settings, skills and
   agents in it are not loaded.
 - Release notes are fetched before Claude starts, by a script that asks only GitHub's API. They are

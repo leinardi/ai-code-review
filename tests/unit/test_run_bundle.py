@@ -25,6 +25,8 @@
 from __future__ import annotations
 
 import json
+import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -33,7 +35,8 @@ from test_git import Repo, numbered
 from test_scope import PullRequest
 
 from fakes import APP, REPO, FakeGitHub, pull
-from reviewer import bundle, cli, ledger, related, verdict
+from reviewer import bundle, cli, ledger, related, render, verdict
+from reviewer.contract import Answer
 from reviewer.identity import Identity
 from reviewer.start import RUN, Plan
 
@@ -84,6 +87,7 @@ class Round:
             "RELATED_FILE": "related.yaml",
             "RELATED_TOKEN": "",
             "ALLOW_PRIVATE_RELATED": "false",
+            "CLAUDE_TIMEOUT": "20",
             **more,
         }
         for name, value in values.items():
@@ -161,11 +165,12 @@ def test_amended_message_needs_no_review(rounds: Round, approve: bool) -> None:
 
 def test_new_excluded_file_is_not_nothing_new_for_an_approval(rounds: Round) -> None:
     rounds.reviewed(checked=rounds.first)
-    rounds.change.repo.commit({"x.lock": "new\n"})
-    skipped = rounds.run(rounds.change.base, approve=False)["meta"]
+    rounds.change.repo.commit({"x.min.js": "new\n"})
+    skipped = rounds.run(rounds.change.base, approve=False, EXCLUDE="*.min.js")["meta"]
     assert (skipped["status"], skipped["is_complete"]) == (bundle.UNCHANGED, False)
-    done = rounds.run(rounds.change.base, approve=True)
-    assert (done["meta"]["status"], done["meta"]["excluded"]) == (bundle.REVIEW, ["x.lock"])
+    done = rounds.run(rounds.change.base, approve=True, EXCLUDE="*.min.js")
+    assert (done["meta"]["status"], done["meta"]["excluded"]) == (bundle.REVIEW, ["x.min.js"])
+    assert "locks" not in done["data"]
 
 
 def test_round_after_a_skipped_rebase_knows_that_something_is_missing(rounds: Round) -> None:
@@ -213,13 +218,67 @@ def test_update_in_a_lock_file_alone_is_reviewed_for_a_bot(rounds: Round, author
 
 def test_new_version_in_a_lock_file_is_a_new_round_for_a_bot(rounds: Round) -> None:
     rounds.reviewed(checked=rounds.first)
-    rounds.change.repo.commit({"x.lock": "new\n"})
+    # A lock file under a name that only the bot's update tells.
+    rounds.change.repo.commit({"x.pins": "new\n"})
     update(rounds, {"login": "owner", "type": "User"})
-    assert rounds.run(rounds.change.base, approve=False)["meta"]["status"] == bundle.UNCHANGED
+    assert rounds.run(rounds.change.base, approve=False, EXCLUDE="*.pins")["meta"]["status"] == bundle.UNCHANGED
     update(rounds, BOT)
-    done = rounds.run(rounds.change.base, approve=False)
+    done = rounds.run(rounds.change.base, approve=False, EXCLUDE="*.pins")
     # What breaks is in old code, and is no late finding.
     assert (done["meta"]["status"], done["state"]["is_all_new"]) == (bundle.REVIEW, True)
+
+
+LOCK = '[[package]]\nname = "parser"\nversion = "{}"\n\n[[package]]\nname = "other"\nversion = "1.0.0"\n'
+
+
+def result(rounds: Round, *findings: tuple[str, int | None]) -> str:
+    """The published result of an answer with a medium finding on each of these lines."""
+    common = {"start_line": None, "side": "RIGHT", "severity": "medium", "category": "correctness", "title": "T", "body": "B"}
+    items = [{**common, "path": path, "line": line, "suggestion": None} for path, line in findings]
+    temp = rounds.root / f"temp{rounds.count}"
+    (temp / "answer.json").write_text(json.dumps({"summary": "S", "verdict": "approve", "earlier": [], "findings": items}), encoding="utf-8")
+    for name, value in {"ANSWER_FILE": str(temp / "answer.json"), "CLAUDE_TOKEN": "c" * 40, "GITHUB_OUTPUT": str(temp / "checked")}.items():
+        rounds.monkeypatch.setenv(name, value)
+    (temp / "checked").unlink(missing_ok=True)
+    assert cli.run_check_answer() == 0
+    text = (temp / "checked").read_text(encoding="utf-8")
+    answer = Answer.read(json.loads(text.removeprefix("answer=")))
+    body = render.body(answer, bundle.Meta(bundle.REVIEW, 1, 1, since="a" * 40), rounds.first, inline=True, remark="")
+    return next(line for line in body.splitlines() if line.startswith("**Result: ")).removeprefix("**Result: ").partition(".**")[0]
+
+
+def test_lock_file_alone_is_a_new_round(rounds: Round) -> None:
+    """By a person, with nothing else in the push and without approvals."""
+    rounds.change.repo.commit({"Cargo.lock": LOCK.format("1.0.0"), "old.py": "parser.read()\n"})
+    rounds.change.reviewed = rounds.change.repo.git("rev-parse", "HEAD")
+    rounds.reviewed(checked=rounds.first)
+    rounds.change.repo.commit({"Cargo.lock": LOCK.format("2.0.0")})
+    exclude = dict(re.findall(r"^      (exclude):\n(?:        .*\n)*?        default: \|\n((?: {10}.*\n)+)", workflow(), re.MULTILINE))["exclude"]
+    done = rounds.run(rounds.change.base, approve=False, EXCLUDE=exclude)
+    assert (done["meta"]["status"], done["meta"]["excluded"], done["state"]["is_all_new"]) == (bundle.REVIEW, ["Cargo.lock"], False)
+    assert "locks" in done["data"]
+    assert "name every file that it lists as cut or left out under `not_judged`" in done["prompt"]
+    text = (rounds.root / "temp1/ai-code-review/data/locks/001.txt").read_text(encoding="utf-8")
+    assert 'R3 +version = "2.0.0"' in text
+    # Each one alone, because a result that blocks already says nothing about the others.
+    assert result(rounds, ("Cargo.lock", 3)) == verdict.CHANGES
+    for finding in (("Cargo.lock", 2), ("Cargo.lock", None), ("Cargo.lock", 7), ("old.py", 1), ("old.py", None), ("yarn.lock", 3)):
+        assert result(rounds, finding) == verdict.NITS, finding
+
+
+def test_new_version_in_a_manifest_can_break_old_code(rounds: Round) -> None:
+    rounds.change.repo.commit({"Cargo.toml": 'parser = "1"\n', "old.py": "parser.read()\n"})
+    rounds.change.reviewed = rounds.change.repo.git("rev-parse", "HEAD")
+    rounds.reviewed(checked=rounds.first)
+    rounds.change.repo.commit({"Cargo.toml": 'parser = "2"\n'})
+    done = rounds.run(rounds.change.base, approve=False)
+    assert "put the finding on the line that\nbrings the version" in done["prompt"]
+    assert result(rounds, ("Cargo.toml", 1)) == verdict.CHANGES
+    assert result(rounds, ("old.py", 1)) == verdict.NITS
+
+
+def workflow() -> str:
+    return (Path(__file__).parents[2] / ".github/workflows/review.yaml").read_text(encoding="utf-8")
 
 
 def test_action_a_person_updates_in_a_later_round_can_break_old_code(rounds: Round) -> None:
@@ -260,7 +319,12 @@ def test_pull_request_it_depends_on_is_copied(rounds: Round) -> None:
     done = rounds.run(rounds.change.base, approve=True)
     assert done["meta"]["unmerged"] == ["shared#3"]
     assert "- `o/shared`, in `related/o/shared/`. The parser. With its pull request #3" in done["prompt"]
-    assert "mcp-config=\n" in done["prompt"]
+    # The version in use can be fetched next to it.
+    assert "mcp.json\n" in done["prompt"]
+    assert "Check it twice" in done["prompt"]
+    # Inside checked, next to its other parts.
+    assert "are none.\n  - `needs_release`: what works only" in done["prompt"]
+    assert "<!--" not in done["prompt"]
     folder = rounds.root / "temp1/ai-code-review/data/related"
     assert (folder / "o/shared/shared.txt").exists()
     assert "`related/_pulls/o--shared.txt` lists the files it changes." in done["prompt"]
@@ -274,6 +338,9 @@ def test_related_repository_on_demand(rounds: Round) -> None:
     assert f"mcp-config={work}/mcp.json\n" in done["prompt"]
     assert "`mcp__related__fetch` gets it" in done["prompt"]
     assert "worth fetching" in done["prompt"]
+    assert "needs_release" not in done["prompt"]
+    budget = json.loads((work / "related.json").read_text(encoding="utf-8"))["budget"]
+    assert (budget["seconds"], 800 < budget["ends"] - time.time() <= 900) == (180, True)
     assert "related" not in done["data"]
     # The token is in neither the configuration nor the data.
     assert "token" not in (work / "mcp.json").read_text(encoding="utf-8")

@@ -32,8 +32,8 @@ inputs:
     default: medium
   mcp-config:
     description: >-
-      The absolute path of the configuration for the tool that fetches related repositories. Without
-      it, there is no such tool.
+      The absolute path of the configuration for the tool that fetches a related repository of the
+      list, also at a tag. Without it, there is no such tool.
     required: false
     default: ""
   max-turns:

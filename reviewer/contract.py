@@ -88,13 +88,15 @@ class Account:
 
 @dataclass(frozen=True)
 class Checked:
-    """What Claude says it examined, looked for without finding it, and could not judge. Information
-    only: nothing decides anything by it.
+    """What Claude says it examined, looked for without finding it, and could not judge, and what works
+    only with a pull request elsewhere that is not merged. Information only: nothing decides anything
+    by it.
     """
 
     examined: str = ""
     looked_for: tuple[str, ...] = ()
     not_judged: tuple[str, ...] = ()
+    needs_release: tuple[str, ...] = ()
 
     @classmethod
     def read(cls, data: Any) -> Checked:
@@ -102,9 +104,8 @@ class Checked:
         if not isinstance(data, dict):
             return cls()
         examined = data.get("examined")
-        return cls(
-            examined.strip()[:LONGEST_EXAMINED] if isinstance(examined, str) else "", _texts(data.get("looked_for")), _texts(data.get("not_judged"))
-        )
+        lists = {name: _texts(data.get(name)) for name in ("looked_for", "not_judged", "needs_release")}
+        return cls(examined.strip()[:LONGEST_EXAMINED] if isinstance(examined, str) else "", **lists)
 
 
 def _texts(value: Any) -> tuple[str, ...]:
@@ -233,10 +234,18 @@ def _accounts(items: Any, known: Collection[str]) -> tuple[Account, ...]:
     return tuple(found.values())
 
 
-def parse(raw: str, changes: list[Change], since: list[Change] | None = None, known: Collection[str] = ()) -> Answer:
+def parse(
+    raw: str,
+    changes: list[Change],
+    since: list[Change] | None = None,
+    known: Collection[str] = (),
+    locked: Collection[tuple[str, str, int]] = (),
+) -> Answer:
     """The answer, with its findings sorted by severity and tied to the diff.
 
-    since is what changed after the last round, and known has the IDs that were open then.
+    since is what changed after the last round, and known has the IDs that were open then. locked has
+    the lines that this round changed in lock files, which are not in the other two: a finding on
+    exactly such a line is about something new.
     """
     try:
         data = json.loads(raw)
@@ -247,7 +256,8 @@ def parse(raw: str, changes: list[Change], since: list[Change] | None = None, kn
     by_path = {change.path: change for change in changes}
     news = None if since is None else {change.path: change for change in since}
     placed = [_placed(_finding(item, by_path), by_path) for item in data["findings"]]
-    findings = sorted((replace(item, is_late=_is_late(item, news)) for item in placed), key=lambda item: SEVERITIES.index(item.severity))
+    judged = (replace(item, is_late=(item.path, item.side, item.line) not in locked and _is_late(item, news)) for item in placed)
+    findings = sorted(judged, key=lambda item: SEVERITIES.index(item.severity))
     return Answer(
         summary=_string(data, "summary", LONGEST_TEXT),
         verdict=_choice(data, "verdict", (APPROVE, REQUEST_CHANGES)),

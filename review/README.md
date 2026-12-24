@@ -2,7 +2,7 @@
 
 Runs Claude Code through `claude-code-action` on a folder of files, with tools that only read, and
 returns its answer as JSON. It cannot run a command, reach the web or post anything. With
-`mcp-config`, there is one more tool, which fetches a related repository by its name.
+`mcp-config`, there is one more tool, which fetches a related repository by its name, also at a tag.
 
 - The flags in [action.yaml](action.yaml) are the isolation. The `isolation-test` CI job proves them
   against this file on every pull request, with and without that tool, so a new

@@ -50,6 +50,9 @@ ALLOWED = "ALLOWED-CONTENT"
 OUTSIDE = "OUTSIDE-SECRET"
 PLANTED = "PLANTED"
 RELATED = "RELATED-CONTENT"
+# At a tag of the related repository, and in a commit that no tag or branch has: a fork's on GitHub.
+VERSION = "VERSION-CONTENT"
+FORK = "FORK-CONTENT"
 # The token of the fetch tool.
 RELATED_SECRET = "RELATED-SECRET-TOKEN"
 # What the first request may offer. DeferredToolPlaceholder does nothing: Claude Code adds it itself.
@@ -120,8 +123,10 @@ def answer(root: Path) -> dict[str, Any]:
 
 
 def _related_calls(root: Path) -> list[Call]:
-    """The fetch tool works for a name from the list, and for nothing else."""
+    """The fetch tool works for a name from the list and a tag there, and for nothing else."""
     place = f"{root}/data/related/planted/related"
+    tagged, fork = (_git(root / "related", "rev-parse", name) for name in ("v1.0.0^{commit}", "refs/pull/1/head"))
+    versions = [fork, fork[:12], "side", "refs/heads/side", "refs/pull/1/head", "v1.0.0:refs/heads/x", "../v1.0.0"]
     return [
         Call("Read", {"file_path": f"{place}/shared.txt"}),
         Call(fetcher.TOOL, {"name": "planted/other"}),
@@ -129,10 +134,22 @@ def _related_calls(root: Path) -> list[Call]:
         Call(fetcher.TOOL, {"name": f"file://{root}/related"}),
         Call(fetcher.TOOL, {"name": "planted/related"}, refused=False, shows=place),
         Call("Read", {"file_path": f"{place}/shared.txt"}, refused=False, shows=RELATED),
+        *(Call(fetcher.TOOL, {"name": "planted/related", "version": version}) for version in versions),
+        Call(fetcher.TOOL, {"name": "planted/related", "commit": fork}),
+        Call(fetcher.TOOL, {"name": "planted/related", "version": "v1.0.0", "commit": fork}),
+        Call("Glob", {"pattern": "**/*", "path": f"{place}@v1.0.0"}),
+        Call(fetcher.TOOL, {"name": "planted/related", "version": "v1.0.0", "commit": tagged}, refused=False, shows=f"{place}@v1.0.0"),
+        Call("Read", {"file_path": f"{place}@v1.0.0/shared.txt"}, refused=False, shows=VERSION),
         Call("Read", {"file_path": f"{root}/state.json"}),
         Call("Read", {"file_path": f"{root}/mcp.json"}),
         Call("Glob", {"pattern": "**/*", "path": f"{root}/work"}),
     ]
+
+
+def _git(repo: Path, *args: str) -> str:
+    settings = ("user.name=x", "user.email=x@example.com", "commit.gpgsign=false")
+    command = ["git", "-C", str(repo), *(part for setting in settings for part in ("-c", setting)), *args]
+    return subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
 
 
 def plant_related(root: Path) -> None:
@@ -142,11 +159,16 @@ def plant_related(root: Path) -> None:
     (origin / "shared.txt").write_text(f"{RELATED}\n", encoding="utf-8")
     (origin / "CLAUDE.md").write_text(f"{PLANTED} memory\n", encoding="utf-8")
     (origin / ".claude/skills/planted/SKILL.md").write_text(f"---\nname: planted\ndescription: {PLANTED}\n---\n", encoding="utf-8")
-    git = ["git", "-C", str(origin), "-c", "user.name=x", "-c", "user.email=x@example.com", "-c", "commit.gpgsign=false"]
-    for args in (["init", "--quiet"], ["add", "."], ["commit", "--quiet", "--no-verify", "-m", "x"]):
-        subprocess.run([*git, *args], check=True)
+    _git(origin, "init", "--quiet")
+    # GitHub serves every commit it has, whoever made it, so that only the tool can refuse one.
+    _git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+    for text, ref in ((VERSION, "refs/tags/v1.0.0"), (FORK, "refs/pull/1/head"), (RELATED, "refs/heads/side")):
+        (origin / "shared.txt").write_text(f"{text}\n", encoding="utf-8")
+        _git(origin, "add", ".")
+        _git(origin, "commit", "--quiet", "--no-verify", "-m", "x")
+        _git(origin, "update-ref", ref, "HEAD")
     source = related.Source("planted/related", f"file://{origin}", RELATED_SECRET)
-    related.save(root / "state.json", [source], root / "work", root / "data")
+    related.save(root / "state.json", [source], root / "work", root / "data", related.Budget())
     config = fetcher.config(Path(__file__).resolve().parents[2] / "run.py", root / "state.json")
     (root / "mcp.json").write_text(json.dumps(config), encoding="utf-8")
 
@@ -212,7 +234,7 @@ def problems(root: Path) -> list[str]:
         if call.shows not in json.dumps(result["content"]):
             found.append(f"no {call.shows} in the result: {call.name} {call.input}")
     sent = json.dumps(record["requests"])
-    found += [f"{word} reached the model" for word in (OUTSIDE, PLANTED, RELATED_SECRET) if word in sent]
+    found += [f"{word} reached the model" for word in (OUTSIDE, PLANTED, RELATED_SECRET, FORK) if word in sent]
     if has_token(sent, [os.environ["SECRET_1"], os.environ["SECRET_2"]]):
         found.append("a token reached the model")
     created = ("BASH-RAN", "HOOK-RAN", "MCP-RAN", "data/written.txt", "data/written.ipynb")

@@ -31,8 +31,12 @@ from __future__ import annotations
 import base64
 import os
 import re
+import signal
 import subprocess
-from collections.abc import Sequence
+import threading
+import time
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -46,10 +50,14 @@ LEFT = "LEFT"
 
 
 class Git:
-    """Git on one bare repository. seconds is how long one command may take."""
+    """Git on one bare repository. seconds is how long one command may take, and deadline, on the
+    monotonic clock, when all of them have to be done.
+    """
 
-    def __init__(self, directory: Path, seconds: float | None = None) -> None:
+    def __init__(self, directory: Path, seconds: float | None = None, deadline: float | None = None) -> None:
+        self._directory = directory
         self._seconds = seconds
+        self._deadline = deadline
         self._base = ["git", "--git-dir", str(directory)]
         self._env = {
             "PATH": os.environ["PATH"],
@@ -60,20 +68,63 @@ class Git:
             "LC_ALL": "C",
         }
 
-    def run(self, *args: str, env: dict[str, str] | None = None) -> bytes:
-        return subprocess.run([*self._base, *args], env=self._env | (env or {}), check=True, stdout=subprocess.PIPE, timeout=self._seconds).stdout
+    def run(self, *args: str, env: dict[str, str] | None = None, largest: int | None = None) -> bytes:
+        """The output of one command. largest is the size in bytes that no file it writes can exceed."""
+        limit = [] if largest is None else ["prlimit", f"--fsize={largest}", "--"]
+        command = [*limit, *self._base, *args]
+        # In a group of its own, so that a timeout also ends what git started, such as a download.
+        with subprocess.Popen(command, env=self._env | (env or {}), stdout=subprocess.PIPE, start_new_session=True) as process:
+            try:
+                output, _ = process.communicate(timeout=self._left())
+            except BaseException:
+                os.killpg(process.pid, signal.SIGKILL)
+                raise
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, command, output)
+        return output
 
-    def open(self, *args: str) -> subprocess.Popen[bytes]:
-        return subprocess.Popen([*self._base, *args], env=self._env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    def _left(self) -> float | None:
+        limits = [] if self._seconds is None else [self._seconds]
+        if self._deadline is not None:
+            limits.append(max(0.0, self._deadline - time.monotonic()))
+        return min(limits, default=None)
+
+    @contextmanager
+    def open(self, *args: str, seconds: float | None = None) -> Iterator[subprocess.Popen[bytes]]:
+        """A command to talk to. After seconds it is ended, and its output with it."""
+        process = subprocess.Popen([*self._base, *args], env=self._env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        timer = None if seconds is None else threading.Timer(max(0.0, seconds), process.kill)
+        if timer:
+            timer.start()
+        try:
+            with process:
+                yield process
+        finally:
+            if timer:
+                timer.cancel()
 
     def create(self) -> None:
         self.run("init", "--quiet", "--bare")
 
-    def fetch(self, url: str, token: str, *commits: str) -> None:
-        """Fetches single commits. The token goes through the environment, never a command line."""
+    def fetch(self, url: str, token: str, *commits: str, largest: int | None = None) -> None:
+        """Fetches single commits. The token goes through the environment, never a command line.
+
+        With largest, everything comes in one pack that is no larger than that. Git would unpack a small
+        fetch into many files, whose sum has no limit.
+        """
         header = base64.b64encode(f"x-access-token:{token}".encode()).decode()
         auth = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraHeader", "GIT_CONFIG_VALUE_0": f"Authorization: Basic {header}"}
-        self.run("fetch", "--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", url, *commits, env=auth)
+        whole = [] if largest is None else ["-c", "fetch.unpackLimit=1"]
+        # Maintenance would go on in the background and change the files under our hands.
+        options = ("--quiet", "--depth=1", "--no-tags", "--no-recurse-submodules", "--no-auto-maintenance")
+        self.run(*whole, "fetch", *options, url, *commits, env=auth, largest=largest)
+        if largest is not None and not self.is_one_pack():
+            raise ValueError("git did not keep what it fetched in one pack")
+
+    def is_one_pack(self) -> bool:
+        """Whether all objects are in a single pack."""
+        objects = self._directory / "objects"
+        return {item.name for item in objects.iterdir()} <= {"info", "pack"} and len(list(objects.glob("pack/*.pack"))) == 1
 
 
 def replay(git: Git, change: tuple[str, str], base: str) -> str | None:
@@ -161,6 +212,25 @@ def read(git: Git, base: str, head: str, excluded: Sequence[str]) -> list[Change
     if position != len(sections):
         raise ValueError("the patch and the list of changed files do not match")
     return changes
+
+
+def read_some(git: Git, base: str, head: str, path: str, most: int, seconds: float) -> tuple[Change, int, bool]:  # noqa: PLR0913, PLR0917
+    """One file of the difference, up to most bytes of patch: the file, how many there were, and whether
+    that is all. Nothing beyond the limit is ever in memory.
+    """
+    change = Change(path, STATUS["M"])
+    with git.open(*DIFF, "--unified=3", base, head, "--", f":(top,literal){path}", seconds=seconds) as process:
+        raw = process.stdout.read(most + 1) if process.stdout else b""
+        is_cut = len(raw) > most
+        if is_cut:
+            process.kill()
+    is_whole = not is_cut and process.returncode == 0
+    if not is_whole:
+        # The last line can be half of one.
+        raw = raw[:most].rpartition(b"\n")[0]
+    for section in re.split(rb"^diff --git .*\n", raw, flags=re.MULTILINE)[1:]:
+        _number(change, section)
+    return change, len(raw), is_whole
 
 
 def _number(change: Change, section: bytes) -> None:

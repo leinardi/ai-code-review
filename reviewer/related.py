@@ -29,9 +29,13 @@ that list. Nothing here can fail the review: whatever cannot be read is left out
 from __future__ import annotations
 
 import json
+import math
 import re
+import shutil
 import subprocess
+import tempfile
 import time
+import urllib.parse
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -46,6 +50,12 @@ DEPENDS = re.compile(r"^[ \t]*(?:[-*][ \t]+)?Depends-On:(.*)$", re.IGNORECASE | 
 PULL = re.compile(r"(?<![\w./-])(?:https://github\.com/([\w-]+/[\w.-]+)/pull/|((?:[\w-]+/)?[\w.-]+)#)([1-9]\d{0,9})\b", re.ASCII)
 # Code is kept: a comment in it is none.
 COMMENT = re.compile(r"(```.*?```|(`+)[^\n]*?\2)|<!--.*?(?:-->|\Z)", re.DOTALL)
+# A tag, which can come from the pull request. It is only ever used as refs/tags/<version>.
+VERSION = re.compile(r"(?!.*\.\.)[A-Za-z0-9@][\w.+/@-]{0,99}", re.ASCII)
+COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+# A tag that moves on with each release: v1, v1.2 or name-v1. What comes before the number has no
+# number of its own, so that v1.2.3-4 and 2024-12-01 are none.
+FLOATING = re.compile(r"(?:(?!v?\d)(?:(?![-_/@]v?\d).)+[-_/@])?v?\d{1,3}(?:\.\d{1,3})?|latest|stable|nightly", re.ASCII | re.IGNORECASE)
 KEYS = {"repo", "repos", "why", "clone"}
 EAGER, ON_DEMAND = "eager", "on-demand"
 MOST = 50
@@ -54,9 +64,12 @@ MOST_WANTED = 5
 MOST_FILES = 100
 LONGEST_LINE = 100
 LONGEST_WHY = 1000
-# For one copy, and for all that are made before Claude starts.
+# For one git command, for all copies that are made before Claude starts, and for all that it asks for.
 SECONDS = 60
 SECONDS_ALL = 180
+# For all copies that Claude asks for, with what git needs to make the next one.
+SPACE = 1024 * 1024 * 1024
+MOST_VERSIONS = 10
 FOLDER = "related"
 # What a copy that fails can raise: git, the disk, and an answer of git that makes no sense.
 ERRORS = (OSError, subprocess.SubprocessError, ValueError)
@@ -79,24 +92,76 @@ class Access:
     token: str
 
 
+class OtherCommit(ValueError):
+    """The tag is another commit than the expected one."""
+
+    def __init__(self, commit: str) -> None:
+        super().__init__(f"it is commit {commit}")
+        self.commit = commit
+
+
 @dataclass(frozen=True)
 class Source:
-    """Where a copy comes from. commit is HEAD for the default branch."""
+    """Where a copy comes from. commit is HEAD for the default branch, and does not count with a version,
+    which is a tag.
+    """
 
     name: str
     url: str
     token: str
     commit: str = "HEAD"
+    version: str = ""
+
+    @property
+    def ref(self) -> str:
+        """What git fetches. With the full name of a tag, it can be neither a commit nor a branch."""
+        return f"refs/tags/{self.version}" if self.version else self.commit
 
     @property
     def folder(self) -> str:
         """Where the copy is in the data folder, under a name no tool takes for configuration."""
-        return f"{FOLDER}/{staging.inert(self.name)}"
+        return f"{FOLDER}/{staging.inert(self.name)}{self._suffix}"
 
     @property
     def omitted(self) -> str:
         """The file that lists what the copy does not have. No account on GitHub has an underscore."""
-        return f"{FOLDER}/_omitted/{self.name.replace('/', '--')}.txt"
+        return f"{FOLDER}/_omitted/{self.name.replace('/', '--')}{self._suffix}.txt"
+
+    @property
+    def _suffix(self) -> str:
+        """No repository on GitHub has an @ in its name, so this one is of a version."""
+        return f"@{urllib.parse.quote(self.version, safe='@+')}" if self.version else ""
+
+
+@dataclass(frozen=True)
+class Copy:
+    """A copy that was made. commit is empty when it was there before. size is what it needs on the disk."""
+
+    place: Path
+    commit: str = ""
+    size: int = 0
+
+
+@dataclass
+class Budget:
+    """What the copies that Claude asks for may still cost. ends is on the clock of the system, because
+    another process sets it.
+    """
+
+    seconds: float = SECONDS_ALL
+    ends: float = math.inf
+    space: int = SPACE
+    versions: int = MOST_VERSIONS
+
+    @classmethod
+    def of_review(cls, minutes: float) -> Budget:
+        """For a review that starts now: a quarter of its time at most, and nothing in its last quarter."""
+        seconds = minutes * 60
+        return cls(min(SECONDS_ALL, seconds / 4), time.time() + seconds * 3 / 4)
+
+    @property
+    def left(self) -> float:
+        return min(self.seconds, self.ends - time.time())
 
 
 @dataclass(frozen=True)
@@ -293,27 +358,53 @@ def _with_pull(api: Api, repo: Repo, number: int) -> Repo:
     return replace(repo, source=source, is_eager=True, pull=number, missing=missing, changes=tuple(changes))
 
 
-def copy(source: Source, work: Path, data: Path) -> Path:
-    """Writes the files into the data folder, as inert as those of the pull request. Once."""
+def is_floating(version: str) -> bool:
+    """Whether a tag usually moves on with new releases. dependencies.EXACT has the same idea."""
+    return FLOATING.fullmatch(version) is not None
+
+
+def copy(source: Source, work: Path, data: Path, *, expected: str = "", seconds: float = SECONDS_ALL, space: int | None = None) -> Copy:  # noqa: PLR0913
+    """Writes the files into the data folder, as inert as those of the pull request. Once.
+
+    expected is the commit it has to be, if there is one. seconds and space are what it may cost, git's
+    own files included. It leaves nothing behind but the complete copy.
+    """
     target = data / source.folder
     if target.exists():
-        return target
+        return Copy(target)
+    deadline = time.monotonic() + seconds
     work.mkdir(parents=True, exist_ok=True)
-    place = work / f"{len(list(work.iterdir())):03}"
-    git = Git(place / "objects.git", seconds=SECONDS)
-    place.mkdir()
-    git.create()
-    git.fetch(source.url, source.token, source.commit)
-    staged = staging.stage(git, "FETCH_HEAD", place / "files")
-    if staged.omitted:
-        path = data / source.omitted
-        path.parent.mkdir(parents=True, exist_ok=True)
-        lines = [f"{name}: {reason}".replace("\n", " ") for name, reason in staged.omitted.items()]
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    # Only a complete copy gets there.
-    (place / "files").rename(target)
-    return target
+    place = Path(tempfile.mkdtemp(dir=work))
+    try:
+        git = Git(place / "objects.git", seconds=SECONDS, deadline=deadline)
+        git.create()
+        # A pack has two index files, and each of the three can be this large.
+        git.fetch(source.url, source.token, source.ref, largest=None if space is None else space // 4)
+        commit = git.run("rev-parse", "--verify", "FETCH_HEAD^{commit}").decode().strip()
+        if expected and commit != expected:
+            raise OtherCommit(commit)
+        left = None if space is None else space - _size(place)
+        staged = staging.stage(git, commit, place / "files", seconds=deadline - time.monotonic(), space=left)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _write_omitted(data / source.omitted, staged)
+        # Only a complete copy gets there.
+        (place / "files").rename(target)
+    finally:
+        shutil.rmtree(place, ignore_errors=True)
+    return Copy(target, commit, _size(target))
+
+
+def _write_omitted(path: Path, staged: staging.Staged) -> None:
+    if not staged.omitted:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [f"{name}: {reason}".replace("\n", " ") for name, reason in staged.omitted.items()]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _size(folder: Path) -> int:
+    """What a folder needs on the disk."""
+    return sum(path.lstat().st_blocks * 512 for path in folder.rglob("*"))
 
 
 def about_omitted(source: Source, data: Path) -> str:
@@ -333,10 +424,12 @@ def copy_all(repos: tuple[Repo, ...], work: Path, data: Path) -> dict[str, str]:
             states[name] = ON_DEMAND
             continue
         try:
-            copy(repo.source, work, data)
+            copy(repo.source, work, data, seconds=end - time.monotonic())
             states[name] = EAGER
         except ERRORS as error:
             _warn(f"a copy failed ({type(error).__name__})")
+            # It may work later, and one of its versions may work anyway.
+            states[name] = ON_DEMAND
     return states
 
 
@@ -356,9 +449,10 @@ def text(found: Found, states: dict[str, str], tool: str, data: Path, *, is_publ
     """The list for the prompt. All of it is from the default branch, but for the numbers."""
     lines = []
     for repo in found.repos:
-        state = states.get(repo.source.name)
-        where = {EAGER: f"in `{repo.source.folder}/`", ON_DEMAND: f"not there yet, `{tool}` gets it"}.get(state or "", "could not be fetched")
-        pull = f" With its pull request #{repo.pull}, which is not merged and which this change depends on." if repo.pull and state else ""
+        what = "" if repo.pull else "the default branch is "
+        is_there = states[repo.source.name] == EAGER
+        where = what + (f"in `{repo.source.folder}/`" if is_there else f"not there yet, `{tool}` gets it")
+        pull = f" With its pull request #{repo.pull}, which is not merged and which this change depends on." if repo.pull else ""
         if pull and (data / repo.listing).exists():
             pull += f" `{repo.listing}` lists the files it changes."
         if pull and repo.missing:
@@ -369,12 +463,13 @@ def text(found: Found, states: dict[str, str], tool: str, data: Path, *, is_publ
     return "\n".join(lines)
 
 
-def save(path: Path, sources: list[Source], work: Path, data: Path) -> None:
+def save(path: Path, sources: list[Source], work: Path, data: Path, budget: Budget) -> None:
     """What the fetch tool may get. It has a token, so only this user can read it."""
     path.touch(mode=0o600)
-    path.write_text(json.dumps({"work": str(work), "data": str(data), "sources": [asdict(source) for source in sources]}), encoding="utf-8")
+    state = {"work": str(work), "data": str(data), "sources": [asdict(source) for source in sources], "budget": asdict(budget)}
+    path.write_text(json.dumps(state), encoding="utf-8")
 
 
-def saved(path: Path) -> tuple[list[Source], Path, Path]:
+def saved(path: Path) -> tuple[list[Source], Path, Path, Budget]:
     state = json.loads(path.read_text(encoding="utf-8"))
-    return [Source(**item) for item in state["sources"]], Path(state["work"]), Path(state["data"])
+    return [Source(**item) for item in state["sources"]], Path(state["work"]), Path(state["data"]), Budget(**state["budget"])
