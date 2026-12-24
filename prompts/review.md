@@ -149,8 +149,8 @@ The change updates dependencies. Start with `dependencies/updates.txt`. For each
 - Read its release notes for what breaks, what is deprecated, and what now behaves differently.
 - Search `head/` for where this repository uses that: calls, options, inputs of an action, versions
   of a runtime. Report what breaks as a finding, and name the release that changed it.
-- A breaking change that this repository does not use is no finding. Say under `checked` which ones
-  you looked for, and which notes are missing or incomplete.
+- A breaking change that this repository does not use is no finding. Say in the summary which ones you
+  looked for, and name notes that are missing or incomplete under `not_judged`.
 
 A pinned action whose commit is not the one of its version is a security problem, of severity
 `high`. A tag such as `v4` can move, so for those the difference alone proves nothing.
