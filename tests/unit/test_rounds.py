@@ -149,6 +149,21 @@ def test_used_up_plan_is_explained() -> None:
     assert "no usage left until 23 December, 20:38 UTC" in github.comments[0]["body"]
 
 
+def test_failure_of_an_automatic_review_recommends_to_repeat_the_run() -> None:
+    github = FakeGitHub(pull())
+    end(github, begin(github), result="failure")
+    assert "Choose **Re-run failed jobs** in the log, or comment `/review`, to try again." in github.summary
+    # What started the run counts, and not that it serves a command that a push has cancelled.
+    ask(github, 50)
+    plan = begin(github)
+    assert plan.command == 50
+    end(github, plan, result="failure")
+    assert "**Re-run failed jobs**" in github.summary
+    request = ask(github, 51)
+    end(github, begin(github, request), request, result="failure")
+    assert "log](https://run.test)). Comment `/review` to try again." in github.summary
+
+
 def test_reaction_shows_the_newest_result() -> None:
     github = FakeGitHub(pull(head=A))
     github.reactions.append({"id": 99, "content": "heart", "user": {"login": "owner"}})

@@ -82,6 +82,14 @@ runs:
         permission-issues: write
         permission-pull-requests: write
 
+    - name: Say why there is no App token
+      if: failure() && steps.app.outcome == 'failure' && steps.app-without-checks.outcome != 'success'
+      shell: bash
+      env:
+        CLIENT_ID: ${{ inputs.app-client-id }}
+        RUN: ${{ github.action_path }}/../run.py
+      run: python3 -I "${RUN}" explain-token
+
     - name: Decide
       id: gate
       shell: bash

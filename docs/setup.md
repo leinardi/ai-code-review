@@ -153,7 +153,7 @@ Look at the run in the **Actions** tab first. The log of its `gate` job has a li
 | A run that fails before any job starts, and names the event | A public repository without the [policy](#5-allow-the-trigger-in-a-public-repository), or one with another file name in it |
 | A run that fails before any job starts, for another reason | The `review` job does not grant both permissions, `<commit>` was not replaced, or the repository's Actions permissions do not allow `leinardi/ai-code-review` and the actions it uses |
 | A skipped run | The comment does not begin with `/review`, or only the description was edited |
-| `gate` fails at "Create the App token" | The variable or the secret is missing or wrong, the App is not installed on this repository, or it lacks a permission. One that was added later has to be accepted on the installation, under <https://github.com/settings/installations> for a personal account |
+| `gate` fails at "Create the App token" | The next step names the likely cause. The variable or the secret is missing or wrong, the App is not installed on this repository, or it lacks a permission. One that was added later has to be accepted on the installation, under <https://github.com/settings/installations> for a personal account |
 | "No review: … an account without write access" | Only people with write access start a review, with a pull request, a push or `/review` |
 | "No review: … a pull request from a fork needs /review" | Somebody with write access has to comment `/review`, for each new commit |
 | "No review: … a bot that is not in allowed-bots" | Only Dependabot is allowed by default, see `allowed-bots` in the [settings](../README.md#settings). `/review` works too |
