@@ -64,6 +64,7 @@ SECTION = re.compile(r"^ *<!-- if ([a-z]+) -->\n(.*?)^ *<!-- end \1 -->\n", re.M
 FULL_PART = "full"
 INCREMENTAL_PART = "incremental"
 EARLIER_PART = "earlier"
+ACCEPTED_PART = "accepted"
 BASE_PART = "base"
 DEPENDENCIES_PART = "dependencies"
 RELATED_PART = "related"
@@ -189,10 +190,24 @@ def write_earlier(data: Path, current: Ledger, replies: dict[str, list[dict[str,
         {**{name: getattr(entry, name) for name in names}, "body": entry.text, "replies": replies.get(entry.id, [])} for entry in current.open
     ]
     withdrawn = [{"path": entry.path, "title": entry.title, "why": entry.note} for entry in current.entries if entry.status == WITHDRAWN]
-    text = json.dumps({"description": current.report.description, "open": still_open, "withdrawn": withdrawn}, indent=1, ensure_ascii=False)
-    (data / "earlier.json").write_text(text, encoding="utf-8")
+    known = {"description": current.report.description, "open": still_open, "withdrawn": withdrawn}
+    known |= {"accepted": accepted} if (accepted := _accepted(current)) else {}
+    (data / "earlier.json").write_text(json.dumps(known, indent=1, ensure_ascii=False), encoding="utf-8")
     if since is not None:
         _write_diff(data / "since", since)
+
+
+def _accepted(current: Ledger) -> list[dict[str, Any]]:
+    """What stays as it is because the owner said so, with their reason. It is data, like the replies."""
+    found = []
+    names = ("severity", "category", "path", "line", "title")
+    for receipt in current.acceptances:
+        problems = {item.id: item.problem for item in receipt.items}
+        for entry in current.standing:
+            if entry.accepted == receipt.url:
+                body = entry.text or problems.get(entry.id, "")
+                found.append({**{name: getattr(entry, name) for name in names}, "body": body, "why": receipt.reason})
+    return found
 
 
 def write_base(data: Path, gained: list[Change]) -> None:

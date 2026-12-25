@@ -586,7 +586,7 @@ def run_bundle() -> int:
         parts |= {bundle.DEPENDS_PART} if repos.unmerged else set()
         if current:
             _write_earlier(data, current, threads.of(api, repo, pr, app), _news(git, plan, since, excluded))
-            parts.add(bundle.EARLIER_PART)
+            parts |= {bundle.EARLIER_PART, *([bundle.ACCEPTED_PART] if any(entry.accepted for entry in current.standing) else [])}
         if gained:
             bundle.write_base(data, diff.read(git, *gained, compared.usual))
             parts.add(bundle.BASE_PART)

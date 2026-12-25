@@ -219,7 +219,7 @@ def accept(context: Context) -> None:
             _take_request_back(context, current)
             reaction = verdict.REACTIONS[current.result]
     _set_check(context, is_unreviewed=False)
-    reactions.finish(context.api, context.pr, context.app, reaction)
+    reactions.finish(context.api, context.pr, context.app, reaction, has_worked=False)
 
 
 def _write_receipt(context: Context, found: list[Note]) -> None:

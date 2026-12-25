@@ -62,6 +62,11 @@ branch, `change.txtar` the changed files in full, and `case.json` the text of th
 planted bugs and the right verdicts. `follow-up` is in its second round: `first.txtar` was the first
 push, and `first.answer` is what the reviewer is made to say about it.
 
+The three `accepted-` cases are in their second round too. With `first.accept`, the owner accepts what
+the first round has found, by a comment `/review accept` with this reason, before the second push. The
+finding then has the status `accepted` under `earlier`, and must not come back. A reviewer from before
+v1.3.0 does not know the command, so these runs fail with `--repo` of such a checkout.
+
 The two `history-` cases are large pull requests of this repository, with several planted bugs each.
 `history` in `case.json` names the commits that are the target branch and the pull request, and
 `bugs.patch` is applied on top. The files come from the clone that `bench.py` is in, so it cannot be

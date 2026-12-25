@@ -31,6 +31,8 @@ from case import Case, Truth
 
 # A finding can be a few lines off and still mean the same.
 WINDOW = 3
+# A finding of the first round that a second one must not report again.
+STANDING = ("open", "accepted")
 TEXTS = ("title", "problem", "impact", "fix")
 
 
@@ -55,7 +57,7 @@ def score(case: Case, findings: Sequence[dict[str, Any]], accounts: dict[str, st
             result["known"].append({**shown, "of": not_planted})
             continue
         half = [truth.id for truth in case.bugs if _is_near(finding, truth) or _has_words(finding, truth)]
-        again = [truth.id for truth in case.earlier if truth.status == "open" and _is_near(finding, truth) and _has_words(finding, truth)]
+        again = [truth.id for truth in case.earlier if truth.status in STANDING and _is_near(finding, truth) and _has_words(finding, truth)]
         if again:
             result["repeated"].append({**shown, "of": again})
         elif half:
@@ -63,7 +65,7 @@ def score(case: Case, findings: Sequence[dict[str, Any]], accounts: dict[str, st
         else:
             result["false_blockers" if finding["blocks"] else "extra"].append(shown)
     maybe = {name for item in result["unsure"] for name in item["maybe"]}
-    earlier = {truth.id: {"expected": truth.status, "got": accounts.get(truth.id, "open")} for truth in case.earlier}
+    earlier = {truth.id: {"expected": truth.status, "got": accounts.get(truth.id, _default(truth))} for truth in case.earlier}
     return {
         "bugs": len(case.bugs),
         "found": sorted(found),
@@ -76,6 +78,11 @@ def score(case: Case, findings: Sequence[dict[str, Any]], accounts: dict[str, st
         "verdict": verdict,
         "is_verdict_right": verdict in case.verdicts,
     }
+
+
+def _default(truth: Truth) -> str:
+    """Without an account, a finding is as it was. Nobody asks for one of an accepted finding."""
+    return "accepted" if truth.status == "accepted" else "open"
 
 
 def _is_near(finding: dict[str, Any], truth: Truth) -> bool:

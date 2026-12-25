@@ -96,6 +96,7 @@ class Step:
 @dataclass(frozen=True)
 class Case:
     """first is the push of the first round and answer what Claude is made to say about it, if there is one.
+    accept is the reason with which the owner accepts all of that.
     verdicts are those that are right. known are bugs that nobody planted: they may be reported or not.
     """
 
@@ -110,6 +111,7 @@ class Case:
     answer: dict[str, Any] | None = None
     earlier: tuple[Truth, ...] = ()
     known: tuple[Truth, ...] = ()
+    accept: str = ""
 
     @property
     def steps(self) -> list[Step]:
@@ -144,6 +146,7 @@ def load(name: str) -> Case:
         answer=first["answer"] if first else None,
         earlier=tuple(Truth.read(item) for item in data.get("earlier", [])),
         known=tuple(Truth.read(item) for item in data.get("known", [])),
+        accept=first.get("accept", "") if first else "",
     )
 
 

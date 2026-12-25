@@ -34,7 +34,7 @@ import pytest
 from test_recovery import BUG, CLEAN, CUT, META, NEWS, SMALL, WRONG, A, B, C, Ended, Runs
 
 from fakes import APP, FORK, OWNER
-from reviewer import acceptance, approval, checks, cli, command, notes, records, render, settings, summary, verdict
+from reviewer import acceptance, approval, checks, cli, command, notes, reactions, records, render, settings, summary, verdict
 from reviewer.contract import Answer
 from reviewer.github import GitHubError
 
@@ -588,7 +588,9 @@ def test_settings_that_change_during_the_approval_take_it_back(runs: Owner) -> N
 def test_closed_pull_request_and_a_waiting_review_are_left_alone(runs: Owner) -> None:
     runs.publish(WRONG)
     runs.ask(50)
+    reactions.start(runs.github, 7)
     runs.accept()
+    assert sorted(item["content"] for item in runs.github.reactions) == ["confused", "eyes"]
     # A review that somebody has asked for still comes.
     assert [record.is_open for record in records.of(runs.notes)] == [True]
     runs.push(A, state="closed")
