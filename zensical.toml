@@ -6,7 +6,7 @@
 [project]
 site_name = "ai-code-review"
 site_url = "https://leinardi.github.io/ai-code-review/"  # needed for instant navigation and the sitemap
-site_description = "A GitHub Action that keeps one summary up to date and puts its findings on the diff."
+site_description = "A GitHub Action that reviews pull requests with Claude and follows up on every finding."
 repo_url = "https://github.com/leinardi/ai-code-review"
 edit_uri = "edit/main/docs/"
 copyright = "Copyright &copy; 2026 Roberto Leinardi"

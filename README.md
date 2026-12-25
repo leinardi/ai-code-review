@@ -4,7 +4,7 @@
 </h1>
 
 <p align="center">
-  <strong>A GitHub Action that keeps one summary up to date and puts its findings on the diff.</strong>
+  <strong>A GitHub Action that reviews pull requests with Claude and follows up on every finding.</strong>
 </p>
 
 <p align="center">
