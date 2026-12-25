@@ -31,7 +31,9 @@ SCOPES = ("full", "incremental")
 TIERS = ("strong", "weak")
 EFFORTS = ("low", "medium", "high")
 KINDS = {"scope": SCOPES, "tier": TIERS, "effort": EFFORTS}
-USAGE = "`/review [full|incremental] [strong|weak] [low|medium|high]`"
+ACCEPT = "accept"
+LONGEST_REASON = 300
+USAGE = "`/review [full|incremental] [strong|weak] [low|medium|high]`, or `/review accept <reason>` to accept what the last review has found"
 
 
 class InvalidCommand(Exception):
@@ -50,7 +52,14 @@ class Options:
         return ", ".join(value for value in (self.scope, self.tier, self.effort) if value) or "default options"
 
 
-def parse(body: str) -> Options | None:
+@dataclass(frozen=True)
+class Accept:
+    """Not a review: the findings of the last one stay as they are, for this reason."""
+
+    reason: str
+
+
+def parse(body: str) -> Options | Accept | None:
     """The options of a comment that is a `/review` command, or None for any other comment.
 
     The command is the whole comment: a line that only quotes or mentions it starts nothing.
@@ -61,6 +70,13 @@ def parse(body: str) -> Options | None:
         return None
     if len(lines) > 1:
         raise InvalidCommand("the comment must hold the command only")
+    if words[1:2] == [ACCEPT]:
+        reason = " ".join(words[2:])
+        if not reason:
+            raise InvalidCommand("accept needs a reason")
+        if len(reason) > LONGEST_REASON:
+            raise InvalidCommand(f"the reason has {len(reason)} characters, and may have {LONGEST_REASON}")
+        return Accept(reason)
     chosen: dict[str, str] = {}
     for word in words[1:]:
         kind = next((kind for kind, values in KINDS.items() if word in values), None)

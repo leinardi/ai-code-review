@@ -159,6 +159,11 @@ Look at the run in the **Actions** tab first. The log of its `gate` job has a li
 | "No review: … a bot that is not in allowed-bots" | Only Dependabot is allowed by default, see `allowed-bots` in the [settings](../README.md#settings). `/review` works too |
 | "No review: … a draft is reviewed when it is opened, …" | Mark it ready, or comment `/review` |
 | "`/review` was not understood" | The comment has more than the command in it, or an unknown option |
+| "`/review` was not understood: accept needs a reason" | `/review accept` takes a reason of at most 300 characters, on the same line |
+| "Nothing was accepted: only the owner …", or "… not available in a repository of an organization" | Findings can be accepted only by the owner of a repository of a personal account |
+| "Nothing was accepted. The summary has changed since you could read it, …" | Look at the summary again and repeat the command. The first acceptance on a pull request that a version before v1.3.0 has reviewed always ends like this |
+| "Nothing was accepted. This run was started again, …" | A command counts only once. Comment again |
+| "Nothing was accepted. …" with another reason | The review is not finished, not about the newest commit or the settings of now, or it does not show everything. See [accepting findings](recipes/approvals.md#accepting-findings) |
 | "Not reviewed" in the summary, and the `review` job failed | `CLAUDE_CODE_OAUTH_TOKEN` is missing, wrong or expired, the plan has no usage left, or the run was started with debug logging, which is refused. The summary links to the log |
 | "Not reviewed" with a number of lines | The change is over the size limit. `/review` allows five times as much |
 | "Nothing to review" | Every changed file is [left out](../README.md#files-that-are-not-reviewed), such as a lock file |

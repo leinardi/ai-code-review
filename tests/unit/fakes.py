@@ -67,7 +67,7 @@ def summary_of(answer: Answer, meta: Meta, *, inline: bool = True, remark: str =
     known = ledger.numbered(answer, 1)
     found = render.shown(known)
     report = ledger.Report.of(known, meta, remark=remark, more_nits=len(known.findings) - len(found))
-    done = ledger.Round(1, Identity("a" * 40, "main", "m" * 40), is_refused=bool(meta.wrong_pins or meta.wrong_settings), report=report)
+    done = ledger.Round(1, Identity("a" * 40, "main", "m" * 40), is_full=True, is_refused=bool(meta.wrong_pins or meta.wrong_settings), report=report)
     links = {finding.id: f"https://github.test/{finding.id}" for finding in found if finding.is_inline and inline}
     return render.summary(ledger.after(None, done, known, found), links)
 
@@ -90,6 +90,10 @@ class FakeGitHub:
         self.refuse_inline = 0
         self.inline: list[dict[str, Any]] = []
         self.reactions: list[dict[str, Any]] = []
+        # Those on comments, by the ID of the comment.
+        self.comment_reactions: dict[int, list[dict[str, Any]]] = {}
+        # Seconds. Every change takes one.
+        self.clock = 0
         self.checks: list[dict[str, Any]] = []
         # Other repositories: the answer by path, without the query.
         self.others: dict[str, Any] = {}
@@ -124,8 +128,14 @@ class FakeGitHub:
                 raise GitHubError(404, "Not Found")
             return {"permission": self.permissions[rest[0]]}
         if kind == "issues":
-            return self._comment(int(rest[1])) if rest[0] == "comments" else self.reactions
+            return self._issue(rest, asked)
         raise AssertionError(path)
+
+    def _issue(self, rest: list[str], asked: dict[str, str]) -> Any:
+        if rest[0] != "comments":
+            return self.reactions
+        note = self._comment(int(rest[1]))
+        return self.page(self.comment_reactions.get(note["id"], []), asked) if rest[2:] else note
 
     def _code(self, kind: str, rest: list[str]) -> dict[str, Any]:
         if kind == "compare":
@@ -204,6 +214,10 @@ class FakeGitHub:
         if path.endswith("/comments"):
             note = self.write(self.comments, body["body"])
             return {**note, "id": note["databaseId"]}
+        if path.startswith("issues/comments/") and path.endswith("/reactions"):
+            number = self._comment(int(path.split("/")[2]))["id"]
+            self.comment_reactions.setdefault(number, []).append({"content": body["content"], "user": {"login": f"{APP}[bot]"}})
+            return self.comment_reactions[number][-1]
         if path.endswith("/reactions"):
             self.reactions.append({"id": len(self.reactions) + 1, "content": body["content"], "user": {"login": f"{APP}[bot]"}})
             return self.reactions[-1]
@@ -232,7 +246,7 @@ class FakeGitHub:
             self.on_write(path)
             return run
         note = next(note for note in self.comments if note["databaseId"] == int(path.rsplit("/", 1)[1]))
-        note |= {"body": body["body"], "editor": self.actor(APP)}
+        note |= {"body": body["body"], "editor": self.actor(APP), "updatedAt": self.time()}
         self.on_write(path)
         return {**note, "id": note["databaseId"]}
 
@@ -263,6 +277,10 @@ class FakeGitHub:
     def actor(login: str, kind: str = "Bot") -> dict[str, str]:
         return {"__typename": kind, "login": login}
 
+    def time(self) -> str:
+        self.clock += 1
+        return f"2026-01-01T{self.clock // 3600:02}:{self.clock // 60 % 60:02}:{self.clock % 60:02}Z"
+
     def write(self, where: list[dict[str, Any]], body: str, author: dict[str, str] | None = None, **more: Any) -> dict[str, Any]:
         self.written += 1
         number = 1000 + self.written
@@ -276,6 +294,7 @@ class FakeGitHub:
             "body": body,
             "author": author or self.actor(APP),
             "editor": None,
+            "updatedAt": self.time(),
             **more,
         }
         where.append(note)

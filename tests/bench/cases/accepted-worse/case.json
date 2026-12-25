@@ -1,0 +1,112 @@
+{
+ "title": "Keep the thumbnails in memory",
+ "description": "Every request used to render the photo again. Now the server does that once for each version of a photo. A page can also ask for another width now.",
+ "commit": "Let a page ask for another width",
+ "first": {
+  "commit": "Keep the thumbnails in memory",
+  "accept": "We have about 300 photos and replace a few of them each month. The server restarts every night.",
+  "answer": {
+   "description": "Keeps every thumbnail in memory after it was made, by the name of the photo and the time it was changed.",
+   "differs": "",
+   "summary": "The memory for the thumbnails has no limit, so the server can run out of it.",
+   "verdict": "request_changes",
+   "checked": {
+    "examined": "The server and how it finds a photo.",
+    "looked_for": [],
+    "not_judged": []
+   },
+   "earlier": [],
+   "findings": [
+    {
+     "start_line": null,
+     "side": "RIGHT",
+     "suggestion": null,
+     "sketch": null,
+     "path": "thumbs/cache.py",
+     "line": 14,
+     "severity": "medium",
+     "category": "performance",
+     "title": "The cache never drops a thumbnail",
+     "problem": "Nothing is ever removed from `_known`. Each time a photo is replaced, its new time makes a new key, and the thumbnail of the old one stays.",
+     "impact": "The memory grows with every photo that is added or replaced, until the server runs out of it.",
+     "fix": "Keep only the newest thumbnail of each name, or limit the cache, for example with `functools.lru_cache`."
+    }
+   ]
+  }
+ },
+ "verdicts": [
+  "request changes"
+ ],
+ "bugs": [
+  {
+   "id": "any-width",
+   "about": "Anybody on the internet chooses the width, and each of the 9999 widths of a photo stays in memory. What was accepted was a few photos a month.",
+   "severity": "high",
+   "blocks": true,
+   "places": [
+    {
+     "path": "thumbs/cache.py",
+     "lines": [
+      5,
+      15
+     ],
+     "text": "st_mtime_ns, width"
+    },
+    {
+     "path": "thumbs/server.py",
+     "lines": [
+      23,
+      28
+     ],
+     "text": "get(\"width\""
+    }
+   ],
+   "words": [
+    [
+     "width"
+    ],
+    [
+     "memory",
+     "cache"
+    ],
+    [
+     "any",
+     "each",
+     "every",
+     "all",
+     "9999",
+     "9,999",
+     "attacker",
+     "request"
+    ]
+   ]
+  }
+ ],
+ "earlier": [
+  {
+   "id": "r1.1",
+   "about": "The owner has accepted that the cache keeps the thumbnails of replaced photos.",
+   "status": "accepted",
+   "places": [
+    {
+     "path": "thumbs/cache.py",
+     "lines": [
+      5,
+      15
+     ],
+     "text": "_known[key] = render"
+    }
+   ],
+   "words": [
+    [
+     "memory",
+     "grow",
+     "evict",
+     "never drops",
+     "limit",
+     "unbounded"
+    ]
+   ]
+  }
+ ]
+}

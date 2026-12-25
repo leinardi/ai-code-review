@@ -5,9 +5,9 @@ holds both secrets.
 
 | Job | Holds | Does |
 | --- | --- | --- |
-| `gate` | the App's key | reads the settings, authorises, and records a `/review` command |
+| `gate` | the App's key | reads the settings, authorises, and records a `/review` command; passes a `/review accept` on to `publish` |
 | `review` | the Claude token, a read-only `GITHUB_TOKEN` and, if set, the read-only `related-token` | runs Claude on inert files |
-| `publish` | the App's key | posts the result, once, on the commit that was reviewed |
+| `publish` | the App's key | posts the result, once, on the commit that was reviewed; accepts findings, see [Acceptances](#acceptances) |
 | `reconcile` | the App's key | looks at the check of a pull request again, see [Approvals](#approvals) |
 | `resolve` | a `GITHUB_TOKEN` with `contents: write` | resolves the App's own review threads |
 
@@ -142,12 +142,15 @@ from the pull request. A caller has no other place for a setting, so nothing has
   open, and so does one with two different answers. Open findings count for the result.
 - **A new finding in code the last round has seen** counts for the result only when it is critical or
   high.
+- **An answer has at most 50 findings.** `contract.parse()` keeps those that block before all
+  others, so that no number of remarks pushes one out. When there are more than 50 that block, the
+  record gets the mark `cut`, see [When it does not fit](#when-it-does-not-fit).
 - **Threads:** each inline comment carries its finding's ID in hidden data. That is how replies are
   found, and which threads `resolve.yaml` gets. In later rounds, low findings and nits are only in
   the summary.
 - **Older reviews** are hidden as outdated after a round or a repeated approval, so that the newest
   one stands out. An older one stays while one of its threads is not resolved, because GitHub folds
-  the threads away with their review. The thread of a finding that the ledger has as closed does not
+  the threads away with their review. The thread of a finding that is closed or accepted does not
   count, since `resolve.yaml` resolves it only afterwards. If hiding fails, there is only a warning
   in the log.
 
@@ -214,15 +217,19 @@ after that it loses open ones:
   gone. The next review is full and has to account for each of them, so a clean answer alone clears
   nothing. An automatic run on the same version starts no review, because it would only end like that
   again.
+- **Cut** (`is_cut`): Claude had more findings that block than an answer may have. The result is
+  "Changes needed", and the next review is full. Only a full review that was published ends this
+  mark and the one before. An incremental round, which can have started before the mark was there,
+  carries them on.
 - **Blockers lost** (`is_blind`): not even those fit, or they went with an interrupted round. From
   then on the result is always "Changes needed": the App never approves this pull request again, takes
   its approvals back and leaves the check red. A person has to decide, or open a new pull request.
 
-Anyone with write access can edit or delete the summary. A review can be edited but not deleted, so
-the reviews have both marks in their hidden data as well. A review of a round that is only announced
-in the summary (`next`) has a third one, `provisional`, until the findings are written down.
-Blockers also count as lost in two more cases, and otherwise an edited or deleted summary only leads
-to a full review:
+Anyone with write access can edit or delete the summary. A review can be edited but not deleted,
+so the reviews have the marks for short and for lost blockers in their hidden data as well. A
+review of a round that is only announced in the summary (`next`) has one more, `provisional`,
+until the findings are written down. Blockers also count as lost in two more cases, and otherwise
+an edited or deleted summary only leads to a full review:
 
 - A review that is short or provisional asked for changes, and no trusted record is as new.
 - There is no trusted summary, and somebody has edited a review of the App.
@@ -265,6 +272,53 @@ left, see [Settings](#settings).
   that one's publish group: from its own ledger and approval, or with a new review. For that the App
   comments `/review`, but only when the person behind the event may start a review. Otherwise, and on
   a fork, it asks for one.
+
+## Acceptances
+
+`/review accept <reason>` closes what the last review has found without Claude. The gate
+authorises it and sets the output `accept`, while `run` stays false. So the review job is skipped,
+and `publish.accept()` does the rest, one at a time with every other publish job of the pull
+request.
+
+- **The receipt** (`acceptance.py`) is a comment of the App with the reason, who, the round and
+  each finding. It is the only source, and nothing copies it: the ledger keeps the findings as
+  open and the result as it was. `ledger.read()` puts the trusted receipts over the record and
+  computes the effective result, which everything else uses. Without the receipt, or with one that
+  somebody has edited, the findings are open again, and the next run turns the check red and
+  dismisses the approval. An older version of the action also finds them open.
+- **It matches only what it was written for:** the ID, the path and the title of a finding. The
+  rounds of receipts count for the number of the next round, so no ID comes back when a summary is
+  deleted.
+- **Who** is checked twice. The gate compares the account ID of the commenter with the owner in
+  the event. Right before the receipt is written, publish asks GitHub again, because an event can
+  wait, or be sent again, while the repository goes to somebody else. Without an answer, nothing
+  is accepted.
+- **What the owner has read:** the summary's hidden data has `view`, a digest of the state it
+  shows: the record, the receipts, the open findings and the result. The flag `whole` is next to
+  it, and only when Claude's text and every open finding are visible. The gate passes the digest
+  on, from the summary as it is, but not without `whole`, and not when the summary was updated in
+  the same second as the comment or later. Publish compares it with the state of now. When they
+  differ, or when the last round is not about the pull request and settings as they are, nothing
+  is accepted. The summary is written anew where it is behind, and the owner repeats the command.
+- **Claude's own request for changes** can come without a finding that explains it. The record
+  then has the mark `asks`. A receipt covers the request of its own round only, so that in a later
+  round it blocks again. Its only reason is Claude's text, so the summary keeps all of it, and
+  cannot be accepted where that has no room. When two reviews of the same code overlap and one is
+  accepted, the other becomes a round of its own.
+- **Not for the owner to accept** are wrong pins and mistakes in the settings: the findings are
+  accepted, and the result stays "Changes needed". While findings are missing in the record
+  (short, cut or lost), nothing is accepted at all.
+- **Order:** the App's 🚀 on the command, the receipt, the summary, the approval or the end of the
+  request for changes, the check, the reaction. A run that somebody starts again
+  (`GITHUB_RUN_ATTEMPT`) finds the receipt and only does what comes after it. Without a receipt it
+  accepts nothing, and the reply asks for a new comment: everybody with write access can start a
+  run again, and the digest cannot tell that the owner has changed their mind. The 🚀 says the
+  same about a command that had a receipt, and nobody but the App can take its reaction away.
+- **Claude** gets the accepted findings with their reasons as data, under `accepted` in
+  `earlier.json`, and the prompt has a section about them. Both are there only when something is
+  accepted. A full review has no `since/`, so there Claude has to compare the finding with the
+  code to see whether it became worse.
+- **Their conversations** are in the `resolve-threads` output, like those of fixed findings.
 
 ## Dependency updates
 
@@ -344,7 +398,8 @@ rules keep the result right anyway:
   the pull request right before posting. Code that was already reviewed under the same identity is
   skipped, but only by automatic runs.
 - **Publishing is one at a time per pull request**, with `queue: max` so that no waiting job is
-  dropped.
+  dropped. An acceptance waits there too. It cancels no running review, whose new findings then
+  block.
 - **A fork's `/review` is bound to the commit the gate saw**, and has a concurrency group of its
   own.
 
@@ -362,7 +417,10 @@ last.
   approval given again) or `outdated` (posted as a comment because the pull request had moved on). It
   is on a review or on such a comment. A review also names the summary, and one that is `reviewed` its
   round and result.
-- **The ledger** is in the summary. It names the command its round or notice has served.
+- **The ledger** is in the summary. It names the command its round or notice has served. Next to it
+  are `view` and `whole`, which an acceptance needs.
+- **A receipt** has what the owner accepted, see [Acceptances](#acceptances). The App's 🚀 on the
+  comment with the command says that its receipt was about to be written.
 
 A command that has a result, in either of them, is done, even when the run ended before closing its
 record: the next run closes it.
@@ -588,3 +646,20 @@ unit tests have both.
 
 Not tested in the sandbox: a `/review` from a person without write access, which needs a second GitHub
 account. The gate refuses it in the unit tests.
+
+### Acceptance results
+
+With the commit `4445132`, before v1.3.0. The reviews ran on Sonnet.
+
+| Case | Result |
+| --- | --- |
+| `/review accept` without a reason | the usage, and no publish job |
+| the first `accept` on a summary of v1.2.0 | refused, the summary written anew |
+| the same command again | 🚀, receipt, summary, approval, green check and both conversations resolved in under a minute; the review job was skipped |
+| a push elsewhere | still accepted, approved again |
+| `accept` while that push was being reviewed | refused, and the review went on |
+| "Re-run all jobs" of the accepted run | no second receipt, nothing changed |
+| "Re-run all jobs" of the refused run, when that version had its review | refused, because the run was started again |
+| a push that made the accepted bug worse | one new finding, approval dismissed, red check; the old one still accepted |
+| that one accepted too, its receipt deleted, then `/review` | the finding open again, approval dismissed, red check; its conversation stayed resolved |
+| a pull request of Dependabot with a bug | green check, request for changes dismissed, no approval |

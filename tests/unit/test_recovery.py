@@ -36,7 +36,7 @@ from typing import Any
 import pytest
 
 from fakes import APP, APP_ID, APPROVING, BASIS, OWNER, REPO, RULES, FakeGitHub, pull
-from reviewer import approval, bundle, checks, cli, ledger, notes, publish, records, render, rounds, settings, start, summary, verdict
+from reviewer import acceptance, approval, bundle, checks, cli, ledger, notes, publish, records, render, rounds, settings, start, summary, verdict
 from reviewer.bundle import Meta
 from reviewer.command import Options
 from reviewer.contract import Account, Answer, Finding
@@ -115,7 +115,11 @@ class Runs:
         }
         for name, value in values.items():
             self.monkeypatch.setenv(name, value)
-        return cli.run_publish()
+        code = cli.run_publish()
+        known = ledger.read(self.notes)
+        # What the summary says that it shows is what the next job reads.
+        assert known is None or summary.digest(self.notes) in ("", acceptance.digest(known))
+        return code
 
     def reconcile(self) -> None:
         for name, value in {
@@ -435,6 +439,45 @@ def test_clean_answer_after_an_overflow_does_not_clear_the_blocker(runs: Runs) -
     assert "APPROVED" not in runs.states
     runs.publish(CLOSED, command=runs.ask(60))
     assert (runs.states[-1], runs.check, runs.record.is_short) == ("APPROVED", checks.GREEN, False)
+
+
+NEWS = replace(META, since=A)
+# More findings that block than an answer may have. The record has room for these.
+CUT = Answer("Many.", "request_changes", tuple(replace(BUG, title=f"Blocker {number}", is_inline=False) for number in range(50)), is_cut=True)
+
+
+def test_missing_blockers_keep_the_merge_blocked(runs: Runs) -> None:
+    runs.publish(CUT)
+    assert (len(runs.record.open), runs.record.is_short, runs.record.is_cut, runs.record.is_blind) == (50, False, True, False)
+    assert render.CUT in runs.github.summary
+    assert (runs.states, runs.check) == (["CHANGES_REQUESTED"], checks.RED)
+    # All that anybody knows of is gone, and the missing ones are not.
+    fixed = replace(CLEAN, earlier=tuple(Account(entry.id, "fixed", "Gone.") for entry in runs.record.open))
+    runs.publish(fixed, command=runs.ask(50), meta=NEWS)
+    assert (runs.record.open, runs.record.result, runs.record.is_cut) == ([], verdict.CHANGES, True)
+    runs.reconcile()
+    assert (runs.check, "APPROVED" in runs.states) == (checks.RED, False)
+    # The next review is full, whatever it was asked for.
+    assert runs.record.last(replace(runs.record.reviewed, head=B), BASIS) is None
+    asked = replace(runs.plan(runs.ask(60)), options=Options("incremental"))
+    assert rounds.scope(asked, runs.record, is_comparable=True, has_news=True) == rounds.FULL
+    runs.publish(CLEAN, command=60)
+    assert (runs.record.is_cut, runs.states[-1], runs.check) == (False, "APPROVED", checks.GREEN)
+
+
+@pytest.mark.parametrize("mark", ["is_cut", "is_short"])
+def test_review_of_the_news_that_ran_meanwhile_does_not_bring_back_what_is_missing(runs: Runs, mark: str) -> None:
+    runs.publish(CUT if mark == "is_cut" else overflow(runs))
+    # It has started before the round above was published.
+    runs.publish(CLEAN, command=runs.ask(50), meta=NEWS)
+    assert (runs.record.round, getattr(runs.record, mark)) == (2, True)
+    assert runs.record.last(replace(runs.record.reviewed, head=B), BASIS) is None
+    # Nobody has looked at an exempt change either.
+    exempt = replace(META, status=bundle.EXEMPT)
+    runs.publish(CLEAN, command=runs.ask(60), meta=exempt)
+    assert (runs.record.round, getattr(runs.record, mark)) == (3, True)
+    runs.publish(CLEAN, command=runs.ask(70))
+    assert (runs.record.round, getattr(runs.record, mark)) == (4, False)
 
 
 def lose(runs: Runs) -> None:

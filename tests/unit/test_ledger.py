@@ -311,6 +311,29 @@ def test_late_findings() -> None:
             assert verdict.of(parse(raw, changes)) == verdict.CHANGES
 
 
+def test_late_findings_push_out_none_that_blocks() -> None:
+    changes = [Change("a.py", "modified", right={1: 1, 9: 2})]
+    since = [Change("a.py", "modified", right={9: 1})]
+
+    def parsed(*found: tuple[str, int]) -> Answer:
+        common = {"path": "a.py", "start_line": None, "side": "RIGHT", "category": "tests", "suggestion": None, "sketch": None}
+        common |= {"problem": "p", "impact": "i", "fix": "f"}
+        findings = [{**common, "severity": severity, "line": line, "title": f"{severity} {line}"} for severity, line in found]
+        texts = {"description": "d", "differs": "", "summary": "s", "verdict": "approve"}
+        made = parse(json.dumps({**texts, "earlier": [], "findings": findings}), changes, since)
+        # As the next job gets it.
+        return Answer.read(json.loads(json.dumps(made.as_dict())))
+
+    late, new = ("medium", 1), ("medium", 9)
+    answer = parsed(*[late] * 50, new)
+    assert (len(answer.findings), sum(item.is_blocking for item in answer.findings), answer.is_cut) == (50, 1, False)
+    assert verdict.of(answer) == verdict.CHANGES
+    # In the order of their severity all the same.
+    assert [item.severity for item in parsed(("nit", 9), new, ("high", 1)).findings] == ["high", "medium", "nit"]
+    assert not parsed(*[new] * 50, ("nit", 9)).is_cut
+    assert parsed(*[new] * 51).is_cut
+
+
 def test_late_finding_does_not_block_in_the_next_round_either() -> None:
     github = FakeGitHub(pull())
     review(github, A, CLEAN)

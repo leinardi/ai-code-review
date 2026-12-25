@@ -1,7 +1,7 @@
 name: Gate
 description: >-
   Reads the repository's settings, decides whether an event starts a review, and records an authorised
-  /review command on the pull request. The only job that authorises.
+  /review command on the pull request. The only job that authorises a review.
 
 inputs:
   app-client-id:
@@ -15,6 +15,9 @@ outputs:
   run:
     description: Whether a review is authorised (true or false).
     value: ${{ steps.gate.outputs.run }}
+  accept:
+    description: Whether an acceptance is to be published (true or false). There is no review then.
+    value: ${{ steps.gate.outputs.accept }}
   group:
     description: The review job's concurrency group.
     value: ${{ steps.gate.outputs.group }}

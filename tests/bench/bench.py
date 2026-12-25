@@ -60,10 +60,12 @@ import case as cases
 import scoring
 import server
 from case import Case, Step
-from fakes import APP, REPO, FakeGitHub, pull
-from reviewer import notes, session, staging, trace
+from fakes import APP, OWNER, REPO, FakeGitHub, pull
+from reviewer import acceptance, ledger, notes, session, staging, trace
+from reviewer.ledger import Ledger
 
 PR = 7
+OWNER_ID = 1
 BRANCH = "main"
 # Production says "user". On a runner there is nothing in that place, but here it is the developer's own
 # configuration. With --restricted, Claude Code loads nothing from the two places that this one names.
@@ -137,6 +139,7 @@ class Runner:
             "GITHUB_SERVER_URL": f"file://{self.work}/server",
             "GITHUB_API_URL": self.address,
             "GITHUB_REPOSITORY": REPO,
+            "GITHUB_RUN_ATTEMPT": "1",
             "GH_TOKEN": self.token,
             "APP_SLUG": APP,
             "REQUEST": json.dumps({"trigger": "auto", "action": "synchronize", "pr": PR, "command": 0, "target": ""}),
@@ -361,7 +364,7 @@ def review(job: Job, case: Case, out: Path, work: Path) -> dict[str, Any]:
     # Claude can read this address.
     git(work / "workspace", "remote", "set-url", "origin", f"https://github.com/{REPO}")
     github = FakeGitHub(pull(PR, title=case.title, body=case.description))
-    github.others[f"/repos/{REPO}"] = {"private": False}
+    github.others[f"/repos/{REPO}"] = {"private": False, "owner": _owner()}
     github.messages = []
     with server.serve(github) as address:
         runner = Runner(job.repo, work, address, secrets.token_hex(20))
@@ -372,11 +375,34 @@ def review(job: Job, case: Case, out: Path, work: Path) -> dict[str, Any]:
             github.merge_bases[BRANCH, head] = base
             scripted = case.answer if number < len(case.steps) else None
             answer = _round(runner, job, work / f"temp{number}", out, scripted)
-    known = notes.reveal(github.summary)
+            if scripted and case.accept:
+                _accept(runner, job, github, work / f"temp{number}b", case.accept)
+    known = ledger.read(notes.load(github, REPO, PR, APP))
     if known is None:
         raise Failed("publish: the summary has no record")
     (out / "summary.md").write_text(github.summary.partition("<!-- ai-code-review")[0], encoding="utf-8")
     return result_of(answer, known)
+
+
+def _owner() -> dict[str, Any]:
+    return {"login": OWNER, "id": OWNER_ID, "type": "User"}
+
+
+def _accept(runner: Runner, job: Job, github: FakeGitHub, temp: Path, reason: str) -> None:
+    """The gate and the publish job for the owner's comment. An older reviewer does not know this command."""
+    settings = wanted_settings(runner.step("settings", temp)["settings"], job.model, job.effort)
+    known = {"SETTINGS": settings, "HAS_CHECKS": "true"}
+    note = github.write(github.comments, f"/review accept {reason}", author=github.actor(OWNER, "User"))
+    comment = {"id": note["databaseId"], "body": note["body"], "user": _owner(), "created_at": note["updatedAt"]}
+    issue = {"number": PR, "pull_request": {}}
+    save(temp / "event.json", {"action": "created", "comment": comment, "issue": issue, "repository": {"owner": _owner()}})
+    gate = runner.step("gate", temp, **known, GITHUB_EVENT_NAME="issue_comment", GITHUB_EVENT_PATH=str(temp / "event.json"))
+    if gate.get("accept") != "true":
+        raise Failed("gate: this reviewer cannot accept findings")
+    known |= {"REQUEST": gate["request"], "REVIEW_RESULT": "skipped", "PLAN": "", "META": "", "ANSWER": "", "LIMIT_RESETS": ""}
+    runner.step("publish", temp, **known, STOP_AFTER_POST="false", RUN_URL="https://github.test/run")
+    if not acceptance.read(notes.load(github, REPO, PR, APP)):
+        raise Failed("publish: nothing was accepted")
 
 
 def _round(runner: Runner, job: Job, temp: Path, out: Path, scripted: dict[str, Any] | None) -> dict[str, Any]:
@@ -407,13 +433,13 @@ def _round(runner: Runner, job: Job, temp: Path, out: Path, scripted: dict[str, 
     return found
 
 
-def result_of(answer: dict[str, Any], known: dict[str, Any]) -> dict[str, Any]:
+def result_of(answer: dict[str, Any], known: Ledger) -> dict[str, Any]:
     """What scoring needs, from the checked answer and the record in the summary. The record has the
-    verdict and says which findings block.
+    verdict, with what was accepted, and says which findings block.
     """
-    blocking = {entry["id"] for entry in known["entries"] if entry["is_blocking"]}
-    findings = [{**finding, "blocks": f"r{known['round']}.{index}" in blocking} for index, finding in enumerate(answer["findings"], 1)]
-    return {"verdict": known["result"], "findings": findings, "accounts": {item["id"]: item["status"] for item in answer["earlier"]}}
+    blocking = {entry.id for entry in known.entries if entry.is_blocking}
+    findings = [{**finding, "blocks": f"r{known.round}.{index}" in blocking} for index, finding in enumerate(answer["findings"], 1)]
+    return {"verdict": known.result, "findings": findings, "accounts": {item["id"]: item["status"] for item in answer["earlier"]}}
 
 
 def scored(case: Case, result: dict[str, Any]) -> dict[str, Any]:

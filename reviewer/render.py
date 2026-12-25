@@ -30,7 +30,7 @@ from typing import Any
 
 from reviewer import bundle, notes, text, verdict
 from reviewer.bundle import Meta
-from reviewer.contract import APPROVE, FIXED, WITHDRAWN, Answer, Finding
+from reviewer.contract import APPROVE, FIXED, LATE_BLOCKING, MOST_FINDINGS, WITHDRAWN, Answer, Finding
 from reviewer.identity import Identity
 from reviewer.ledger import Entry, Ledger, Notice, Report
 from reviewer.settings import FILE
@@ -58,14 +58,22 @@ SKETCH = "This shows the idea and cannot be applied with one click:"
 REMOVAL = "The fix removes this code."
 # What only works at the start of a line.
 _BLOCK = re.compile(r"[-*+#]\s|[>|]|\d+[.)]\s|```")
-_SPAN = re.compile(r"(`[^`]*`)")
 ICONS = {"critical": "🛑", "high": "🔴", "medium": "🟠", "low": "🟡", "nit": "⚪"}
 HEADS = {verdict.CHANGES: "Changes needed", verdict.NITS: "Ready to merge, with remarks", verdict.CLEAN: "Ready to merge"}
+ACCEPTED = "Ready to merge, with accepted findings"
+ACCEPTED_REQUEST = "Ready to merge, with an accepted request for changes"
+MOST_ACCEPTED = 10
 LOST = (
     "The record of findings that block the merge is lost, so nothing is approved here any more. A person has to decide, or open a new pull request."
 )
 TEXT_LEFT_OUT = "The summary is too long for the details of every finding. Findings that have only their title here, and no conversation:"
-SHORT = "There are too many findings for one comment, so only those that block the merge are listed. The next review looks at everything again."
+CUT = (
+    f"The review had more than {MOST_FINDINGS} findings that block the merge, and only that many are kept. "
+    "The merge stays blocked until a full review has fewer. The next review looks at everything again."
+)
+SHORT = (
+    "There were too many findings for one comment, so some that do not block the merge are missing here. The next review looks at everything again."
+)
 
 
 def shown(answer: Answer) -> list[Finding]:
@@ -126,6 +134,17 @@ def is_undecided(remark: str) -> bool:
     return remark in (OFF, BLOCKED, OTHER_SETTINGS)
 
 
+def accepted_text(now: Ledger, url: str = "") -> str:
+    """The one line of an approval that needs an acceptance. It never says that all is well. url is that of the
+    summary.
+    """
+    [*_, receipt] = now.acceptances
+    what = "findings" if len(now.open) < len(now.standing) else "a request for changes"
+    kind = " without a review" if now.report.is_exempt else " for what could be reviewed" if now.report.unseen else ""
+    remarks = " There are open remarks too." if now.open else ""
+    return f"Approved{kind}. The owner has [accepted {what}]({receipt.url}).{remarks}{f' See the [summary]({url}).' if url else ''}"
+
+
 def approval_text(url: str, result: str, *, is_exempt: bool = False, is_partial: bool = False) -> str:
     """The one line of an approval. GitHub shows an empty row for a review without a text."""
     if is_exempt:
@@ -144,7 +163,10 @@ def review_text(url: str, new: int) -> str:
 
 def _head(now: Ledger) -> str:
     is_partial = now.result == verdict.CLEAN and now.report.unseen
-    return f"{_icon(now)} {PARTLY_CLEAN if is_partial else HEADS.get(now.result, now.result)}"
+    title = PARTLY_CLEAN if is_partial else HEADS.get(now.result, now.result)
+    if now.result != verdict.CHANGES and now.acceptances:
+        title = ACCEPTED if len(now.open) < len(now.standing) else ACCEPTED_REQUEST
+    return f"{_icon(now)} {title}"
 
 
 def heading(now: Ledger, notice: Notice | None = None) -> str:
@@ -176,7 +198,7 @@ def summary(  # noqa: PLR0913
     if report.differs:
         parts.append(f"**Differs from the description:** {text.line(report.differs)}")
     parts += [text.clean(report.summary)] if report.summary else []
-    parts += [*_warnings(now), *_table(now, links, most_rows), *_not_on_the_diff(now, links)]
+    parts += [*_warnings(now), *_accepted(now), *_table(now, links, most_rows), *_not_on_the_diff(now, links)]
     parts += _closed(now, links) if most_rows is None else []
     parts += _for_agents(now.open) if has_prompt else []
     return "\n\n".join([*parts, *_checked(now), _footer(now, is_record=is_record)])
@@ -185,7 +207,7 @@ def summary(  # noqa: PLR0913
 def _icon(now: Ledger) -> str:
     if now.result != verdict.CHANGES:
         return "✅"
-    return "🔴" if any(entry.is_blocking and entry.severity in verdict.LATE_BLOCKING for entry in now.open) else "🟠"
+    return "🔴" if any(entry.is_blocking and entry.severity in LATE_BLOCKING for entry in now.open) else "🟠"
 
 
 def _alert(kind: str, title: str, items: Sequence[str] = ()) -> str:
@@ -202,6 +224,7 @@ def _warnings(now: Ledger) -> list[str]:
     """What needs a person. Mostly found by a script, so it is here whatever Claude says about it."""
     report = now.report
     parts = [_alert("CAUTION", LOST)] if now.is_blind else []
+    parts += [_alert("WARNING", CUT)] if now.is_cut else []
     parts += [_alert("WARNING", SHORT)] if now.is_short else []
     if report.remark and report.remark != OFF:
         if is_undecided(report.remark):
@@ -226,25 +249,24 @@ def _warnings(now: Ledger) -> list[str]:
     return parts
 
 
+def _accepted(now: Ledger) -> list[str]:
+    """What the owner has accepted, by whom and why. The receipt has the findings."""
+    lines = []
+    for receipt in now.acceptances:
+        count = sum(entry.accepted == receipt.url for entry in now.standing)
+        what = [f"{count} finding{'' if count == 1 else 's'}"] if count else []
+        what += [f"the request for changes of round {receipt.round}"] if receipt.asks and receipt.round == now.round else []
+        lines.append(f"[{' and '.join(what)}]({receipt.url}), by {text.code(receipt.by)}: {text.line(receipt.reason)}")
+    more = [f"and {len(lines) - MOST_ACCEPTED} more"] if len(lines) > MOST_ACCEPTED else []
+    return [_alert("NOTE", "Accepted by the owner, and not in the way of the merge:", [*lines[-MOST_ACCEPTED:], *more])] if lines else []
+
+
 def _codes(items: Sequence[str]) -> list[str]:
     return [text.code(item) for item in items]
 
 
-def _cell(content: str) -> str:
-    """One line as the text of a link in a table. A bar would end the cell, and a bracket the link."""
-    names = {"\\": "&#92;", "|": "&#124;", "[": "&#91;", "]": "&#93;"}
-    pieces = []
-    for piece in _SPAN.split(text.line(content)):
-        if piece.startswith("`"):
-            # In code, only the bar matters. A backslash in front of it would take its own one away.
-            pieces.append(piece.replace("\\|", f"\\{text.ZERO_WIDTH}|").replace("|", "\\|"))
-        else:
-            pieces.append("".join(names.get(char, char) for char in piece))
-    return "".join(pieces)
-
-
 def _linked(entry: Entry, links: Mapping[str, str]) -> str:
-    title = _cell(entry.title)
+    title = text.cell(entry.title)
     return f"[{title}]({links[entry.id]})" if entry.id in links else title
 
 
@@ -298,7 +320,7 @@ def _closed(now: Ledger, links: Mapping[str, str]) -> list[str]:
         return []
     lines = []
     for entry in now.entries:
-        if entry.is_open:
+        if not entry.is_closed:
             continue
         where = f" in {entry.closed[:7]}" if entry.closed else ""
         lines.append(f"- {_linked(entry, links)}, {entry.status}{where}{f'. {text.line(entry.note)}' if entry.note else ''}")
@@ -325,7 +347,7 @@ def _checked(now: Ledger) -> list[str]:
     if not report.effort and not report.is_exempt:
         return []
     # With findings, what was not found says little.
-    lists = [("Looked for, and not found:", () if now.open else report.looked_for), ("Could not be judged:", report.not_judged)]
+    lists = [("Looked for, and not found:", () if now.standing else report.looked_for), ("Could not be judged:", report.not_judged)]
     parts = [text.line(report.examined)] if report.examined else []
     parts += [_listed(title, [text.line(item) for item in items]) for title, items in lists if items]
     codes = (

@@ -29,8 +29,9 @@ from collections.abc import Collection, Iterator, Mapping
 from dataclasses import replace
 from typing import Any
 
-from reviewer import ledger, notes, render, verdict
+from reviewer import acceptance, ledger, notes, render, verdict
 from reviewer.github import HTTP_NOT_FOUND, Api, GitHubError
+from reviewer.identity import Identity
 from reviewer.ledger import Ledger, Notice
 from reviewer.notes import Note
 
@@ -42,15 +43,22 @@ RECORD = 40_000
 # What a record that is only written again may take. One of v0.7.0 can be larger.
 LARGEST_RECORD = 60_000
 ROWS = (20, 5, 0)
+# In the hidden data: what the summary was written from, see acceptance.digest(), and whether its text shows
+# everything that is open. An acceptance needs both.
+VIEW = "view"
+WHOLE = "whole"
+# The text of a notice, for when the summary is written again below it. With a large record, it is left out.
+WHY = "why"
+MOST_WITH_WHY = 50_000
 
 
 def _without_texts(whole: Ledger, linked: Collection[str]) -> Iterator[Ledger]:
     """The record with the texts of fewer and fewer findings. linked are the ones with a conversation,
-    which has the text too. The others have it only here, so theirs go last and one by one, the worst at the end.
+    which has the text too, as has the receipt of an accepted one. The others have it only here, so theirs go last and one by one, the worst at the end.
     """
-    current = replace(whole, entries=tuple(entry if entry.is_open else entry.short() for entry in whole.entries))
+    current = replace(whole, entries=tuple(entry.short() if entry.is_closed else entry for entry in whole.entries))
     yield current
-    current = replace(current, entries=tuple(entry.short() if entry.id in linked else entry for entry in current.entries))
+    current = replace(current, entries=tuple(entry.short() if entry.id in linked or entry.accepted else entry for entry in current.entries))
     yield current
     for least in reversed(render.worst_first([entry for entry in current.open if entry.body])):
         current = replace(current, entries=tuple(entry.short() if entry.id == least.id else entry for entry in current.entries))
@@ -65,7 +73,7 @@ def _smaller(whole: Ledger, linked: Collection[str]) -> Iterator[Ledger]:
         yield texts
     bare = replace(texts, report=whole.report.bare())
     yield bare
-    still_open = replace(bare, entries=tuple(bare.open))
+    still_open = replace(bare, entries=tuple(bare.standing))
     yield still_open
     # From here on, findings are missing.
     blocking = tuple(replace(entry, note="") for entry in still_open.entries if entry.is_blocking)
@@ -81,8 +89,10 @@ def kept(whole: Ledger, linked: Collection[str] = (), most: int = RECORD) -> Led
     return records[min(fitting, len(records) - 1)]
 
 
-def _text(now: Ledger, links: Mapping[str, str], room: int, notice: Notice | None = None, *, is_record: bool = True) -> str:
-    """The summary with as much as fits. That is only about the text: the record stays as it is."""
+def _text(now: Ledger, links: Mapping[str, str], room: int, notice: Notice | None = None, *, is_record: bool = True) -> tuple[str, bool]:
+    """The summary with as much as fits, and whether it shows everything that is open. That is only about the
+    text: the record stays as it is.
+    """
     smaller = list(_without_texts(now, links))
     bare = replace(smaller[-1], report=now.report.bare())
     views: list[tuple[Ledger, dict[str, Any]]] = [(now, {}), *((view, {"has_prompt": False}) for view in (now, *smaller, bare))]
@@ -92,7 +102,23 @@ def _text(now: Ledger, links: Mapping[str, str], room: int, notice: Notice | Non
         return render.summary(view[0], links, notice=notice, is_record=is_record, **view[1])
 
     fitting = bisect_left(views, True, key=lambda view: len(text(view)) <= room)
-    return text(views[fitting]) if fitting < len(views) else render.heading(now, notice)
+    if fitting == len(views):
+        return render.heading(now, notice), False
+    view, options = views[fitting]
+    return text(views[fitting]), _is_everything(view, links, options.get("most_rows"))
+
+
+def _is_everything(view: Ledger, links: Mapping[str, str], most_rows: int | None) -> bool:
+    """Whether a reader of this view knows all that they would accept: what Claude says, and each open finding,
+    with its text here or in its conversation.
+    """
+    if view.is_incomplete or view.is_blind or not view.report.summary:
+        return False
+    if view.asks and len(view.report.summary) == ledger.LONGEST_SUMMARY:
+        # It was cut, and is the only reason for the request.
+        return False
+    has_rows = most_rows is None or len(view.open) <= most_rows
+    return has_rows and all(entry.id in links or entry.body for entry in view.open)
 
 
 def _version(notice: Notice) -> dict[str, str] | bool:
@@ -102,8 +128,52 @@ def _version(notice: Notice) -> dict[str, str] | bool:
 
 def page(known: Ledger, links: Mapping[str, str], notice: Notice | None = None) -> str:
     """The summary of a finished round."""
-    hidden = notes.hide(ledger.finished(known) | ({"notice": _version(notice)} if notice else {}))
-    return f"{_text(known, links, LONGEST - len(hidden), notice)}\n\n{hidden}"
+    data = ledger.finished(known) | {VIEW: acceptance.digest(known)} | ({"notice": _version(notice)} if notice else {})
+    if notice:
+        why = data | {WHY: [notice.title, notice.text]}
+        data = why if len(notes.hide(why)) <= MOST_WITH_WHY else data
+    hidden = notes.hide(data | {WHOLE: True})
+    text, is_everything = _text(known, links, LONGEST - len(hidden), notice)
+    return f"{text}\n\n{hidden if is_everything else notes.hide(data)}"
+
+
+def _newest(found: list[Note]) -> Note | None:
+    return max((note for note in found if note.kind == notes.LEDGER), key=lambda note: note.id, default=None)
+
+
+def _data(found: list[Note]) -> dict[str, Any]:
+    """The hidden data of the summary."""
+    newest = _newest(found)
+    return newest.data if newest else {}
+
+
+def digest_before(found: list[Note], time: str) -> str:
+    """What somebody could read at this time, or nothing when that is not known. GitHub's times have only
+    seconds, so a summary of the same one does not count.
+    """
+    newest = _newest(found)
+    return digest(found) if newest and newest.updated and newest.updated < time else ""
+
+
+def digest(found: list[Note]) -> str:
+    """What the summary was written from, or nothing when it does not show everything."""
+    data = _data(found)
+    return str(data.get(VIEW, "")) if data.get(WHOLE) is True else ""
+
+
+def is_stale(found: list[Note], current: Ledger) -> bool:
+    """Whether a receipt has come or gone since the summary was written. One of an older version does not say."""
+    return VIEW in (data := _data(found)) and data[VIEW] != acceptance.digest(current)
+
+
+def notice_of(found: list[Note]) -> Notice | None:
+    """The notice in the summary."""
+    data = _data(found)
+    version = data.get("notice")
+    if not version:
+        return None
+    title, text = data.get(WHY) or ("Not reviewed", "The newest version has no review.")
+    return Notice(title, text, version=Identity.read(version) if isinstance(version, dict) else None)
 
 
 def started(new: Ledger, old: Ledger | None, links: Mapping[str, str]) -> tuple[str, bool]:
@@ -113,15 +183,15 @@ def started(new: Ledger, old: Ledger | None, links: Mapping[str, str]) -> tuple[
     """
     hidden = notes.hide(ledger.pending(new, old))
     if len(hidden) <= LARGEST_RECORD:
-        return f"{_text(new, links, LONGEST - len(hidden))}\n\n{hidden}", True
+        return f"{_text(new, links, LONGEST - len(hidden))[0]}\n\n{hidden}", True
     hidden = notes.hide(ledger.announced(new, old))
-    text = _text(old, links, LONGEST - len(hidden)) if old else "### Review in progress"
+    text = _text(old, links, LONGEST - len(hidden))[0] if old else "### Review in progress"
     return f"{text}\n\n{hidden}", False
 
 
 def outdated(now: Ledger, links: Mapping[str, str], notice: Notice) -> str:
     """The same text for a review that is no round, and therefore no record."""
-    return _text(now, links, LONGEST, notice, is_record=False)
+    return _text(now, links, LONGEST, notice, is_record=False)[0]
 
 
 def place(api: Api, app: str, pr: int, found: list[Note]) -> int:

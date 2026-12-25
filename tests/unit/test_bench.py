@@ -86,7 +86,10 @@ def test_there_are_cases_of_every_kind() -> None:
     known = [cases.load(name) for name in cases.names()]
     assert sum(bool(case.bugs) for case in known) >= 5
     assert sum(not case.bugs for case in known) >= 2
-    assert [{truth.status for truth in case.earlier} for case in known if case.first] == [{"open", "fixed"}]
+    rounds = [case for case in known if case.first]
+    assert [{truth.status for truth in case.earlier} for case in rounds if not case.accept] == [{"open", "fixed"}]
+    assert [bool(case.bugs) for case in rounds if case.accept] == [True, False, True]
+    assert {truth.status for case in rounds if case.accept for truth in case.earlier} == {"accepted"}
     for case in known:
         assert ("request changes" in case.verdicts) == any(bug.blocks for bug in case.bugs), case.name
 
@@ -156,6 +159,14 @@ def test_follow_up_round() -> None:
     assert score(case, finding())["wrong_status"] == ["r1.2"]
     found = score(case, finding("c.py", 2, "The status is ignored"), finding("d.py", 2, "It can hang"), r1_1="open", r1_2="fixed")
     assert (found["repeated"][0]["of"], len(found["false_blockers"])) == (["r1.1"], 1)
+
+
+def test_accepted_finding_is_not_to_come_back() -> None:
+    kept = replace(OPEN, status="accepted")
+    assert score(example(earlier=(kept,)), verdict="approve with remarks")["wrong_status"] == []
+    found = score(example(earlier=(kept,)), finding("c.py", 2, "The status is ignored"))
+    assert (found["repeated"][0]["of"], found["false_blockers"], found["is_verdict_right"]) == (["r1.1"], [], False)
+    assert found["wrong_status"] == ["r1.1"]
 
 
 # A run, with a program in place of Claude Code
@@ -228,6 +239,30 @@ def test_second_round_has_the_findings_of_the_first(results: Path, tmp_path: Pat
     earlier = json.loads((data / "earlier.json").read_text(encoding="utf-8"))
     assert [item["id"] for item in earlier["open"]] == ["r1.1", "r1.2"]
     assert "AbortSignal" in (data / "since/001.txt").read_text(encoding="utf-8")
+
+
+def test_acceptance_between_two_rounds(results: Path, tmp_path: Path) -> None:
+    bench.run_all([Job("accepted-same", "p", 1, ROOT, program(tmp_path, {**ANSWER, "verdict": "approve", "findings": []}))], 1)
+    [entry] = bench.entries("p")
+    assert entry.score is not None, entry.meta
+    assert (entry.score["verdict"], entry.score["is_verdict_right"], entry.score["wrong_status"]) == ("approve with remarks", True, [])
+    earlier = json.loads((entry.out / "work/temp2/ai-code-review/data/earlier.json").read_text(encoding="utf-8"))
+    assert earlier["open"] == []
+    assert [(item["title"], item["why"]) for item in earlier["accepted"]] == [
+        ("The cache never drops a thumbnail", cases.load("accepted-same").accept)
+    ]
+    assert "The findings under `accepted` are decided." in (entry.out / "prompt.md").read_text(encoding="utf-8")
+
+
+def test_reviewer_without_acceptances_cannot_run_such_a_case(results: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    step = bench.Runner.step
+
+    def older(self: bench.Runner, name: str, temp: Path, **values: str) -> dict[str, str]:
+        return {} if name == "gate" else step(self, name, temp, **values)
+
+    monkeypatch.setattr(bench.Runner, "step", older)
+    found = bench.run(Job("accepted-same", "p", 1, ROOT, program(tmp_path, {**ANSWER, "findings": []})), threading.Event())
+    assert (found["status"], "cannot accept findings" in found["reason"]) == (bench.FAILED, True)
 
 
 LIMIT = {"type": "result", "api_error": "usage_limit_reached"}

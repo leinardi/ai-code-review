@@ -46,20 +46,45 @@ the [settings](#settings). Without a scope, the command looks at what is new sin
 at the open findings, or at everything when there is neither. `incremental` falls back to a full
 review when there is nothing to compare with. Only people with write access can use the command.
 
+### Accepting findings
+
+A finding can be right and the code still stay as it is. In a repository of a personal account,
+its owner says so with one line, also on their own pull request:
+
+```text
+/review accept <reason>
+```
+
+This accepts **everything that is open** in the last review: its findings, remarks included, and
+its request for changes. To accept only one finding, fix the others first. The App answers with a
+receipt that has the reason and the findings, and the summary says "Ready to merge, with accepted
+findings". With [approvals](#approvals) on, the check turns green and the App approves, except on
+pull requests of bots and from forks, which get only the check. Claude is not asked.
+
+- **It lasts for this pull request.** Claude is told not to report the problem again, unless later
+  code makes it worse or a different one. New findings block as usual.
+- **To take it back,** delete the receipt and comment `/review`. Until that run, the approval and
+  the green check stay.
+- **A wrong pin of an action and a mistake in the settings** cannot be accepted, only fixed.
+
+[The recipe for approvals](docs/recipes/approvals.md#accepting-findings) has the details, and a
+line for `AGENTS.md` if agents work in the repository with your login.
+
 ### The summary
 
 The App writes one comment and edits it after every round. It says whether anything has to change,
 what the pull request does, and how that differs from its description, and has a table of the open
-findings with links to their conversations. The rest is folded away: findings without a conversation
-(not on the diff, or minor ones of a later round), what was fixed or withdrawn, a prompt with all open
-findings for a coding agent, and what was checked.
+findings with links to their conversations. The rest is folded away: findings without a
+conversation (not on the diff, or minor ones of a later round), what was fixed or withdrawn, a
+prompt with all open findings for a coding agent, and what was checked. When findings are
+accepted, a note above the table says so and links the receipt, which lists them.
 
 A push that only fixes things changes the summary and posts nothing. A new review appears only for
 new findings on the diff, for an approval, and for a request for changes when none is in force. When
 a version was not reviewed, because the change is too large, for example, the summary says so.
 
 After each round, older reviews are hidden as outdated, so that the newest one stands out. An older
-one stays visible while it has an unresolved conversation about a finding that is not fixed.
+one stays visible while it has an unresolved conversation about a finding that is still open.
 
 Nothing of the change is left out silently. A very long line is reviewed in pieces. When a changed file
 has content that cannot be read here, such as an archive, the summary names it, and a result without
@@ -71,6 +96,9 @@ The summary is also the reviewer's record, so do not edit it: an edited one is i
 review is full, and it writes a new text. A record has limited room. If blocking findings no longer
 fit into it, the App says so and never approves that pull request again, because one of them could
 still be open.
+
+A review keeps at most 50 findings, and those that block come first. When there are even more that
+block, the summary says so, and the merge stays blocked until a full review has fewer.
 
 ## Setup
 
@@ -92,7 +120,7 @@ Everything else is optional, and each part has its own recipe:
 With `approve: true` in the settings, the App approves a pull request or requests changes, and
 reports a check named after the target branch, such as `ai-code-review (main)`. It approves only while
 the rules of the target branch make that safe, and never a pull request of a bot or from a fork. It
-requests changes on all of them.
+requests changes on all of them. The owner can [accept](#accepting-findings) what a review has found.
 
 An approval that counts towards a ruleset needs an App that can write to the repository, so whoever
 gets hold of its key can do more than review. [The recipe](docs/recipes/approvals.md) has the rules,
@@ -285,6 +313,8 @@ act on it:
 - Release notes are fetched before Claude starts, by a script that asks only GitHub's API. They are
   data like the rest, and a bot's pull request never gets an approval.
 - The job that runs Claude cannot post, and the jobs that post cannot reach the Claude token.
+- Only the owner of a personal repository can accept findings, and GitHub is asked who that is right
+  before. The reason reaches Claude as data, like the replies to findings.
 - An answer that contains one of the job's tokens, or anything that looks like a credential, is
   discarded.
 

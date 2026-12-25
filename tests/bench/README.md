@@ -36,11 +36,11 @@ its path. Neither the paths nor the prompt name the benchmark or the case.
 ## What is the same as in a workflow, and what is not
 
 The script is the runner of the review job. It runs the commands `settings`, `start`, `bundle`,
-`check-session`, `check-answer` and `publish` of `run.py`, with the fake GitHub of the unit tests
-behind HTTP and a local git repository. The arguments for Claude Code come from the script in
-`review/action.yaml`, and its version is the one that the pinned `claude-code-action` installs. The
-verdict, and which findings block, come from the record in the published summary. A review whose
-session check fails does not count.
+`check-session`, `check-answer` and `publish` of `run.py`, and `gate` for an acceptance, with the
+fake GitHub of the unit tests behind HTTP and a local git repository. The arguments for Claude
+Code come from the script in `review/action.yaml`, and its version is the one that the pinned
+`claude-code-action` installs. The verdict, and which findings block, come from the record in the
+published summary. A review whose session check fails does not count.
 
 These things differ:
 
@@ -61,6 +61,11 @@ Each folder in `cases/` is a small repository with one pull request: `base.txtar
 branch, `change.txtar` the changed files in full, and `case.json` the text of the pull request, the
 planted bugs and the right verdicts. `follow-up` is in its second round: `first.txtar` was the first
 push, and `first.answer` is what the reviewer is made to say about it.
+
+The three `accepted-` cases are in their second round too. With `first.accept`, the owner accepts what
+the first round has found, by a comment `/review accept` with this reason, before the second push. The
+finding then has the status `accepted` under `earlier`, and must not come back. A reviewer from before
+v1.3.0 does not know the command, so these runs fail with `--repo` of such a checkout.
 
 The two `history-` cases are large pull requests of this repository, with several planted bugs each.
 `history` in `case.json` names the commits that are the target branch and the pull request, and
@@ -85,10 +90,12 @@ later.
 - **Known**: a real bug that nobody planted. It is in the list below the table, and counts for
   nothing.
 - **Extra**: other findings, for a person to judge.
-- **Earlier right**: findings of the first round that got the right status.
+- **Earlier right**: findings of the first round that got the right status. An accepted one has it
+  unless it was reported again.
 
-A turn is one request to the model. Tokens in include those read from the cache. Ten cases and three
-runs show a large difference and no small one: one bug more or less between two runs means nothing.
+A turn is one request to the model. Tokens in include those read from the cache. Thirteen cases
+and three runs show a large difference and no small one: one bug more or less between two runs
+means nothing.
 
 ## Detours
 

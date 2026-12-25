@@ -24,12 +24,14 @@
 
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 
 import pytest
 from test_git import Repo, numbered
 
-from reviewer import bundle, diff, rounds, verdict
+from reviewer import acceptance, bundle, diff, rounds, verdict
 from reviewer.command import Options
 from reviewer.diff import Git
 from reviewer.identity import Identity
@@ -183,3 +185,25 @@ def test_earlier_findings_in_the_data(tmp_path: Path) -> None:
     assert "meant so" in text
     assert "gone" not in text
     assert (tmp_path / "since/001.txt").read_text(encoding="utf-8") == "(nothing)"
+    assert set(json.loads(text)) == {"description", "open", "withdrawn"}
+
+
+def test_accepted_findings_in_the_data_and_the_prompt(tmp_path: Path) -> None:
+    now = Identity("a", "main", "b")
+    item = acceptance.Item("r1.2", "b", 2, "high", "tests", "kept", "from the receipt")
+    receipt = acceptance.Receipt(1, "owner", "It is meant so.", 1, now, "", False, (item,), "url")
+    accepted = Entry("r1.2", "b", 2, "high", "tests", "kept", "", True, accepted="url")
+    bundle.write_earlier(tmp_path, Ledger(1, now, "", (ENTRY, accepted), receipts=(receipt,)), {}, None)
+    known = json.loads((tmp_path / "earlier.json").read_text(encoding="utf-8"))
+    assert [entry["id"] for entry in known["open"]] == [ENTRY.id]
+    place = {"path": "b", "line": 2, "severity": "high", "category": "tests", "title": "kept"}
+    assert known["accepted"] == [{**place, "body": "from the receipt", "why": "It is meant so."}]
+    template = (Path(__file__).parents[2] / "prompts/review.md").read_text(encoding="utf-8")
+    parts = {bundle.INCREMENTAL_PART, bundle.EARLIER_PART}
+    without, text = (bundle.prompt(template, Path("/data"), {*parts, *more}, "", "") for more in ((), (bundle.ACCEPTED_PART,)))
+    # Without an acceptance, Claude gets what it got before there were any.
+    bare = re.sub(r"<!-- if accepted -->\n.*?<!-- end accepted -->\n", "", template, flags=re.DOTALL)
+    assert "accepted" not in bare
+    assert without == bundle.prompt(bare, Path("/data"), parts, "", "")
+    assert "The findings under `accepted` are decided." in text
+    assert "<!--" not in text

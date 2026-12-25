@@ -27,12 +27,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Protocol
 
-from reviewer.contract import REQUEST_CHANGES, Answer, Finding
+from reviewer.contract import BLOCKING, REQUEST_CHANGES, Answer
 
-BLOCKING = ("critical", "high", "medium")
-# For a new finding in code that an earlier round has already seen. Without this, a pull request
-# could go on for ever.
-LATE_BLOCKING = ("critical", "high")
 CLEAN = "approve"
 NITS = "approve with remarks"
 CHANGES = "request changes"
@@ -48,20 +44,21 @@ class Open(Protocol):
     def is_blocking(self) -> bool: ...
 
 
-def is_blocking(finding: Finding) -> bool:
-    return finding.severity in (LATE_BLOCKING if finding.is_late else BLOCKING)
+def asks(answer: Answer, still_open: Sequence[Open] = ()) -> bool:
+    """Whether only Claude's own verdict requests changes, and no finding of it or before it explains that.
+
+    A late finding that must not block explains it too, and then the request does not count.
+    """
+    severities = [finding.severity for finding in answer.findings] + [entry.severity for entry in still_open]
+    return answer.verdict == REQUEST_CHANGES and not any(severity in BLOCKING for severity in severities)
 
 
 def of(answer: Answer, still_open: Sequence[Open] = (), *, is_refused: bool = False) -> str:
     """The stricter of the findings and Claude's own verdict, which alone cannot approve anything.
 
-    is_refused: a script has found something that must change, whatever Claude thinks of it.
-
-    Its request for changes does not count when a late finding explains it that must not block.
+    is_refused: a script has found something that must change, or findings that block are missing, whatever
+    Claude thinks of it.
     """
-    severities = [(finding.severity, is_blocking(finding)) for finding in answer.findings]
-    severities += [(entry.severity, entry.is_blocking) for entry in still_open]
-    is_explained = any(severity in BLOCKING and not blocks for severity, blocks in severities)
-    if is_refused or any(blocks for _, blocks in severities) or (answer.verdict == REQUEST_CHANGES and not is_explained):
+    if is_refused or asks(answer, still_open) or any(item.is_blocking for item in (*answer.findings, *still_open)):
         return CHANGES
     return NITS if answer.findings or still_open else CLEAN

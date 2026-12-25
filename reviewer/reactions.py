@@ -48,14 +48,15 @@ def start(api: Api, pr: int) -> None:
         print(f"::warning::No reaction: {error}")
 
 
-def finish(api: Api, pr: int, app: str, result: str) -> None:
-    """Shows the result, or one of KEEP and NOTHING."""
+def finish(api: Api, pr: int, app: str, result: str, *, has_worked: bool = True) -> None:
+    """Shows the result, or one of KEEP and NOTHING. Without has_worked, the eyes are those of another run."""
     try:
         own = _own(api, pr, app)
         if result == KEEP:
             old, result = [WORKING], NOTHING
         else:
             old = list(own)
+        old = [name for name in old if has_worked or name != WORKING]
         for content in [name for name in old if name in own and name != result]:
             api.delete(f"issues/{pr}/reactions/{own[content]}")
         if result and result not in own:

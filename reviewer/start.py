@@ -48,13 +48,17 @@ REVIEWED = notes.REVIEWED
 
 @dataclass(frozen=True)
 class Request:
-    """What the gate authorised."""
+    """What the gate authorised. The last four are for an acceptance, see gate.Accepting."""
 
     trigger: str
     action: str
     pr: int
     command: int
     target: str
+    by: str = ""
+    account: int = 0
+    reason: str = ""
+    digest: str = ""
 
 
 @dataclass(frozen=True)

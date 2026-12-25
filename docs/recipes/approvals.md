@@ -53,6 +53,48 @@ Keep the review from code owners switched on, with a `CODEOWNERS` file that cove
 person still has to approve everybody else's pull requests, bots included. Without it, the App's
 approval, or with a read-only App its check alone, is enough to merge them too.
 
+## Accepting findings
+
+Sometimes a finding is right, and you want to merge all the same. Instead of a bypass, comment on
+the pull request:
+
+```text
+/review accept The cache is small, and this tool runs for a few seconds.
+```
+
+Everything that is open in the last review is accepted then, its request for changes included. The
+App writes a receipt with the reason and the findings, takes its request for changes back, turns
+the check green and approves. On a pull request of a bot or from a fork it does not approve. It
+never says "LGTM": the summary, the approval and the check say that findings were accepted, and the
+receipt lists them.
+
+- **Who:** only the owner of a repository of a personal account. The owner controls the rulesets
+  there anyway, so the command gives no new power. In an organization, a ruleset can bind its
+  admins too, and this would be a way around it. Everybody else with write access gets a reply
+  that says so.
+- **What:** the review that the summary showed when you wrote the command. If something is
+  different by then, such as a new commit, another finding or a deleted receipt, nothing is
+  accepted, and the App asks you to look again. The same goes for a summary that has no room for
+  every open finding.
+- **How long:** for this pull request. A new push gets its review as usual, and what is accepted
+  stays accepted. Claude reports the problem again only when later code makes it worse or a
+  different one, and that is a new finding.
+- **What stays blocked:** a wrong pin of an action, a mistake in the settings, and a record in
+  which findings are missing. All conditions of an approval stay as they are.
+- **Taking it back:** delete the receipt and comment `/review`. The findings are open again with
+  that run, and until then the approval and the green check stay. Conversations that were resolved
+  stay so. Editing the receipt has the same effect. Your own comment no longer matters once there
+  is a receipt. Starting its run again never accepts anything: comment again.
+- **A review that is running** goes on. Its new findings block, and need an acceptance of their
+  own.
+
+**An agent that comments with your login cannot be told apart from you.** If agents work in the
+repository, add a line to its `AGENTS.md`:
+
+```markdown
+- Never comment `/review accept`. Propose it with the reason, and leave it to the owner.
+```
+
 ## What to expect
 
 - The check is green only after a finished review without blocking findings, and after the approval

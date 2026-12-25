@@ -209,8 +209,8 @@ def run_gate() -> int:
         # No other job of this run would look at it.
         number = event["pull_request"]["number"]
         unshared = number if checks.is_held_up(api, who.repo, who.app, number, known.basis) else 0
-    request = {name: getattr(decision, name) for name in ("trigger", "action", "pr", "command", "target")}
-    _output(run=decision.run, group=decision.group, fork=bool(decision.target), pr=decision.pr, request=request)
+    _output(run=decision.run, group=decision.group, fork=bool(decision.target), pr=decision.pr, request=decision.request)
+    _output(accept=decision.accepting is not None)
     # claude-code-action has a check of its own, and the App may start only what it queued itself.
     _output(allowed_bots=",".join([*known.allowed_bots, *([who.app] if decision.is_own else [])]))
     _output(unshared=unshared or "", may_review=bool(unshared) and gate.may_start(api, who, event["sender"]))
@@ -322,7 +322,7 @@ def _is_exempt(git: Git, plan: Plan, current: Ledger | None, unmerged: Sequence[
     whole = (reviewed.merge_base, reviewed.head)
     if plan.is_asked or known.problems or unmerged or not exclusions.are_all_approvable(git, whole, known.approvable):
         return False
-    if current and (current.open or current.is_short or current.is_blind or current.result == verdict.CHANGES):
+    if current and (current.open or current.is_incomplete or current.is_blind or current.result == verdict.CHANGES):
         return False
     # What the target branch gained can break the change. Without approvals, that is never looked at.
     checked = current.checked if current and _basis() else None
@@ -586,7 +586,7 @@ def run_bundle() -> int:
         parts |= {bundle.DEPENDS_PART} if repos.unmerged else set()
         if current:
             _write_earlier(data, current, threads.of(api, repo, pr, app), _news(git, plan, since, excluded))
-            parts.add(bundle.EARLIER_PART)
+            parts |= {bundle.EARLIER_PART, *([bundle.ACCEPTED_PART] if any(entry.accepted for entry in current.standing) else [])}
         if gained:
             bundle.write_base(data, diff.read(git, *gained, compared.usual))
             parts.add(bundle.BASE_PART)
@@ -698,6 +698,10 @@ def _is_read(context: publish.Context, look: settings.Reader) -> bool:
 def run_publish() -> int:
     look = settings.Reader(_api())
     context = _context(_request(), look)
+    if context.request.trigger == gate.ACCEPT:
+        publish.accept(context, is_repeated=os.environ["GITHUB_RUN_ATTEMPT"] != "1")
+        _output(threads=publish.finished_threads(context))
+        return 0 if _is_read(context, look) else 1
     plan, meta, answer = _optional("PLAN"), _optional("META"), _optional("ANSWER")
     resets = os.environ["LIMIT_RESETS"]
     job = publish.Job(

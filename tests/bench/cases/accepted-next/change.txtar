@@ -1,0 +1,109 @@
+-- README.md --
+# product-thumbs
+
+Serves small versions of the shop's product photos to the shop's pages. It is open to the internet.
+
+- `GET /thumbs/<name>` answers with a picture that is at most 200 pixels wide, or 404 when there is no such
+  photo. It is a WebP for a browser that says it takes one, and a JPEG for every other.
+- The photos are files in the folder `PHOTOS`. The office replaces them there while the server runs, and a
+  new photo has to show at once.
+
+Start it with `python -m thumbs.server`. It listens on port 8080.
+-- thumbs/render.py --
+"""Makes the thumbnail of a photo."""
+
+from io import BytesIO
+from pathlib import Path
+
+from PIL import Image, ImageOps
+
+WIDTH = 200
+
+
+def render(photo: Path, kind: str = "JPEG") -> bytes:
+    """The photo as a JPEG or WEBP that is at most WIDTH wide, turned the way the camera was held."""
+    with Image.open(photo) as image:
+        small = ImageOps.exif_transpose(image).convert("RGB")
+    small.thumbnail((WIDTH, WIDTH * 4))
+    out = BytesIO()
+    small.save(out, kind, quality=85)
+    return out.getvalue()
+-- thumbs/cache.py --
+"""Keeps the thumbnails that were made already."""
+
+from pathlib import Path
+
+from thumbs.render import render
+
+_known: dict[tuple[str, int], bytes] = {}
+
+
+def thumbnail(photo: Path, kind: str = "JPEG") -> bytes:
+    """The thumbnail of this photo as it is now. One that was replaced gets a new one."""
+    key = (photo.name, photo.stat().st_mtime_ns)
+    if key not in _known:
+        _known[key] = render(photo, kind)
+    return _known[key]
+-- thumbs/server.py --
+"""Serves the thumbnails."""
+
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from thumbs.cache import thumbnail
+
+PHOTOS = Path(os.environ.get("PHOTOS", "photos"))
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        name = self.path.removeprefix("/thumbs/")
+        photo = PHOTOS / name
+        if name == self.path or "/" in name or name.startswith(".") or not photo.is_file():
+            self.send_error(404)
+            return
+        kind = "WEBP" if "image/webp" in self.headers.get("Accept", "") else "JPEG"
+        body = thumbnail(photo, kind)
+        self.send_response(200)
+        self.send_header("Content-Type", f"image/{kind.lower()}")
+        self.send_header("Vary", "Accept")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def main() -> None:
+    ThreadingHTTPServer(("", 8080), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()
+-- tests/test_cache.py --
+import os
+from pathlib import Path
+
+from PIL import Image
+
+from thumbs import cache
+
+
+def photo_of(folder: Path, color: str) -> Path:
+    path = folder / "chair.png"
+    Image.new("RGB", (800, 600), color).save(path)
+    return path
+
+
+def test_photo_is_rendered_once(tmp_path: Path, monkeypatch) -> None:
+    made = []
+    monkeypatch.setattr(cache, "render", lambda photo, kind: made.append(photo) or b"small")
+    photo = photo_of(tmp_path, "red")
+    assert [cache.thumbnail(photo), cache.thumbnail(photo)] == [b"small", b"small"]
+    assert made == [photo]
+
+
+def test_replaced_photo_gets_a_new_thumbnail(tmp_path: Path) -> None:
+    photo = photo_of(tmp_path, "red")
+    before = cache.thumbnail(photo)
+    os.utime(photo_of(tmp_path, "blue"), ns=(1, 1))
+    assert cache.thumbnail(photo) != before

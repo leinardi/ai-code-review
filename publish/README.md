@@ -18,6 +18,9 @@ whether another run already posted this result and whether the pull request has 
   changed meanwhile.
 - It reads the settings itself, before it starts and around everything it approves. Those of the review
   can be older.
+- For a `/review accept` it writes the receipt of what the owner accepts, or says why nothing is
+  accepted. Summary, approval, check and threads follow from the receipt. See
+  [Acceptances](../docs/internal/wiring.md#acceptances).
 - After a failed or timed-out review the summary says "Not reviewed", and the run fails.
 - After a cancellation nothing new is posted, and a `/review` stays open for the next run.
 

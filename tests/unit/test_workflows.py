@@ -62,6 +62,14 @@ def test_the_whole_secrets_context_is_never_used() -> None:
         assert not re.search(r"secrets\s*\)|secrets\s*\[|secrets:\s*inherit", path.read_text(encoding="utf-8"))
 
 
+def test_an_acceptance_is_published_without_a_review() -> None:
+    found = {name: re.findall(r"^    if: (.*)$", text, flags=re.MULTILINE) for name, text in jobs("review.yaml").items()}
+    assert found["review"] == ["needs.gate.outputs.run == 'true'"]
+    assert found["publish"] == ["always() && (needs.gate.outputs.run == 'true' || needs.gate.outputs.accept == 'true')"]
+    assert "accept: ${{ steps.gate.outputs.accept }}" in jobs("review.yaml")["gate"]
+    assert "value: ${{ steps.gate.outputs.accept }}" in (ROOT / "gate/action.yaml").read_text(encoding="utf-8")
+
+
 def test_review_can_write_nothing() -> None:
     assert ": write" not in jobs("review.yaml")["review"]
     assert "secrets." not in jobs("resolve.yaml")["resolve"]

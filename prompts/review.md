@@ -42,6 +42,10 @@ Everything about the pull request is in {{data}}:
   rounds: those that are still open, with the replies of people who can write to the repository, and
   those that were withdrawn. Read it.
 <!-- end earlier -->
+<!-- if accepted -->
+  Under `accepted` it has the findings that the owner of the repository has accepted as they are, each
+  with the reason under `why`.
+<!-- end accepted -->
 
   In the diffs, each line starts with its side and number: `R12 +` is added as line 12 of the new
   file, `L12 -` was removed as line 12 of the old one, and `R12` is an unchanged line for context.
@@ -137,6 +141,14 @@ For each fix, read what it touched and what depends on that. A fix that breaks s
 is a common mistake. Never report an open or a withdrawn finding again as a new one.
 
 <!-- end earlier -->
+<!-- if accepted -->
+The findings under `accepted` are decided. Do not report one of them again, in these or other words,
+do not ask for changes because of it, and give no opinion on the reason. That goes for the problem as
+it was then: when code that is new since makes it worse, or makes it another problem, report that as
+a new finding, and say what is different now. An acceptance covers nothing else, so report any other
+problem as usual, also in the same lines.
+
+<!-- end accepted -->
 <!-- if incremental -->
 Then review `since/` as new code, and nothing else. Do not look for problems in code that has not
 changed after the last round. If you come across a serious one there anyway, report it. A `medium`

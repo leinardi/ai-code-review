@@ -121,6 +121,9 @@ model, effort. Only people with write access can use it:
 /review [full|incremental] [strong|weak] [low|medium|high]
 ```
 
+The owner of a personal repository can also accept what the last review has found, with
+`/review accept <reason>`. See decision 11.
+
 ### What a review looks like
 
 Up to v0.7.0 every push got a review with a text of its own, next to a comment with the findings. A
@@ -287,6 +290,14 @@ Checked on 2026-12-23 against the official documentation and the action's source
     GitHub [blocks this trigger][prt-block] in public repositories by default since 2 December 2026,
     so each public repository needs an Actions policy that allows it for the reviewer's workflow file
     alone. Private repositories need nothing.
+11. **Accepting findings.** An owner who disagreed with a finding could only argue in its thread
+    and pay for another review, or merge with a bypass, and neither records the decision. The
+    command `/review accept <reason>` does, without Claude. It accepts everything that is open in
+    the review the owner has read, for this pull request. The first idea was to let every admin do
+    it. But a ruleset of an organization can leave its admins out, and one of them could then
+    approve their own pull request through the App. In a personal account the owner is the only
+    admin and controls the rulesets, so there the command gives no new power. An agent with the
+    owner's login cannot be told apart from the owner, and the documentation says so.
 
 ## Test results
 
