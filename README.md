@@ -119,6 +119,9 @@ What to expect:
   only a person who may bypass the rules can merge, unless [the settings](#files-that-are-not-reviewed)
   want no review of them. A bot's update in a lock file alone is reviewed
   by its release notes, so it does not end like that.
+- It is yellow while there is no result: during the last steps of a review, and when an earlier result
+  does not count any more. That blocks a merge like red does. If no review is running, comment
+  `/review`.
 - It can be green without an approval, when the App may not give one. It then still says that the
   commit was reviewed, but without the up-to-date rule that commit may lack the newest code of the
   target branch. Never require the check without that rule.

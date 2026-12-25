@@ -162,7 +162,7 @@ def test_label_that_is_gone_is_no_reason_any_more(runs: Runs) -> None:
     late = plan(runs)
     runs.push(A)
     finish(runs, late)
-    assert (runs.check, runs.github.checks[0]["output"]["title"]) == (checks.RED, "Not reviewed yet")
+    assert (runs.check, runs.github.checks[0]["output"]["title"]) == (checks.PENDING, "Not reviewed yet")
 
 
 def test_earlier_approval_does_not_count_when_it_is_gone(runs: Runs) -> None:
@@ -275,8 +275,8 @@ def test_reconcile_queues_no_unwanted_review(runs: Runs, why: str) -> None:
     look = settings.Reader(runs.github)
     publish.reconcile(publish.Context(runs.github, REPO, APP, runs.request(0), look(), look), may_review=True)
     assert any(note["body"].startswith("/review") for note in runs.github.comments) == (why == "nothing")
-    assert runs.check == checks.RED
-    texts = {"label": "it has the label", "pause": "pause after 1 round. Comment `/review` for one more.", "nothing": "See #7"}
+    assert runs.check == (checks.PENDING if why == "nothing" else checks.RED)
+    texts = {"label": "it has the label", "pause": "pause after 1 round. Comment `/review` for one more.", "nothing": "There is no finished review"}
     assert texts[why] in runs.github.checks[-1]["output"]["summary"]
 
 
@@ -341,12 +341,12 @@ def test_late_paused_run_says_nothing(runs: Runs, is_pushed: bool) -> None:
     assert (runs.states, runs.check, "Paused" in runs.github.summary) == (["APPROVED"], checks.GREEN, False)
 
 
-def test_late_pause_with_a_lost_approval_is_red(runs: Runs) -> None:
+def test_late_pause_with_a_lost_approval_is_not_green(runs: Runs) -> None:
     runs.publish(CLEAN)
     runs.github.reviews[0]["state"] = "DISMISSED"
     runs.github.checks.clear()
     finish(runs, start.Plan(start.RUN, "", Identity(A, "main", "m" * 40)), PAUSE)
-    assert runs.check == checks.RED
+    assert runs.check == checks.PENDING
 
 
 def test_paused_version_with_findings_stays_red(runs: Runs) -> None:

@@ -120,31 +120,32 @@ def publish(context: Context, job: Job) -> bool:
     if job.result == "cancelled":
         # GitHub gives no reason for a cancellation. A command stays open for the next run.
         if is_repaired:
-            _set_check(context, is_unreviewed=True)
+            _set_check(context, is_unreviewed=True, is_waiting=True)
         return True
     is_done, reaction = _post(context, job, found)
     reactions.finish(context.api, context.pr, context.app, reaction)
     is_skipped = job.result == "success" and job.plan is not None and job.plan.status == start_job.SKIPPED
     # A pause that is not in the summary, because another run had more to say.
     is_skipped = is_skipped or (job.result == "success" and job.meta is not None and job.meta.status == bundle.PAUSED and reaction == reactions.KEEP)
-    _set_check(context, is_unreviewed=is_skipped or reaction == reactions.NOTHING, is_skipped=is_skipped)
+    _set_check(context, is_unreviewed=is_skipped or reaction == reactions.NOTHING, is_waiting=is_skipped)
     return is_done
 
 
-def _set_check(context: Context, *, is_unreviewed: bool, is_skipped: bool = False, is_paused: bool = False) -> bool:
+def _set_check(context: Context, *, is_unreviewed: bool, is_waiting: bool = False, is_paused: bool = False) -> bool:
     """Whether the check says all there is to say. is_unreviewed: without a round to go by, it is red.
-    is_skipped and is_paused: nothing else says why, and the reason to skip can be gone by now.
+    is_waiting: no review has failed, so it is red only for a reason to skip, which can be gone by now, or
+    with is_paused.
     """
     if not (context.is_guarding and context.has_checks):
         return True
     is_settled = checks.settle(context.api, context.repo, context.app, context.pr, context.look)
     if is_unreviewed and not is_settled:
-        reason = context.policy.skip.reason(context.api.get(f"pulls/{context.pr}")) if is_skipped else ""
-        why = checks.WAITING[1:] if is_skipped else None
+        reason = context.policy.skip.reason(context.api.get(f"pulls/{context.pr}")) if is_waiting else ""
+        why = checks.WAITING if is_waiting else None
         if reason:
-            why = ("Skipped", f"No review, because {reason}. Comment `/review` to get one.")
+            why = (checks.RED, "Skipped", f"No review, because {reason}. Comment `/review` to get one.")
         elif is_paused:
-            why = ("Paused", render.paused(context.policy.pause_after))
+            why = (checks.RED, "Paused", render.paused(context.policy.pause_after))
         checks.unreviewed(context.api, context.app, context.pr, why)
     return is_settled
 
@@ -158,7 +159,7 @@ def reconcile(context: Context, *, may_review: bool) -> None:
     pull, current = context.api.get(f"pulls/{context.pr}"), ledger.read(found)
     is_skipped = bool(context.policy.skip.reason(pull))
     is_paused = current is not None and 0 < context.policy.pause_after <= current.round
-    if _set_check(context, is_unreviewed=True, is_skipped=is_skipped, is_paused=is_paused) or records.pending(found):
+    if _set_check(context, is_unreviewed=True, is_waiting=True, is_paused=is_paused) or records.pending(found):
         return
     if pull["draft"] or is_skipped or is_paused:
         return

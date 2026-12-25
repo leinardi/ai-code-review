@@ -153,7 +153,9 @@ class Runs:
     def check(self) -> str:
         head = self.github.pulls[7]["head"]["sha"]
         name = approval.check_name(self.github.pulls[7]["base"]["ref"])
-        return next((run["conclusion"] for run in self.github.checks if run["head_sha"] == head and run["name"] == name), "")
+        return next(
+            (run["conclusion"] or run["status"] for run in reversed(self.github.checks) if run["head_sha"] == head and run["name"] == name), ""
+        )
 
     def edit_summary(self, text: str | None = None) -> None:
         note = next(note for note in self.github.comments if '"kind": "ledger"' in note["body"])
@@ -221,7 +223,7 @@ def test_run_that_ends_after_the_review_is_finished_without_its_answer(runs: Run
 def test_cancelled_run_finishes_the_round_and_leaves_a_command_open(runs: Runs) -> None:
     runs.publish_until(is_review, CLEAN)
     command = runs.ask(50)
-    assert runs.check == checks.RED
+    assert runs.check == checks.PENDING
     assert runs.publish(None, command=command, result="cancelled") == 0
     assert (runs.record.is_pending, runs.check) == (False, checks.GREEN)
     assert records.of(runs.notes)[0].is_open
@@ -249,7 +251,7 @@ def test_recovery_looks_at_the_approval_again(runs: Runs, how: str, change: str)
     else:
         runs.publish(None, result="cancelled" if how == "cancelled" else "failure")
     assert runs.states == ["DISMISSED"]
-    assert runs.check == checks.RED
+    assert runs.check == (checks.RED if how == "skipped" else checks.PENDING)
     assert (runs.record.is_pending, runs.record.reviewed.head) == (False, A)
 
 
@@ -264,7 +266,7 @@ def test_approval_that_cannot_be_dismissed_keeps_the_round_pending(runs: Runs, m
     for _ in range(2):
         with pytest.raises(Ended):
             runs.publish(None, result="cancelled")
-        assert (runs.record.is_pending, runs.check) == (True, checks.RED)
+        assert (runs.record.is_pending, runs.check) == (True, checks.PENDING)
 
 
 def test_approval_of_unchanged_code_is_looked_at_again(runs: Runs) -> None:
@@ -278,7 +280,7 @@ def test_approval_of_unchanged_code_is_looked_at_again(runs: Runs) -> None:
     assert runs.states == ["DISMISSED", "APPROVED"]
     runs.github.merge_bases[("main", B)] = "n" * 40
     runs.reconcile()
-    assert (runs.states, runs.check) == (["DISMISSED", "DISMISSED"], checks.RED)
+    assert (runs.states, runs.check) == (["DISMISSED", "DISMISSED"], checks.PENDING)
 
 
 # When a review is posted.
