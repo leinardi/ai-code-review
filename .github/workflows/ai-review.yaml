@@ -30,7 +30,7 @@ jobs:
       app-private-key: ${{ secrets.REVIEW_APP_PRIVATE_KEY }}
       claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
-  # Resolves the threads whose finding was fixed. Holds no secret and runs no model.
+  # Resolves the threads whose finding was fixed, withdrawn or accepted. Holds no secret and runs no model.
   resolve:
     needs: review
     if: needs.review.outputs.resolve-threads != '[]' && needs.review.outputs.resolve-threads != ''
