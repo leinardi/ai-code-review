@@ -407,7 +407,7 @@ def _approve_again(context: Context, current: Ledger, found: list[Note]) -> None
 
 
 def _remark(context: Context, pull: dict[str, Any], basis: str, *, is_sound: bool = True) -> str:
-    """Why a review of this pull request is no formal verdict, or nothing. basis is that of the review, and
+    """Why a review of this pull request cannot approve it, or nothing. basis is that of the review, and
     is_sound is false when its settings had mistakes.
     """
     now = context.look() if context.is_guarding else context.policy
@@ -459,12 +459,15 @@ def _reviewed(context: Context, result: Result, found: list[Note]) -> str:
     if identity.of(context.api, pull) != reviewed:
         return _outdated(context, result, now, found)
     known = summary.kept(now)
-    if remark and known.is_blind:
+    event = COMMENT if remark else APPROVE
+    if known.result == verdict.CHANGES and not render.is_undecided(remark):
+        # Also where nothing may be approved: this can only stop a merge.
+        event = REQUEST_CHANGES
+    if remark and (known.is_blind or event == REQUEST_CHANGES):
         approval.dismiss_approvals(context.api, context.pr, context.app)
     elif remark:
         # A comment replaces no verdict, so an older one would go on counting.
         approval.dismiss_all(context.api, context.pr, context.app)
-    event = COMMENT if remark else (REQUEST_CHANGES if known.result == verdict.CHANGES else APPROVE)
     if _is_worth_a_review(context, event, known, found, has_comments=bool(render.comments(answer, result.meta))):
         body, is_whole = summary.started(now, current, _links(context))
         place = summary.put(context.api, context.pr, summary.place(context.api, context.app, context.pr, found), body)

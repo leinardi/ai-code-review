@@ -142,12 +142,27 @@ def test_no_approval_without_the_rules_that_make_it_safe(found: list[dict[str, A
 
 
 @pytest.mark.parametrize(("item", "reason"), [(pull(user=DEPENDABOT), "of a bot"), (pull(repo=FORK), "from a fork")])
-def test_bots_and_forks_get_no_verdict(item: dict[str, Any], reason: str) -> None:
+def test_bots_and_forks_get_a_request_for_changes_but_no_approval(item: dict[str, Any], reason: str) -> None:
     fake = github(item)
-    plan = Plan(start.RUN, "", Identity(A, "main", "m" * 40))
-    end(fake, plan, WRONG)
-    assert (states(fake), check(fake)) == (["COMMENTED"], checks.RED)
-    assert reason in fake.summary
+    end(fake, Plan(start.RUN, "", Identity(A, "main", "m" * 40)), WRONG)
+    assert (states(fake), check(fake)) == (["CHANGES_REQUESTED"], checks.RED)
+    assert "This is no" not in fake.summary
+    # Fixed: the request is taken back, and nothing takes its place.
+    fake.pulls[7]["head"]["sha"] = B
+    fixed = replace(CLEAN, earlier=(Account("r1.1", "fixed", "Gone."),))
+    end(fake, Plan(start.RUN, "", Identity(B, "main", "m" * 40)), fixed, replace(META, since=A))
+    assert (states(fake), check(fake, B)) == (["DISMISSED"], checks.GREEN)
+    assert f"This is no approval: a pull request {reason} is never approved." in fake.summary
+
+
+def test_request_for_changes_needs_no_rules_but_the_setting() -> None:
+    fake = github()
+    fake.rules = {"main": []}
+    review(fake, WRONG)
+    assert states(fake) == ["CHANGES_REQUESTED"]
+    off = github()
+    publish.publish(replace(context(off), policy=Settings()), publish.Job("success", begin(off), META, WRONG, ""))
+    assert states(off) == ["COMMENTED"]
 
 
 def test_switched_off_there_is_neither_verdict_nor_check() -> None:

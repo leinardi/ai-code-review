@@ -50,9 +50,9 @@ def check_name(base: str) -> str:
 def reason_against(api: Api, app_id: int, pull: dict[str, Any]) -> str:
     """Why the App must not approve this pull request, or nothing."""
     if pull["user"]["type"] == "Bot":
-        return "a pull request of a bot never gets a formal verdict"
+        return "a pull request of a bot is never approved"
     if identity.is_fork(pull):
-        return "a pull request from a fork never gets a formal verdict"
+        return "a pull request from a fork is never approved"
     try:
         missing = _missing_rules(api, app_id, pull["base"]["ref"])
     except GitHubError as error:

@@ -166,8 +166,9 @@ or a run that repairs an older one can draw it again without Claude's answer.
   none is in force, and for a round that overflows or loses blockers. Otherwise only the summary
   changes. Its text is one line, such as "LGTM ✅" or "2 new findings" with a link to the summary:
   without one, GitHub shows an empty row to whoever is signed in.
-- **Old verdicts** do not wait for a review: when a round can give no formal verdict, the App's older
-  ones are dismissed before the summary is written. With lost blockers, a request for changes stays.
+- **Old verdicts** do not wait for a review: when a round can give no approval, the App's older
+  verdicts are dismissed before the summary is written. A request for changes stays when this round
+  asks for changes too, or has lost blockers.
 - **Which comment it is:** the App's own one that nobody edited. Otherwise the ID in the newest
   trusted review, if that comment is still there and is the App's; its content is not trusted.
   Otherwise a new one. A marker in an edited comment counts for nothing: a person could copy it into
@@ -232,8 +233,11 @@ All of this is only there with `approve` on. While it is `blocked`, only what ta
 left, see [Settings](#settings).
 
 - **When** (`approval.py`): the rules of the target branch are read each time. Without the three
-  that [the recipe](../recipes/approvals.md) names, there is no formal verdict, and the summary says
-  which one is missing. The App's older verdicts are dismissed then.
+  that [the recipe](../recipes/approvals.md) names, there is no approval, and the summary says which
+  one is missing. The App's older approvals are dismissed then. The same goes for bots and forks.
+- **Requests for changes** need no rules, because they can only stop a merge. The next round without
+  blocking findings approves or, where it may not, dismisses the request. There is none while the
+  settings are unusable or have changed since the review started: then only the check blocks.
 - **The check** (`checks.py`) is `ai-code-review (<branch>)` on the head commit. It says that this
   commit, merged into this branch, was reviewed without blocking findings. A new commit starts
   without it, and with the up-to-date rule the reviewed commit contains the target branch's newest
