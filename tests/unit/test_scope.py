@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -200,6 +201,9 @@ def test_accepted_findings_in_the_data_and_the_prompt(tmp_path: Path) -> None:
     template = (Path(__file__).parents[2] / "prompts/review.md").read_text(encoding="utf-8")
     parts = {bundle.INCREMENTAL_PART, bundle.EARLIER_PART}
     without, text = (bundle.prompt(template, Path("/data"), {*parts, *more}, "", "") for more in ((), (bundle.ACCEPTED_PART,)))
-    assert "accepted" not in without
+    # Without an acceptance, Claude gets what it got before there were any.
+    bare = re.sub(r"<!-- if accepted -->\n.*?<!-- end accepted -->\n", "", template, flags=re.DOTALL)
+    assert "accepted" not in bare
+    assert without == bundle.prompt(bare, Path("/data"), parts, "", "")
     assert "The findings under `accepted` are decided." in text
     assert "<!--" not in text

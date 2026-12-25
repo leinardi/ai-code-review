@@ -36,11 +36,11 @@ its path. Neither the paths nor the prompt name the benchmark or the case.
 ## What is the same as in a workflow, and what is not
 
 The script is the runner of the review job. It runs the commands `settings`, `start`, `bundle`,
-`check-session`, `check-answer` and `publish` of `run.py`, with the fake GitHub of the unit tests
-behind HTTP and a local git repository. The arguments for Claude Code come from the script in
-`review/action.yaml`, and its version is the one that the pinned `claude-code-action` installs. The
-verdict, and which findings block, come from the record in the published summary. A review whose
-session check fails does not count.
+`check-session`, `check-answer` and `publish` of `run.py`, and `gate` for an acceptance, with the
+fake GitHub of the unit tests behind HTTP and a local git repository. The arguments for Claude
+Code come from the script in `review/action.yaml`, and its version is the one that the pinned
+`claude-code-action` installs. The verdict, and which findings block, come from the record in the
+published summary. A review whose session check fails does not count.
 
 These things differ:
 
@@ -90,10 +90,12 @@ later.
 - **Known**: a real bug that nobody planted. It is in the list below the table, and counts for
   nothing.
 - **Extra**: other findings, for a person to judge.
-- **Earlier right**: findings of the first round that got the right status.
+- **Earlier right**: findings of the first round that got the right status. An accepted one has it
+  unless it was reported again.
 
-A turn is one request to the model. Tokens in include those read from the cache. Ten cases and three
-runs show a large difference and no small one: one bug more or less between two runs means nothing.
+A turn is one request to the model. Tokens in include those read from the cache. Thirteen cases
+and three runs show a large difference and no small one: one bug more or less between two runs
+means nothing.
 
 ## Detours
 

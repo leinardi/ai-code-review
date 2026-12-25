@@ -166,6 +166,7 @@ def test_accepted_finding_is_not_to_come_back() -> None:
     assert score(example(earlier=(kept,)), verdict="approve with remarks")["wrong_status"] == []
     found = score(example(earlier=(kept,)), finding("c.py", 2, "The status is ignored"))
     assert (found["repeated"][0]["of"], found["false_blockers"], found["is_verdict_right"]) == (["r1.1"], [], False)
+    assert found["wrong_status"] == ["r1.1"]
 
 
 # A run, with a program in place of Claude Code

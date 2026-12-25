@@ -65,7 +65,8 @@ def score(case: Case, findings: Sequence[dict[str, Any]], accounts: dict[str, st
         else:
             result["false_blockers" if finding["blocks"] else "extra"].append(shown)
     maybe = {name for item in result["unsure"] for name in item["maybe"]}
-    earlier = {truth.id: {"expected": truth.status, "got": accounts.get(truth.id, _default(truth))} for truth in case.earlier}
+    reported = {name for item in result["repeated"] for name in item["of"]}
+    earlier = {truth.id: {"expected": truth.status, "got": accounts.get(truth.id, _default(truth, reported))} for truth in case.earlier}
     return {
         "bugs": len(case.bugs),
         "found": sorted(found),
@@ -80,9 +81,10 @@ def score(case: Case, findings: Sequence[dict[str, Any]], accounts: dict[str, st
     }
 
 
-def _default(truth: Truth) -> str:
-    """Without an account, a finding is as it was. Nobody asks for one of an accepted finding."""
-    return "accepted" if truth.status == "accepted" else "open"
+def _default(truth: Truth, reported: set[str]) -> str:
+    """Without an account, a finding is as it was. Nobody asks for one of an accepted finding: it stays so,
+    unless it was reported again."""
+    return "accepted" if truth.status == "accepted" and truth.id not in reported else "open"
 
 
 def _is_near(finding: dict[str, Any], truth: Truth) -> bool:
