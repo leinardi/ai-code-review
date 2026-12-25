@@ -45,7 +45,7 @@ WRONG_SETTINGS = f"This pull request brings mistakes into `{FILE}`. They have to
 UNUSED_SETTINGS = f"Mistakes in `{FILE}` on the default branch. What is wrong there was not used:"
 LGTM = "LGTM ✅"
 # In place of Claude's, for files that need no review.
-EXEMPT = Answer("The settings of this repository want no review of any file in it.", APPROVE, ())
+EXEMPT = Answer("This pull request changes only files that the settings of this repository exempt from review.", APPROVE, ())
 # When a script knows that Claude could not see all of it.
 PARTLY_CLEAN = "No findings in what could be reviewed"
 UNSEEN = "This review does not cover the content of these changed files:"
