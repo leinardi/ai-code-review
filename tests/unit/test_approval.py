@@ -165,6 +165,24 @@ def test_request_for_changes_needs_no_rules_but_the_setting() -> None:
     assert states(off) == ["COMMENTED"]
 
 
+def test_pull_request_of_the_app_itself_gets_a_comment() -> None:
+    fake = github(pull(user={"login": f"{APP}[bot]", "type": "Bot"}))
+    end(fake, Plan(start.RUN, "", Identity(A, "main", "m" * 40)), WRONG)
+    assert (states(fake), check(fake)) == (["COMMENTED"], checks.RED)
+
+
+def test_approval_replaced_by_a_request_says_so() -> None:
+    fake = github()
+    review(fake)
+    fake.rules = {"main": []}
+    publish.publish(
+        replace(context(fake), request=Request("command", "", 7, 60, "")),
+        publish.Job("success", Plan(start.RUN, "", Identity(A, "main", "m" * 40), 60), META, WRONG, ""),
+    )
+    assert states(fake) == ["DISMISSED", "CHANGES_REQUESTED"]
+    assert fake.reviews[0]["reason"] == approval.REPLACED
+
+
 def test_switched_off_there_is_neither_verdict_nor_check() -> None:
     fake = github()
     off = replace(context(fake), policy=Settings())

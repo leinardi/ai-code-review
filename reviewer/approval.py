@@ -39,6 +39,7 @@ APPROVED = "APPROVED"
 CHANGES_REQUESTED = "CHANGES_REQUESTED"
 DISMISSED = "DISMISSED"
 MAY_BE_LOST = "Findings that block the merge may be lost, so a person has to decide."
+REPLACED = "A newer review has replaced this one."
 OTHER_SETTINGS = "The settings changed while it was being approved."
 
 
@@ -115,7 +116,7 @@ def dismiss(api: Api, pr: int, app: str, review: int, reason: str) -> None:
 def dismiss_all(api: Api, pr: int, app: str) -> None:
     """After a review that is only a comment. That replaces no verdict, so an older one would go on counting."""
     for review in _in_force(api, pr, app):
-        dismiss(api, pr, app, review, "A newer review has replaced this one.")
+        dismiss(api, pr, app, review, REPLACED)
 
 
 def is_requesting(api: Api, pr: int, app: str) -> bool:

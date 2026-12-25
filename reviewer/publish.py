@@ -460,11 +460,14 @@ def _reviewed(context: Context, result: Result, found: list[Note]) -> str:
         return _outdated(context, result, now, found)
     known = summary.kept(now)
     event = COMMENT if remark else APPROVE
-    if known.result == verdict.CHANGES and not render.is_undecided(remark):
+    # GitHub refuses a request for changes from the author.
+    is_own = pull["user"]["login"] == f"{context.app}[bot]"
+    if known.result == verdict.CHANGES and not is_own and not render.is_undecided(remark):
         # Also where nothing may be approved: this can only stop a merge.
         event = REQUEST_CHANGES
     if remark and (known.is_blind or event == REQUEST_CHANGES):
-        approval.dismiss_approvals(context.api, context.pr, context.app)
+        reason = approval.MAY_BE_LOST if known.is_blind else approval.REPLACED
+        approval.dismiss_approvals(context.api, context.pr, context.app, reason)
     elif remark:
         # A comment replaces no verdict, so an older one would go on counting.
         approval.dismiss_all(context.api, context.pr, context.app)

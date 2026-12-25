@@ -12,9 +12,10 @@ whether another run already posted this result and whether the pull request has 
 - A review is posted only when there is something to tell: new findings on the diff, an approval, or
   a request for changes when none is in force.
 - What a run left unfinished is finished first, also when this run has nothing to post.
-- With `approve` on, the review approves or requests changes, if the rules of the target branch make
-  that safe. The check on the commit is set last. An approval is withdrawn when the pull request or
-  the settings changed meanwhile.
+- With `approve` on, the review requests changes for blocking findings. Otherwise it approves, if the
+  rules of the target branch make that safe, and never a pull request of a bot or from a fork. The
+  check on the commit is set last. An approval is withdrawn when the pull request or the settings
+  changed meanwhile.
 - It reads the settings itself, before it starts and around everything it approves. Those of the review
   can be older.
 - After a failed or timed-out review the summary says "Not reviewed", and the run fails.
