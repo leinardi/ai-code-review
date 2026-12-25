@@ -268,7 +268,7 @@ def test_package_of_a_project_that_has_only_a_changelog() -> None:
     text = dependencies.notes(fake, Update("mirrors-mypy", "v2.3.0", "v2.4.1", "pre-commit/mirrors-mypy"))
     assert text.partition("\n\n")[2] == "## Mypy 2.4\n\nOlder.\n\n### Mypy 2.4.1\n\nFixed.\n"
     text = dependencies.notes(fake, Update("mirrors-mypy", "v2.4.0", "v2.4.1", "pre-commit/mirrors-mypy"))
-    assert text.partition("\n\n")[2] == "### Mypy 2.4.1\n\nFixed.\n\n## Mypy 2.3\n\nOld."
+    assert text.partition("\n\n")[2] == "### Mypy 2.4.1\n\nFixed.\n"
 
 
 def test_download_tables_are_left_out() -> None:

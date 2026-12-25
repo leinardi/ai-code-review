@@ -153,6 +153,15 @@ def test_failure_of_an_automatic_review_recommends_to_repeat_the_run() -> None:
     github = FakeGitHub(pull())
     end(github, begin(github), result="failure")
     assert "Choose **Re-run failed jobs** in the log, or comment `/review`, to try again." in github.summary
+    # What started the run counts, and not that it serves a command that a push has cancelled.
+    ask(github, 50)
+    plan = begin(github)
+    assert plan.command == 50
+    end(github, plan, result="failure")
+    assert "**Re-run failed jobs**" in github.summary
+    request = ask(github, 51)
+    end(github, begin(github, request), request, result="failure")
+    assert "log](https://run.test)). Comment `/review` to try again." in github.summary
 
 
 def test_reaction_shows_the_newest_result() -> None:

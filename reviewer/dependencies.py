@@ -357,7 +357,12 @@ def _from_changelog(api: Reader, update: Update) -> str:
     start = _first(lines, update.new, update.old)
     if start is None:
         return ""
-    end = _first(lines[start + 1 :], update.old, update.new)
+    rest = lines[start + 1 :]
+    end = _first(rest, update.old, update.new)
+    if end is None and _heading(lines[:start], update.old) is not None:
+        # The new version is a part of the old one, so its notes end with that.
+        level = len(lines[start]) - len(lines[start].lstrip("#"))
+        end = next((index for index, line in enumerate(rest) if 0 < len(line) - len(line.lstrip("#")) < level), None)
     return "\n".join(lines[start:] if end is None else lines[start : start + 1 + end])
 
 

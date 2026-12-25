@@ -319,7 +319,7 @@ def _failed(context: Context, job: Job, found: list[Note]) -> None:
         return
     # A run that a comment started belongs to the default branch, so only a repeated one takes the red
     # job of an automatic run off the pull request.
-    again = "Comment `/review`" if command else "Choose **Re-run failed jobs** in the log, or comment `/review`,"
+    again = "Comment `/review`" if context.request.command else "Choose **Re-run failed jobs** in the log, or comment `/review`,"
     reason = f"The review failed ([log]({job.run_url})). {again} to try again."
     if job.limit_resets is not None:
         until = f" until {datetime.fromtimestamp(job.limit_resets, UTC):%d %B, %H:%M} UTC" if job.limit_resets else ""
