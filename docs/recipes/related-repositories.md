@@ -16,7 +16,7 @@ that runs Claude, so it must not be able to do more than read.
 ## The list
 
 When a change depends on code in another repository, list that repository in the
-[settings](../../README.md#settings):
+[settings](../settings.md):
 
 ```yaml
 related:

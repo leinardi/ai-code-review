@@ -40,7 +40,7 @@ account permissions. Under **Where can this GitHub App be installed?** choose **
 then click **Create GitHub App**.
 
 If you want a picture next to the reviews, upload one under **Display information** on the App's page,
-such as [this project's icon](../assets/icon.png).
+such as [this project's icon](https://github.com/leinardi/ai-code-review/blob/main/assets/icon.png).
 
 ## 2. Create its key
 
@@ -110,7 +110,7 @@ repository are in its **Settings**, under **Actions**, **Policies**.
 
 ## 6. Add the workflow
 
-1. Copy [examples/ai-review.yaml](../examples/ai-review.yaml) to `.github/workflows/ai-review.yaml`.
+1. Copy [examples/ai-review.yaml][workflow] to `.github/workflows/ai-review.yaml`.
 2. Put the commit of the [latest release](https://github.com/leinardi/ai-code-review/releases/latest)
    in place of `<commit>`. This prints it:
 
@@ -156,7 +156,7 @@ Look at the run in the **Actions** tab first. The log of its `gate` job has a li
 | `gate` fails at "Create the App token" | The next step names the likely cause. The variable or the secret is missing or wrong, the App is not installed on this repository, or it lacks a permission. One that was added later has to be accepted on the installation, under <https://github.com/settings/installations> for a personal account |
 | "No review: … an account without write access" | Only people with write access start a review, with a pull request, a push or `/review` |
 | "No review: … a pull request from a fork needs /review" | Somebody with write access has to comment `/review`, for each new commit |
-| "No review: … a bot that is not in allowed-bots" | Only Dependabot is allowed by default, see `allowed-bots` in the [settings](../README.md#settings). `/review` works too |
+| "No review: … a bot that is not in allowed-bots" | Only Dependabot is allowed by default, see `allowed-bots` in the [settings](settings.md). `/review` works too |
 | "No review: … a draft is reviewed when it is opened, …" | Mark it ready, or comment `/review` |
 | "`/review` was not understood" | The comment has more than the command in it, or an unknown option |
 | "`/review` was not understood: accept needs a reason" | `/review accept` takes a reason of at most 300 characters, on the same line |
@@ -166,15 +166,18 @@ Look at the run in the **Actions** tab first. The log of its `gate` job has a li
 | "Nothing was accepted. …" with another reason | The review is not finished, not about the newest commit or the settings of now, or it does not show everything. See [accepting findings](recipes/approvals.md#accepting-findings) |
 | "Not reviewed" in the summary, and the `review` job failed | `CLAUDE_CODE_OAUTH_TOKEN` is missing, wrong or expired, the plan has no usage left, or the run was started with debug logging, which is refused. The summary links to the log |
 | "Not reviewed" with a number of lines | The change is over the size limit. `/review` allows five times as much |
-| "Nothing to review" | Every changed file is [left out](../README.md#files-that-are-not-reviewed), such as a lock file |
+| "Nothing to review" | Every changed file is [left out](settings.md#files-that-are-not-reviewed), such as a lock file |
 
 ## What next
 
-- Change the defaults, or give the reviewer rules of your own: [Settings](../README.md#settings) and
-  [Review rules](../README.md#review-rules).
+- See [how reviews work](reviews.md), and what [`/review`](commands.md) can do.
+- Change the defaults, or give the reviewer rules of your own: [Settings](settings.md) and
+  [Review rules](review-rules.md).
 - [Let the App approve](recipes/approvals.md) or request changes.
 - [Resolve the threads](recipes/resolve-threads.md) of findings that were fixed.
 - [Let the reviewer read other repositories](recipes/related-repositories.md), public or private.
 
 To follow new releases, let [Dependabot](https://docs.github.com/en/code-security/dependabot/working-with-dependabot/keeping-your-actions-up-to-date-with-dependabot)
 update the commit in the workflow.
+
+[workflow]: https://github.com/leinardi/ai-code-review/blob/main/examples/ai-review.yaml

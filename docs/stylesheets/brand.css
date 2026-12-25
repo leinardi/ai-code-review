@@ -1,0 +1,23 @@
+/*
+ * The site's accent colour, from the edge of assets/icon.svg, with a lighter one for the dark scheme.
+ * Every text needs a contrast of 4.5:1 or more: docstool contrast '#1c71d8' --slate '#78aeed', from
+ * repo-docs-toolkit, checks both. home.css and overrides/home.html are its files as shipped.
+ */
+
+:root > * {
+  --md-primary-fg-color: #1c71d8;
+  --md-primary-fg-color--light: #1c71d8;
+  --md-primary-fg-color--dark: #1c71d8;
+  --md-accent-fg-color: #1c71d8;
+  --md-typeset-a-color: #1c71d8;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #78aeed;
+  --md-primary-fg-color--light: #78aeed;
+  --md-primary-fg-color--dark: #78aeed;
+  --md-primary-bg-color: #0b0c0f;
+  --md-accent-fg-color: #78aeed;
+  --md-accent-bg-color: #0b0c0f;
+  --md-typeset-a-color: #78aeed;
+}

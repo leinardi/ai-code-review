@@ -1,6 +1,6 @@
 # gate
 
-Reads the [settings](../README.md#settings) and decides whether an event starts a review. It is the
+Reads the [settings](../docs/settings.md) and decides whether an event starts a review. It is the
 only job that authorises, and it runs outside the review's concurrency group, so whoever is refused
 has cancelled nothing.
 
