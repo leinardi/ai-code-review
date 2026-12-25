@@ -642,16 +642,36 @@ def test_cancelled_run_takes_it_back_too(runs: Owner) -> None:
     assert "APPROVED" not in runs.states
 
 
-def test_receipt_does_not_cover_another_review_of_the_same_code(runs: Owner, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("is_deleted", [False, True])
+@pytest.mark.parametrize("first", [BARE, WRONG])
+@pytest.mark.parametrize("second", [replace(BARE, summary="Something else."), MORE])
+def test_receipt_does_not_cover_another_review_of_the_same_code(
+    runs: Owner, monkeypatch: pytest.MonkeyPatch, first: Answer, second: Answer, is_deleted: bool
+) -> None:
     # Both have started before one of them was published.
     plan = runs.plan()
-    runs.publish(BARE)
+    runs.publish(first)
     runs.accept()
-    runs.delete_summary()
+    if is_deleted:
+        runs.delete_summary()
     monkeypatch.setattr(runs, "plan", lambda command=0: plan)
-    runs.publish(replace(BARE, summary="Something else."))
+    runs.publish(second)
+    if is_deleted and second == MORE:
+        # Written down as the round whose summary is gone, and its finding is not the one of the receipt.
+        assert (runs.record.result, runs.check) == (verdict.CHANGES, checks.RED)
+        return
     assert (runs.record.round, runs.record.result, runs.check) == (2, verdict.CHANGES, checks.RED)
     assert runs.states[-1] == "CHANGES_REQUESTED"
+
+
+@pytest.mark.parametrize("answer", [BARE, WRONG])
+def test_publish_job_that_is_started_again_changes_nothing(runs: Owner, monkeypatch: pytest.MonkeyPatch, answer: Answer) -> None:
+    plan = runs.plan()
+    runs.publish(answer)
+    runs.accept()
+    monkeypatch.setattr(runs, "plan", lambda command=0: plan)
+    runs.publish(answer)
+    assert (runs.record.round, runs.states[-1], runs.check) == (1, "APPROVED", checks.GREEN)
 
 
 def test_long_reason_of_a_request_without_findings_is_shown_in_full(runs: Owner) -> None:

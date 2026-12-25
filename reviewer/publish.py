@@ -571,9 +571,21 @@ def _is_posted(result: Result, found: list[Note]) -> bool:
         # Two reviews of the same code can overlap. A request for changes has no ID, so only its round says
         # that the owner has accepted this one and not the other.
         return not (verdict.asks(result.answer) and any(receipt.round == note.data["round"] for receipt in acceptance.read(found)))
-    if current is None or current.reviewed != result.reviewed or current.basis != meta.basis:
+    if current is None or current.reviewed != result.reviewed or current.basis != meta.basis or _objects_otherwise(result.answer, current):
         return False
     return current.checked == result.reviewed or not meta.is_basis
+
+
+def _objects_otherwise(answer: Answer, current: Ledger) -> bool:
+    """Whether a second review of the same code blocks for something that the first one, which the owner has
+    accepted, did not have. Without an acceptance, the first one still blocks, and one round is enough.
+    """
+    if not any(receipt.round == current.round for receipt in current.receipts):
+        return False
+    known = {(entry.path, entry.title) for entry in current.entries}
+    if any(finding.is_blocking and (finding.path, finding.title) not in known for finding in answer.findings):
+        return True
+    return verdict.asks(answer) and answer.summary != current.report.summary
 
 
 def _reviewed(context: Context, result: Result, found: list[Note]) -> str:
