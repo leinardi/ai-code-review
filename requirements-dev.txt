@@ -1,3 +1,5 @@
 # Development only: what ships runs on the standard library of python3 >= 3.12. ruff and mypy are
 # pinned in .pre-commit-config.yaml. The mypy hook repeats the pytest version.
 pytest==9.2.0
+# Runs the tests in parallel: 8 seconds instead of 32. make test does without it as well.
+pytest-xdist==3.8.0

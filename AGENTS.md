@@ -16,7 +16,7 @@ opts in. [docs/internal/](docs/internal/) holds the requirements and decisions
 ```bash
 make check               # pre-commit on all files: the local gate, as CI's pre-commit-all
 make check-stage         # pre-commit on the staged files only
-make test                # the unit tests: no network, no token
+make test                # the unit tests, in parallel: no network, no token (PYTEST_ARGS="<file> -x" for some)
 make pre-commit-install  # installs the pre-commit and commit-msg hooks
 make mk-common-update    # refresh the shared .mk snippets from leinardi/make-common@v1
 make help                # lists every target
