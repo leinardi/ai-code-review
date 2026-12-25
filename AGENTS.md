@@ -48,6 +48,7 @@ Makefile.
 | `.github/workflows/release.yaml` | the **Release** workflow, on gh-reusable-workflows' `simple-tag-and-release` |
 | `.github/workflows/pre-commit-warmup.yaml` | refreshes the pre-commit cache on `main` (hook config change, weekly) and prunes the older entries; the only writer of that cache ([GitHub conventions](#github-conventions)) |
 | `.license-headers.conf` | which files carry the MIT header ([License headers](#license-headers)) |
+| `assets/` | the GitHub App's icon: `icon.svg` is the source, `icon.png` the upload |
 | `docs/internal/` | requirements, decisions and maintainer guides |
 | `.agents/skills/` | project skills; `.claude/skills` is a symlink to it |
 

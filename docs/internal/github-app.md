@@ -39,6 +39,10 @@ A permission added later has to be accepted on each installation, under
 
 A ruleset names the App by its **App ID**, a number on the App's page. It is not the client ID.
 
+For the App's picture, upload [assets/icon.png](../../assets/icon.png) under **Display
+information** on the App's page. It is made from `assets/icon.svg`; after a change there, make it
+again with `rsvg-convert -w 512 -h 512 assets/icon.svg -o assets/icon.png`.
+
 ### Contents: write only for approvals
 
 GitHub counts an approval towards a ruleset only from an account that can write to the repository, as
