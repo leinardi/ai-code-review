@@ -1,7 +1,7 @@
 name: AI review
 
-# This repository's own pull requests, reviewed by the released version, as examples/ai-review.yaml
-# describes. A pull request that changes the reviewer is therefore reviewed by the last release. The
+# This repository's own pull requests, reviewed by the released version, as docs/setup.md
+# describes, with the job of docs/recipes/resolve-threads.md. A pull request that changes the reviewer is therefore reviewed by the last release. The
 # settings are in .ai-code-review.yaml.
 # gh-leinardi-iac has the Actions policy that allows pull_request_target for this file.
 on:

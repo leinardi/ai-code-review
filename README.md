@@ -65,72 +65,28 @@ still be open.
 
 ## Setup
 
-1. Register a GitHub App and install it on the repository: [GitHub App setup](docs/internal/github-app.md).
-   Store its client ID in the variable `REVIEW_APP_CLIENT_ID` and its key in the secret
-   `REVIEW_APP_PRIVATE_KEY`.
-2. Run `claude setup-token` and store the token in the secret `CLAUDE_CODE_OAUTH_TOKEN`.
-3. Copy [examples/ai-review.yaml](examples/ai-review.yaml) to `.github/workflows/` on the default
-   branch, and put the commit of a release in place of `<commit>`.
-4. If the defaults do not fit, add a `.ai-code-review.yaml`, see [Settings](#settings).
+The [setup guide](docs/setup.md) goes from nothing to a first review that only comments. You need a
+GitHub App of your own, the token of `claude setup-token`, and the workflow in
+[examples/ai-review.yaml](examples/ai-review.yaml). If the defaults do not fit, add a
+`.ai-code-review.yaml`, see [Settings](#settings).
 
-The example has an optional second job, which marks the conversations about fixed findings as
-resolved. GitHub wants `contents: write` for that, so it uses the repository's own token, runs no
-model and gets no secret. Leave it out to resolve them by hand.
+Everything else is optional, and each part has its own recipe:
+
+| Recipe | What it takes |
+| --- | --- |
+| [Approvals](docs/recipes/approvals.md) | more permissions for the App, and rules for the target branch |
+| [Resolving threads](docs/recipes/resolve-threads.md) | a second job in the workflow, with `contents: write` |
+| [Related repositories](docs/recipes/related-repositories.md) | a list in the settings, and a read-only token for private ones |
 
 ### Approvals
 
 With `approve: true` in the settings, the App approves a pull request or requests changes, and
-reports a check named after the target branch, such as `ai-code-review (main)`. An approval alone
-would be unsafe: GitHub can keep it when the target branch changes under the pull request. So the App
-approves only while the active rules of the target branch
+reports a check named after the target branch, such as `ai-code-review (main)`. It approves only while
+the rules of the target branch make that safe, and never a pull request of a bot or from a fork.
 
-- dismiss approvals when new commits are pushed,
-- require branches to be up to date before merging, and
-- require the check `ai-code-review (<branch>)` **from this App**, not from any source.
-
-When one is missing, there is no approval, and the summary names it. To set approvals up:
-
-1. Give the App the permissions **Checks: Read and write** and **Contents: Read and write**, and
-   accept them on the installation. Without the first, every run with `approve` fails. Without the
-   second, GitHub does not count the App's approval towards the approvals a ruleset requires.
-2. Set `approve: true` in the [settings](#settings), and keep `closed` in the caller's triggers.
-3. Add the rules above to the ruleset. GitHub offers the App as the source of the check once it has
-   reported there.
-
-A pull request can then be merged without a bypass once the App has approved it and its checks are
-green, also with a rule that asks for one approval, for the approval of the most recent push, or for
-the review of code owners when its author is the only one.
-
-Keep the review from code owners switched on, with a `CODEOWNERS` file that covers the code. Then a
-person still has to approve everybody else's pull requests, bots included. Without it, the App's
-approval, or in the setup below its check alone, is enough to merge them too.
-
-**The price is what the App's key can do.** Every token this action asks for stays at `contents:
-read`. But whoever gets hold of the key can ask for more: push to unprotected branches, or approve
-and merge somebody else's pull request. To avoid that, leave the App at `contents: read`, set the
-number of required approvals to 0 and switch off the approval of the most recent push. The required
-check then decides.
-
-What to expect:
-
-- The check is green only after a finished review without blocking findings, and after the approval
-  where one is given. A failed review or a change over the size limit leaves it red until a
-  `/review` succeeds. With nothing but excluded files there is nothing to review, so it stays red, and
-  only a person who may bypass the rules can merge, unless [the settings](#files-that-are-not-reviewed)
-  want no review of them. A bot's update in a lock file alone is reviewed
-  by its release notes, so it does not end like that.
-- It is yellow while there is no result: during the last steps of a review, and when an earlier result
-  does not count any more. That blocks a merge like red does. If no review is running, comment
-  `/review`.
-- It can be green without an approval, when the App may not give one. It then still says that the
-  commit was reviewed, but without the up-to-date rule that commit may lack the newest code of the
-  target branch. Never require the check without that rule.
-
-- Pull requests of bots and from forks get the check, but never an approval or a formal request for
-  changes.
-- GitHub ties a check to a commit. While two open pull requests have the same head and target, it is
-  red for both. When one of them is closed or changes, the other one gets its check back, or a new
-  review. If the settings [skip or pause](#skipping-and-pausing) it, the check stays red and says so.
+An approval that counts towards a ruleset needs an App that can write to the repository, so whoever
+gets hold of its key can do more than review. [The recipe](docs/recipes/approvals.md) has the rules,
+the permissions, the risk and a way around it.
 
 ### Review rules
 
@@ -169,67 +125,11 @@ without one.
 
 ### Related repositories
 
-When a change depends on code in another repository, list that repository in the
-[settings](#settings):
-
-```yaml
-related:
-  - repo: leinardi/rust-common
-    why: The crates this project builds on. Their public API is the shared contract.
-  - repos: [leinardi/make-common, leinardi/gh-reusable-workflows]
-    why: Makefile snippets and workflows, pinned by version. Look there when a call to one changes.
-    clone: on-demand
-```
-
-- `repo` is one repository, `repos` a group with the same reason.
-- `why` tells the reviewer what is there and when to look.
-- `clone` is `eager` (the default: copied before every review) or `on-demand` (fetched only when the
-  reviewer asks for it).
-
-The reviewer gets files of the default branch, to read only. When a repository cannot be read, the
-review goes on without it, and the log says so.
-
-**When this repository pins a version**, the reviewer can fetch that one too, also of a repository
-that was copied before. It works for tags:
-
-| Pin | What is read |
-| --- | --- |
-| a hash with a version, such as `@<sha> # v1.2.3`, or a hash in a lock file next to a tag | the tag, but only if it is that commit |
-| a tag, such as `@v1` | the tag as it is now |
-| a range of versions, or a package from a registry | the tag of the version in the lock file |
-| a hash without a version, a branch, or a range without a lock file | nothing |
-
-What cannot be read is named in the review as not judged, and no other version is taken for it.
-
-**A pull request that needs an unmerged one elsewhere** says so in its description, on a line of its
-own:
-
-```text
-Depends-On: rust-common#12
-```
-
-The reviewer then gets `rust-common` as it is in that pull request, and a list of the files it changes.
-The review warns while the other one is not merged, but that alone does not change the result. Once
-it is merged or closed, the default branch is used again.
-
-The change is also checked against the version in use today. If that is a fixed one, such as
-`v1.2.3` or a hash, and the change does not work with it, that is a finding: it stays broken until
-this pull request moves the pin. A floating tag, such as `v1`, can get what is missing with the next
-release, so then the review only warns.
-
-- `owner/repo#12` and the address of the pull request work too, but GitHub then leaves a "mentioned"
-  notice on the other pull request. The short form does not.
-- It works for repositories in the list, and for the first five pull requests named. The review says
-  so when a line has no effect.
-- The line counts when a review starts. After adding it to an open pull request, comment `/review`.
-- It is ignored on pull requests of bots.
-
-**Private repositories** need a token, because the workflow's own token sees only public ones. Create
-a [fine-grained token](https://github.com/settings/personal-access-tokens) for just those
-repositories with **Contents: Read-only** and **Pull requests: Read-only**, and pass it as the secret
-`related-token`. The reviews of a public repository leave private ones out, unless
-`allow-private-related` is `true`. **Their code can then show up in a public review**: the reviewer
-is told not to quote it, but a pull request can try to talk it into that.
+When a change depends on code in another repository, list that one under `related` in the
+[settings](#settings), with the reason to look there. The reviewer can then read it, also in the
+version that is pinned, or as it is in an open pull request that the description names with
+`Depends-On: rust-common#12`. Private repositories need a token of their own.
+[The recipe](docs/recipes/related-repositories.md) has the details.
 
 ### Settings
 
@@ -384,8 +284,9 @@ GitHub works.
 
 ## More
 
+- [Setup](docs/setup.md)
 - [How the jobs work together](docs/internal/wiring.md)
-- [GitHub App setup](docs/internal/github-app.md)
+- [The maintainer's own GitHub Apps](docs/internal/github-app.md)
 - [Requirements and decisions](docs/internal/brainstorm.md)
 
 ## Development

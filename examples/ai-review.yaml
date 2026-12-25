@@ -1,9 +1,10 @@
 name: AI review
 
-# Copy to .github/workflows/ on the default branch, and replace <commit> with the commit of a release.
-# On a public repository an Actions policy must allow pull_request_target for this file.
-# The settings are in another file, see ai-code-review.yaml next to this one.
+# Copy to .github/workflows/ai-review.yaml on the default branch, and replace <commit> with the commit of
+# a release. All the steps, and what can be added:
+# https://github.com/leinardi/ai-code-review/blob/main/docs/setup.md
 on:
+  # A public repository needs an Actions policy that allows this event for this file.
   pull_request_target:
     # closed is for approvals only, and unlabeled for skip.labels in the settings.
     types: [opened, reopened, synchronize, ready_for_review, edited, unlabeled, closed]
@@ -14,7 +15,7 @@ permissions:
   contents: read
 
 jobs:
-  # These conditions only save runs: review.yaml decides who may start a review.
+  # This condition only saves runs: review.yaml decides who may start a review.
   review:
     if: >-
       (github.event_name == 'pull_request_target'
@@ -29,18 +30,3 @@ jobs:
     secrets:
       app-private-key: ${{ secrets.REVIEW_APP_PRIVATE_KEY }}
       claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-      # Only for private related repositories, see the README.
-      # related-token: ${{ secrets.REVIEW_RELATED_TOKEN }}
-
-  # Optional: resolves the threads whose finding was fixed. Leave it out to resolve them by hand.
-  resolve:
-    needs: review
-    if: needs.review.outputs.resolve-threads != '[]' && needs.review.outputs.resolve-threads != ''
-    permissions:
-      contents: write
-      pull-requests: write
-    uses: leinardi/ai-code-review/.github/workflows/resolve.yaml@<commit>
-    with:
-      pr: ${{ needs.review.outputs.pr }}
-      app-slug: ${{ needs.review.outputs.app-slug }}
-      threads: ${{ needs.review.outputs.resolve-threads }}

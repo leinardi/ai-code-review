@@ -220,9 +220,9 @@ to a full review:
 All of this is only there with `approve` on. While it is `blocked`, only what takes something back is
 left, see [Settings](#settings).
 
-- **When** (`approval.py`): the rules of the target branch are read each time. Without the three the
-  README names, there is no formal verdict, and the summary says which one is missing. The App's older
-  verdicts are dismissed then.
+- **When** (`approval.py`): the rules of the target branch are read each time. Without the three
+  that [the recipe](../recipes/approvals.md) names, there is no formal verdict, and the summary says
+  which one is missing. The App's older verdicts are dismissed then.
 - **The check** (`checks.py`) is `ai-code-review (<branch>)` on the head commit. It says that this
   commit, merged into this branch, was reviewed without blocking findings. A new commit starts
   without it, and with the up-to-date rule the reviewed commit contains the target branch's newest
@@ -443,8 +443,9 @@ A finding that is withdrawn because a reply is right was not tried there; the un
 
 ### Approval results
 
-Run on 2026-12-23 with Sonnet, on branches with a ruleset as the README describes it. The last case
-ran with the App at `contents: write`, the others at `contents: read` and with no required approval.
+Run on 2026-12-23 with Sonnet, on branches with a ruleset as
+[the recipe](../recipes/approvals.md) describes it. The last case ran with the App at
+`contents: write`, the others at `contents: read` and with no required approval.
 
 | Case | Result |
 | --- | --- |

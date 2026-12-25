@@ -4,7 +4,8 @@
 # defaults, which are shown here. Put a pattern that begins with an asterisk in quotes: YAML gives it
 # another meaning.
 
-# Lets the App approve and request changes. The target branch needs the rules in the README first.
+# Lets the App approve and request changes. First see
+# https://github.com/leinardi/ai-code-review/blob/main/docs/recipes/approvals.md
 approve: false
 
 allowed-bots:
