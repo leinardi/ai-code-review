@@ -1,11 +1,12 @@
 name: AI review
 
 # This repository's own pull requests, reviewed by the released version, as examples/ai-review.yaml
-# describes. A pull request that changes the reviewer is therefore reviewed by the last release.
+# describes. A pull request that changes the reviewer is therefore reviewed by the last release. The
+# settings are in .ai-code-review.yaml.
 # gh-leinardi-iac has the Actions policy that allows pull_request_target for this file.
 on:
   pull_request_target:
-    types: [opened, reopened, synchronize, ready_for_review, edited, closed]
+    types: [opened, reopened, synchronize, ready_for_review, edited, unlabeled, closed]
   issue_comment:
     types: [created]
 
@@ -17,16 +18,14 @@ jobs:
   review:
     if: >-
       (github.event_name == 'pull_request_target'
-      && (github.event.action != 'edited' || github.event.changes.base))
+      && (github.event.action != 'edited' || github.event.changes.base || github.event.changes.title))
       || (github.event.issue.pull_request && startsWith(github.event.comment.body, '/review'))
     permissions:
       contents: read
       pull-requests: read
-    uses: leinardi/ai-code-review/.github/workflows/review.yaml@1b19e96ca3d4ceaa36e4dc132190bbacdcc552b9 # v0.8.0
+    uses: leinardi/ai-code-review/.github/workflows/review.yaml@c6e98553bfbf9864d5e3fbea6f0cab38232d66b0 # v0.9.0
     with:
       app-client-id: ${{ vars.REVIEW_APP_CLIENT_ID }}
-      # gh-leinardi-iac requires the check this reports, so switching it off here blocks every merge.
-      approve: true
     secrets:
       app-private-key: ${{ secrets.REVIEW_APP_PRIVATE_KEY }}
       claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -38,7 +37,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: leinardi/ai-code-review/.github/workflows/resolve.yaml@1b19e96ca3d4ceaa36e4dc132190bbacdcc552b9 # v0.8.0
+    uses: leinardi/ai-code-review/.github/workflows/resolve.yaml@c6e98553bfbf9864d5e3fbea6f0cab38232d66b0 # v0.9.0
     with:
       pr: ${{ needs.review.outputs.pr }}
       app-slug: ${{ needs.review.outputs.app-slug }}

@@ -44,7 +44,7 @@ Makefile.
 | `tests/unit/` | pytest, with a fake GitHub in `fakes.py` |
 | `tests/isolation/` | the fake Claude API and the check behind `isolation-test` |
 | `.github/workflows/ci.yaml` | `pre-commit-all`, `conventional-commits`, `unit-tests`, `isolation-test` and the `ci-result` aggregator; the reviewdog jobs on pull requests |
-| `.github/workflows/ai-review.yaml` | reviews this repository's own pull requests with the released version it pins |
+| `.github/workflows/ai-review.yaml` | reviews this repository's own pull requests with the released version it pins; the settings are in `.ai-code-review.yaml` |
 | `.github/workflows/release.yaml` | the **Release** workflow, on gh-reusable-workflows' `simple-tag-and-release` |
 | `.github/workflows/pre-commit-warmup.yaml` | refreshes the pre-commit cache on `main` (hook config change, weekly) and prunes the older entries; the only writer of that cache ([GitHub conventions](#github-conventions)) |
 | `.license-headers.conf` | which files carry the MIT header ([License headers](#license-headers)) |
