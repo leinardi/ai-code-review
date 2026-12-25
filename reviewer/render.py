@@ -46,6 +46,9 @@ UNUSED_SETTINGS = f"Mistakes in `{FILE}` on the default branch. What is wrong th
 LGTM = "LGTM ✅"
 # In place of Claude's, for files that need no review.
 EXEMPT = Answer("The settings of this repository want no review of any file in it.", APPROVE, ())
+# When a script knows that Claude could not see all of it.
+PARTLY_CLEAN = "No findings in what could be reviewed"
+UNSEEN = "This review does not cover the content of these changed files:"
 LGTM_AGAIN = f"{LGTM} Nothing new since the last review."
 EXEMPT_AGAIN = "Approved without a review. Nothing new since the last round."
 # In a later round these go into the summary, so that they start no new conversations.
@@ -118,10 +121,12 @@ def _code(sketch: str | None, code: str | None) -> list[str]:
     return [text.block(code)] if code else []
 
 
-def approval_text(url: str, result: str, *, is_exempt: bool = False) -> str:
+def approval_text(url: str, result: str, *, is_exempt: bool = False, is_partial: bool = False) -> str:
     """The one line of an approval. GitHub shows an empty row for a review without a text."""
     if is_exempt:
         return f"Approved without a review, see the [summary]({url})."
+    if is_partial and result == verdict.CLEAN:
+        return f"{LGTM} for what could be reviewed, see the [summary]({url})."
     return LGTM if result == verdict.CLEAN else f"{LGTM} with remarks, see the [summary]({url})."
 
 
@@ -133,7 +138,8 @@ def review_text(url: str, new: int) -> str:
 
 
 def _head(now: Ledger) -> str:
-    return f"{_icon(now)} {HEADS.get(now.result, now.result)}"
+    is_partial = now.result == verdict.CLEAN and now.report.unseen
+    return f"{_icon(now)} {PARTLY_CLEAN if is_partial else HEADS.get(now.result, now.result)}"
 
 
 def heading(now: Ledger, notice: Notice | None = None) -> str:
@@ -207,6 +213,8 @@ def _warnings(now: Ledger) -> list[str]:
     parts += _about_settings(report)
     if report.unread_rules:
         parts.append(_alert("WARNING", "Not all review rules of this repository were used:", _codes(report.unread_rules)))
+    if report.unseen:
+        parts.append(_alert("NOTE", UNSEEN, _codes(report.unseen)))
     return parts
 
 
@@ -314,6 +322,7 @@ def _checked(now: Ledger) -> list[str]:
     parts += [_listed(title, [text.line(item) for item in items]) for title, items in lists if items]
     codes = (
         ("Excluded by configuration, not reviewed:", report.excluded),
+        ("Not available in full to the reviewer:", report.partial),
         ("Pinned commits that could not be compared with their version:", report.unknown_pins),
         ("`Depends-On` without effect:", report.unused),
     )

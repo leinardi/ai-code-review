@@ -128,6 +128,14 @@ from the pull request. A caller has no other place for a setting, so nothing has
   or an "Update branch" is not in the difference. If the two are equal, or differ
   only in excluded files that are no lock files, an automatic run stops and the ledger moves on to
   the new commit. For lock files see [Dependency updates](#dependency-updates).
+- **Nothing is cut out of a diff.** Claude's Read tool cuts long lines, so `bundle._pieces()`
+  splits those of more than 1,500 characters, and each piece says which one it is. For the size limit
+  such a line counts as if it were wrapped at 100 characters (`diff.size()`). Without that, code far
+  to the right would be approved unseen. Only an unchanged line is shortened, and says so.
+- **What could not be seen** is found by scripts (`bundle.with_gaps()`), not left to Claude. A
+  changed file that Claude cannot read, a binary or a submodule, changes the headline of a clean
+  result. Gaps next to the change, in lock files or release notes, are only listed. Neither blocks:
+  many updates of dependencies would get stuck.
 - **Full again:** another base branch, a rebase over changes in the same place, a commit GitHub no
   longer has, or a ledger that is missing or was edited.
 - **Every open finding is accounted for** as fixed, withdrawn or open. One the answer leaves out stays
@@ -561,6 +569,8 @@ Run on 2026-12-25 with Sonnet, with approvals on a branch of its own.
 | `pause-after: 2`, a push after two rounds, then `/review` | "Paused" in the summary and red, then reviewed and green |
 | The check while the first review of a commit is published | yellow and blocked, then green, never red |
 | A reviewed pull request retargeted to another branch and back, with no approval required | the green check is replaced by a yellow one, and the merge is blocked |
+| A line with a second statement 1,800 characters to the right | found, a request for changes |
+| An image and a page about it | the image was looked at, no findings |
 
 Not tested there: a file that GitHub does not give, and an App without the permission for checks. The
 unit tests have both.

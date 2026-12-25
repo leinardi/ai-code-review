@@ -43,10 +43,13 @@ from pathlib import Path
 HUNK = re.compile(rb"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$")
 STATUS = {"A": "added", "C": "copied", "D": "deleted", "M": "modified", "R": "renamed", "T": "type changed"}
 DIFF = ("diff", "--find-renames", "--no-ext-diff", "--no-textconv", "--no-color")
-# Claude's Read tool cuts longer lines anyway.
+# Claude's Read tool cuts lines that are not much longer than this, so they are shown in pieces.
 LONGEST_LINE = 1500
+# A longer one counts towards the size of a change as if it were wrapped at this length.
+USUAL_LINE = 100
 # The modes of plain files, and not of links and submodules.
 REGULAR = ("100644", "100755")
+BINARY = "(binary)"
 RIGHT = "RIGHT"
 LEFT = "LEFT"
 
@@ -202,13 +205,30 @@ def files(git: Git, base: str, head: str, excluded: Sequence[str] = (), only: Se
 
 
 def size(git: Git, base: str, head: str, excluded: Sequence[str], only: Sequence[str] = ()) -> int:
-    """Added plus removed lines. A binary file counts as none."""
+    """Added plus removed lines. A binary file counts as none, and a very long line as several."""
     total = 0
     for line in git.run(*DIFF, "--numstat", base, head, *_included(excluded, only)).split(b"\n"):
         added, _, rest = line.partition(b"\t")
         removed = rest.partition(b"\t")[0]
         total += int(added) + int(removed) if added.isdigit() and removed.isdigit() else 0
-    return total
+    return total + _long_lines(git, base, head, excluded, only) if total else 0
+
+
+def _long_lines(git: Git, base: str, head: str, excluded: Sequence[str], only: Sequence[str]) -> int:
+    """What the very long lines of the difference count on top. Only one line at a time is in memory."""
+    more = 0
+    in_hunk = False
+    with git.open(*DIFF, "--unified=0", base, head, *_included(excluded, only)) as process:
+        for raw in process.stdout or ():
+            if raw.startswith(b"diff --git "):
+                in_hunk = False
+            elif HUNK.match(raw.rstrip(b"\n")):
+                in_hunk = True
+            elif in_hunk and len(raw) > LONGEST_LINE and (length := len(_text(raw[1:]).rstrip("\r\n"))) > LONGEST_LINE:
+                more += -(-length // USUAL_LINE) - 1
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, "git diff")
+    return more
 
 
 def read(git: Git, base: str, head: str, excluded: Sequence[str], only: Sequence[str] = ()) -> list[Change]:
@@ -262,9 +282,11 @@ def _number(change: Change, section: bytes) -> None:
             continue
         if not in_hunk:
             if raw.startswith(b"Binary files"):
-                change.lines.append("(binary)")
+                change.lines.append(BINARY)
+            elif raw.startswith((b"old mode ", b"new mode ", b"new file mode 100755")):
+                change.lines.append(f"({_text(raw)})")
             continue
-        text = _text(raw[1:]).rstrip("\r")[:LONGEST_LINE]
+        text = _text(raw[1:]).rstrip("\r")
         if raw.startswith(b"+"):
             change.right[new] = hunk
             change.lines.append(f"R{new} +{text}")

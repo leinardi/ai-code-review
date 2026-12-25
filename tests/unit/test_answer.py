@@ -388,6 +388,18 @@ def test_unread_rules_are_a_warning_and_change_nothing() -> None:
     assert "### ✅ Ready to merge\n" in body
 
 
+def test_result_says_when_a_part_could_not_be_reviewed() -> None:
+    meta = replace(META, unseen=("data.zip: binary",), partial=("Cargo.lock: cut, the rest is missing",))
+    body = summary_of(answer(), meta)
+    assert "### ✅ No findings in what could be reviewed\n" in body
+    assert "> [!NOTE]\n> This review does not cover the content of these changed files:\n>\n> - `data.zip: binary`" in body
+    assert "Not available in full to the reviewer:\n\n- `Cargo.lock: cut, the rest is missing`" in body
+    # A gap next to the change is no reason for another result, and a finding is one of its own.
+    assert "### ✅ Ready to merge\n" in summary_of(answer(), replace(meta, unseen=()))
+    assert "No findings" not in summary_of(answer(item()), meta)
+    assert render.approval_text("u", verdict.CLEAN, is_partial=True) == "LGTM ✅ for what could be reviewed, see the [summary](u)."
+
+
 def test_review_with_many_unread_rules_can_be_posted(tmp_path: Path) -> None:
     _, problems = bundle.guidance(tmp_path, [Scoped(f"{number}{'x' * 5000}") for number in range(300)])
     body, _ = fitted(answer(), replace(META, unread_rules=problems))

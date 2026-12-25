@@ -63,6 +63,8 @@ LARGEST_FILE = 1024 * 1024
 LARGEST_TREE = 300 * 1024 * 1024
 LONGEST_NAME = 240
 BLOCK = 4096
+LINK = "symbolic link"
+SUBMODULE = "submodule"
 
 
 @dataclass
@@ -87,7 +89,7 @@ def original(path: str) -> str:
 
 def _problem(mode: str, size: str, raw: bytes, staged: Staged) -> str | None:
     if mode not in REGULAR:
-        return "symbolic link" if mode == "120000" else "submodule"
+        return LINK if mode == "120000" else SUBMODULE
     if int(size) > LARGEST_FILE:
         return "too large"
     if staged.size + int(size) > LARGEST_TREE:

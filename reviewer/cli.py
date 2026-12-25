@@ -371,12 +371,15 @@ def _copy_related(work: Path, data: Path, found: related.Found, *, is_public: bo
     return listed, str(config)
 
 
-def _stage(git: Git, reviewed: Identity, data: Path, changes: list[Change], about: dict[str, Any], meta: Meta, excluded: Sequence[str]) -> None:  # noqa: PLR0913, PLR0917
+def _stage(  # noqa: PLR0913, PLR0917
+    git: Git, reviewed: Identity, data: Path, changes: list[Change], about: dict[str, Any], meta: Meta, excluded: Sequence[str]
+) -> staging.Staged:
     data.mkdir()
     staged = staging.stage(git, reviewed.head, data / "head")
     # The list goes with the whole diff, also when the review is only about what is new.
     left_out = bundle.excluded_files(git, reviewed.merge_base, reviewed.head, excluded)
     bundle.write(data, staged, changes, replace(meta, excluded=tuple(left_out)), about)
+    return staged
 
 
 def _wrong_settings(git: Git, reviewed: Identity, last: str | None) -> tuple[tuple[str, ...], bool]:
@@ -551,7 +554,7 @@ def run_bundle() -> int:
         print(f"Dependencies: {len(report.updates)} updates, {len(report.pins)} new pins, {len(report.wrong)} of them wrong")
         *rules, unread = _rules(git, reviewed, excluded)
         meta = replace(meta, wrong_pins=report.wrong, unknown_pins=report.unknown, unmerged=repos.unmerged, unused=repos.unused, unread_rules=unread)
-        _stage(git, reviewed, data, changes, about, meta, excluded)
+        meta = bundle.with_gaps(meta, changes, _stage(git, reviewed, data, changes, about, meta, excluded), (*locked.problems, *report.gaps))
         parts = {bundle.INCREMENTAL_PART if since else bundle.FULL_PART, *_write_updates(data, report, locked)}
         parts |= {bundle.DEPENDS_PART} if repos.unmerged else set()
         if current:

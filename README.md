@@ -58,6 +58,12 @@ A push that only fixes things changes the summary and posts nothing. A new revie
 new findings on the diff, for an approval, and for a request for changes when none is in force. When
 a version was not reviewed, because the change is too large, for example, the summary says so.
 
+Nothing of the change is left out silently. A very long line is reviewed in pieces. When a changed file
+has content that cannot be read here, such as an archive, the summary names it, and a result without
+findings says that it is only about the rest. What else was not there in full, such as a large lock
+file or the release notes of a dependency, is listed under what was checked. None of this changes the
+result.
+
 The summary is also the reviewer's record, so do not edit it: an edited one is ignored, the next
 review is full, and it writes a new text. A record has limited room. If blocking findings no longer
 fit into it, the App says so and never approves that pull request again, because one of them could
@@ -159,7 +165,7 @@ instructions:
 | `approve` | `false` | approve or request changes, and report the check; see [Approvals](#approvals) |
 | `allowed-bots` | `dependabot[bot]` | bots whose pull requests are reviewed; `[]` for none |
 | `review.effort` | `medium` | `low`, `medium` or `high` |
-| `review.max-changed-lines` | `4000` | a larger change gets a notice instead of a review; `/review` allows five times as much |
+| `review.max-changed-lines` | `4000` | a larger change gets a notice instead of a review; `/review` allows five times as much; a line of more than 1,500 characters counts as one for every 100 |
 | `review.timeout-minutes` | `20` | how long Claude may take, at most 40 |
 | `review.pause-after` | `0` | after this many rounds a push gets a notice instead of a review, and each `/review` one more round; `0` is never |
 | `models.strong` | `opus` | the model that `strong` stands for |

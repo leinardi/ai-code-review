@@ -113,6 +113,13 @@ def test_verdict_is_formal(answer: Answer, state: str, conclusion: str, line: st
     assert "neither an approval" not in fake.summary
 
 
+def test_approval_says_when_a_part_could_not_be_reviewed() -> None:
+    fake = github()
+    review(fake, meta=replace(META, unseen=("a.zip: binary",)))
+    assert states(fake) == ["APPROVED"]
+    assert fake.reviews[0]["body"].startswith("LGTM ✅ for what could be reviewed, see the [summary](")
+
+
 @pytest.mark.parametrize(
     ("found", "reason"),
     [
