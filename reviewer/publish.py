@@ -139,8 +139,10 @@ def publish(context: Context, job: Job) -> bool:
     found, is_repaired = _recovered(context)
     if job.result == "cancelled":
         # GitHub gives no reason for a cancellation. A command stays open for the next run.
-        if is_repaired:
-            _set_check(context, is_unreviewed=True, is_waiting=True)
+        current = ledger.read(found)
+        if is_repaired or (current is not None and current.result == verdict.CHANGES):
+            # The second case is also an acceptance that was taken back, and the check can still be green.
+            _set_check(context, is_unreviewed=is_repaired, is_waiting=True)
         return True
     is_done, reaction = _post(context, job, found)
     reactions.finish(context.api, context.pr, context.app, reaction)
@@ -191,17 +193,18 @@ def reconcile(context: Context, *, may_review: bool) -> None:
         context.api.post(f"issues/{context.pr}/comments", {"body": f"{why}. Comment `/review` to get one."})
 
 
-def accept(context: Context) -> None:
+def accept(context: Context, *, is_repeated: bool) -> None:
     """Accepts what is open in the review that the owner has read, or says why not.
 
-    The receipt comes first, and everything else follows from it. So a run that is repeated only does that.
+    The receipt comes first, and everything else follows from it. is_repeated: somebody has started this run
+    again. It then only does what follows.
     """
     found, _ = _recovered(context)
     if context.api.get(f"pulls/{context.pr}")["state"] != "open":
         return
     if not any(receipt.command == context.request.command for receipt in acceptance.read(found)):
         try:
-            _write_receipt(context, found)
+            _write_receipt(context, found, is_repeated=is_repeated)
         except Refused as refusal:
             print(f"Nothing was accepted. {refusal}")
             if str(refusal):
@@ -222,8 +225,11 @@ def accept(context: Context) -> None:
     reactions.finish(context.api, context.pr, context.app, reaction, has_worked=False)
 
 
-def _write_receipt(context: Context, found: list[Note]) -> None:
+def _write_receipt(context: Context, found: list[Note], *, is_repeated: bool) -> None:
     """Writes the receipt for everything that is open, unless something speaks against it."""
+    if is_repeated:
+        # Everybody with write access can start a run again, much later too. The owner has only said it once.
+        raise Refused("This run was started again, and a command counts only in its first run. Comment again to accept what is open now.")
     api, request, current = context.api, context.request, _acceptable(context, found)
     owner = api.get(f"/repos/{context.repo}")["owner"]
     # As it is now: an event can wait, or be sent again, while the repository goes to somebody else.
@@ -561,8 +567,10 @@ def _is_posted(result: Result, found: list[Note]) -> bool:
     if result.command:
         return result.command in records.served(found)
     current, meta = ledger.read(found), result.meta
-    if start_job.unrecorded(found, result.reviewed) is not None:
-        return True
+    if (note := start_job.unrecorded(found, result.reviewed)) is not None:
+        # Two reviews of the same code can overlap. A request for changes has no ID, so only its round says
+        # that the owner has accepted this one and not the other.
+        return not (verdict.asks(result.answer) and any(receipt.round == note.data["round"] for receipt in acceptance.read(found)))
     if current is None or current.reviewed != result.reviewed or current.basis != meta.basis:
         return False
     return current.checked == result.reviewed or not meta.is_basis

@@ -114,6 +114,9 @@ def _is_everything(view: Ledger, links: Mapping[str, str], most_rows: int | None
     """
     if view.is_incomplete or view.is_blind or not view.report.summary:
         return False
+    if view.asks and len(view.report.summary) == ledger.LONGEST_SUMMARY:
+        # It was cut, and is the only reason for the request.
+        return False
     has_rows = most_rows is None or len(view.open) <= most_rows
     return has_rows and all(entry.id in links or entry.body for entry in view.open)
 

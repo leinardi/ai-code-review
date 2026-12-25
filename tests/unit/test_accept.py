@@ -34,7 +34,7 @@ import pytest
 from test_recovery import BUG, CLEAN, CUT, META, NEWS, SMALL, WRONG, A, B, C, Ended, Runs
 
 from fakes import APP, FORK, OWNER
-from reviewer import acceptance, approval, checks, cli, command, notes, reactions, records, render, settings, summary, verdict
+from reviewer import acceptance, approval, checks, cli, command, ledger, notes, reactions, records, render, settings, summary, verdict
 from reviewer.contract import Answer
 from reviewer.github import GitHubError
 
@@ -78,12 +78,12 @@ class Owner(Runs):
         for name, value in {**known, **values}.items():
             self.monkeypatch.setenv(name, value)
 
-    def serve(self, gate: dict[str, str]) -> int:
-        """The publish job. The review job was skipped, so it has no outputs."""
+    def serve(self, gate: dict[str, str], *, attempt: int = 1) -> int:
+        """The publish job. The review job was skipped, so it has no outputs. attempt: which run of the workflow this is."""
         assert (gate["run"], gate["accept"]) == ("false", "true")
         self.output.write_text("", encoding="utf-8")
         empty = dict.fromkeys(("PLAN", "META", "ANSWER", "LIMIT_RESETS"), "")
-        self.set(REQUEST=gate["request"], REVIEW_RESULT="skipped", **empty)
+        self.set(REQUEST=gate["request"], REVIEW_RESULT="skipped", GITHUB_RUN_ATTEMPT=str(attempt), **empty)
         return cli.run_publish()
 
     def serve_until(self, gate: dict[str, str], is_end: Callable[[str], bool]) -> None:
@@ -432,7 +432,7 @@ def test_repeated_run_only_does_what_is_left(runs: Owner, end: Callable[[str], b
         runs.publish(MORE, command=runs.ask(50))
     if then == "notice":
         runs.publish(None, command=runs.ask(50), result="failure")
-    assert runs.serve(runs.gate(note) if is_whole else gate) == 0
+    assert runs.serve(runs.gate(note) if is_whole else gate, attempt=2) == 0
     assert (len(runs.receipts), runs.replies) == (1, [])
     assert summary.digest(runs.notes) == acceptance.digest(runs.record)
     if then == "round":
@@ -510,6 +510,32 @@ def test_run_that_ends_before_the_receipt_asks_for_another_comment(runs: Owner) 
     runs.serve(gate)
     assert (runs.receipts, runs.check) == ([], checks.RED)
     assert refused(runs, "Comment again")
+
+
+@pytest.mark.parametrize("is_whole", [False, True])
+def test_refused_command_cannot_be_started_again(runs: Owner, is_whole: bool) -> None:
+    runs.publish(WRONG)
+    note = runs.say()
+    gate = runs.gate(note)
+    runs.push(B)
+    runs.serve(gate)
+    assert refused(runs, "no finished review of this version")
+    # Somebody with write access goes back to what the owner has read, and starts the run again.
+    runs.push(A)
+    runs.serve(runs.gate(note) if is_whole else gate, attempt=2)
+    assert is_nothing_accepted(runs)
+    assert refused(runs, "counts only in its first run")
+
+
+def test_command_that_was_never_served_does_not_undo_a_take_back(runs: Owner) -> None:
+    runs.publish(WRONG)
+    gate = runs.gate(runs.say())
+    # Its publish job was cancelled before it began.
+    runs.accept()
+    runs.delete(runs.receipts[0])
+    runs.serve(gate, attempt=2)
+    assert not runs.receipts
+    assert ([entry.id for entry in runs.record.open], runs.check, "APPROVED" in runs.states) == (["r1.1"], checks.RED, False)
 
 
 def test_deleted_command_is_withdrawn_unless_it_has_its_receipt(runs: Owner) -> None:
@@ -605,6 +631,43 @@ def test_receipt_that_does_not_fit_is_not_written(runs: Owner, monkeypatch: pyte
     runs.accept()
     assert is_nothing_accepted(runs)
     assert refused(runs, "too many for one receipt")
+
+
+def test_cancelled_run_takes_it_back_too(runs: Owner) -> None:
+    runs.publish(WRONG)
+    runs.accept()
+    runs.delete(runs.receipts[0])
+    runs.publish(None, command=runs.ask(50), result="cancelled")
+    assert ([entry.id for entry in runs.record.open], runs.check) == (["r1.1"], checks.RED)
+    assert "APPROVED" not in runs.states
+
+
+def test_receipt_does_not_cover_another_review_of_the_same_code(runs: Owner, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Both have started before one of them was published.
+    plan = runs.plan()
+    runs.publish(BARE)
+    runs.accept()
+    runs.delete_summary()
+    monkeypatch.setattr(runs, "plan", lambda command=0: plan)
+    runs.publish(replace(BARE, summary="Something else."))
+    assert (runs.record.round, runs.record.result, runs.check) == (2, verdict.CHANGES, checks.RED)
+    assert runs.states[-1] == "CHANGES_REQUESTED"
+
+
+def test_long_reason_of_a_request_without_findings_is_shown_in_full(runs: Owner) -> None:
+    runs.publish(replace(BARE, summary=f"{'word ' * 700}and this is why"))
+    assert "and this is why" in runs.github.summary
+    runs.accept()
+    assert runs.check == checks.GREEN
+
+
+def test_reason_that_had_to_be_cut_cannot_be_accepted(runs: Owner) -> None:
+    # In the hidden data, each of these takes nine characters.
+    many = tuple(replace(SMELL, title="界" * 200, is_inline=False) for _ in range(20))
+    runs.publish(Answer("界" * 4_000, "request_changes", many))
+    assert (runs.record.result, runs.record.is_blind, len(runs.record.report.summary)) == (verdict.CHANGES, False, ledger.LONGEST_SUMMARY)
+    runs.accept()
+    assert is_nothing_accepted(runs)
 
 
 def test_taking_it_back(runs: Owner) -> None:

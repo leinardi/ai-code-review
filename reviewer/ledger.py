@@ -186,7 +186,8 @@ class Report:
 
     def bare(self) -> Report:
         """Only what a reader cannot do without."""
-        kept = Report(self.description, self.differs, self.summary, self.remark, model=self.model, effort=self.effort, since=self.since)
+        summary = self.summary[:LONGEST_SUMMARY]
+        kept = Report(self.description, self.differs, summary, self.remark, model=self.model, effort=self.effort, since=self.since)
         return replace(
             kept,
             files=self.files,
@@ -485,6 +486,9 @@ def after(current: Ledger | None, done: Round, answer: Answer, shown: list[Findi
     if current and not done.is_full:
         new = replace(new, is_short=current.is_short, is_cut=current.is_cut)
     new = replace(new, is_cut=new.is_cut or answer.is_cut, asks=verdict.asks(answer, new.open))
+    if new.asks:
+        # Then this text is the only reason there is. Where there is no room, bare() cuts it.
+        new = replace(new, report=replace(new.report, summary=answer.summary))
     result = verdict.of(answer, new.open, is_refused=done.is_refused or done.is_blind or new.is_cut)
     # A round that is only written down again can have receipts of its own.
     return _accepted(replace(new, result=result), done.receipts)

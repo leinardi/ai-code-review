@@ -139,6 +139,7 @@ class Runner:
             "GITHUB_SERVER_URL": f"file://{self.work}/server",
             "GITHUB_API_URL": self.address,
             "GITHUB_REPOSITORY": REPO,
+            "GITHUB_RUN_ATTEMPT": "1",
             "GH_TOKEN": self.token,
             "APP_SLUG": APP,
             "REQUEST": json.dumps({"trigger": "auto", "action": "synchronize", "pr": PR, "command": 0, "target": ""}),

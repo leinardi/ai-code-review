@@ -302,15 +302,18 @@ request.
   is accepted. The summary is written anew where it is behind, and the owner repeats the command.
 - **Claude's own request for changes** can come without a finding that explains it. The record
   then has the mark `asks`. A receipt covers the request of its own round only, so that in a later
-  round it blocks again.
+  round it blocks again. Its only reason is Claude's text, so the summary keeps all of it, and
+  cannot be accepted where that has no room. When two reviews of the same code overlap and one is
+  accepted, the other becomes a round of its own.
 - **Not for the owner to accept** are wrong pins and mistakes in the settings: the findings are
   accepted, and the result stays "Changes needed". While findings are missing in the record
   (short, cut or lost), nothing is accepted at all.
 - **Order:** the App's 🚀 on the command, the receipt, the summary, the approval or the end of the
-  request for changes, the check, the reaction. A run that is repeated finds the receipt and only
-  does what comes after it. With the 🚀 and no receipt, the receipt was deleted, or a run ended in
-  between: nothing is accepted, and the reply asks to repeat the command. Nobody but the App can
-  take its reaction away.
+  request for changes, the check, the reaction. A run that somebody starts again
+  (`GITHUB_RUN_ATTEMPT`) finds the receipt and only does what comes after it. Without a receipt it
+  accepts nothing, and the reply asks for a new comment: everybody with write access can start a
+  run again, and the digest cannot tell that the owner has changed their mind. The 🚀 says the
+  same about a command that had a receipt, and nobody but the App can take its reaction away.
 - **Claude** gets the accepted findings with their reasons as data, under `accepted` in
   `earlier.json`, and the prompt has a section about them. Both are there only when something is
   accepted. A full review has no `since/`, so there Claude has to compare the finding with the
