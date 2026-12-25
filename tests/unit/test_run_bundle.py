@@ -35,7 +35,7 @@ from test_git import Repo, numbered
 from test_scope import PullRequest
 
 from fakes import APP, REPO, FakeGitHub, pull
-from reviewer import bundle, cli, ledger, notes, related, settings, verdict
+from reviewer import bundle, cli, ledger, locks, notes, related, settings, staging, verdict
 from reviewer.command import Options
 from reviewer.contract import Answer
 from reviewer.identity import Identity
@@ -127,6 +127,28 @@ def test_first_round_is_full(rounds: Round, approve: bool) -> None:
     assert done["meta"]["is_complete"]
     assert done["data"] == ["diff", "files.txt", "head", "pull-request.json"]
     assert "Read all of them" in done["prompt"]
+
+
+def test_what_nobody_can_read_is_listed(rounds: Round, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whatever Claude says about it."""
+    monkeypatch.setattr(staging, "LARGEST_FILE", 1000)
+    monkeypatch.setattr(locks, "LARGEST_FILE", 10)
+    rounds.change.repo.commit(
+        {"logo.PNG": b"\0a", "big.png": b"\0" * 1001, "a.zip": b"\0a", "large.txt": "x\n" * 600, "Cargo.lock": LOCK.format("2.0.0")}
+    )
+    meta = rounds.run(rounds.change.base, approve=True, exclude=DEFAULT_EXCLUDE, max_changed_lines=1000)["meta"]
+    assert meta["unseen"] == ["a.zip: binary", "big.png: binary"]
+    image = "logo.PNG: an image, looked at only when it matters"
+    assert meta["partial"] == ["large.txt: only its changed lines, too large", image, "Cargo.lock: left out, it is too large"]
+
+
+def test_long_line_is_shown_whole_and_counts_as_many(rounds: Round) -> None:
+    rounds.change.repo.commit({"data.json": f"{'x' * 5000}END\n"})
+    done = rounds.run(rounds.change.base, approve=True, max_changed_lines=100)
+    assert "R1 (4 of 4) +" in done["diff"]
+    assert "END" in done["diff"]
+    small = rounds.run(rounds.change.base, approve=True, max_changed_lines=40)["meta"]
+    assert (small["status"], small["size"] > 50) == (bundle.TOO_LARGE, True)
 
 
 @pytest.mark.parametrize("approve", [True, False])
@@ -292,7 +314,7 @@ def test_lock_file_alone_is_a_new_round(rounds: Round) -> None:
     done = rounds.run(rounds.change.base, approve=False, exclude=DEFAULT_EXCLUDE)
     assert (done["meta"]["status"], done["meta"]["excluded"], done["state"]["is_all_new"]) == (bundle.REVIEW, ["Cargo.lock"], False)
     assert "locks" in done["data"]
-    assert "name every file that it lists as cut or left out under `not_judged`" in done["prompt"]
+    assert "lists those that are cut or left out" in done["prompt"]
     text = (rounds.root / "temp1/ai-code-review/data/locks/001.txt").read_text(encoding="utf-8")
     assert 'R3 +version = "2.0.0"' in text
     # Each one alone, because a result that blocks already says nothing about the others.

@@ -255,6 +255,11 @@ def test_nothing_that_goes_wrong_stops_the_review(tmp_path: Path) -> None:
     assert report.wrong == ()
 
 
+def test_pin_far_to_the_right_is_found() -> None:
+    line = f"R3 +{' ' * 3000}uses: a/b@{'1' * 40} # v1.0.0"
+    assert [pin.action for pin in dependencies.pins([Change("ci.yaml", "modified", lines=[line])])] == ["a/b"]
+
+
 def test_notes_are_written_once_and_never_too_long(tmp_path: Path) -> None:
     fake = FakeGitHub()
     fake.others["/repos/a/b/releases"] = [release("v1.1.0", "x" * 50_000)]
@@ -267,6 +272,7 @@ def test_notes_are_written_once_and_never_too_long(tmp_path: Path) -> None:
     assert notes.endswith(f"{dependencies.CUT}\n")
     assert len(notes) < dependencies.LONGEST + 100
     assert (tmp_path / "dependencies/updates.txt").read_text(encoding="utf-8").count("release notes in 001.txt, incomplete") == 2
+    assert len(report.gaps) == 2
 
 
 def test_packages_of_one_repository_have_their_own_notes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

@@ -31,11 +31,11 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
-from reviewer import diff
+from reviewer import diff, staging
 from reviewer.contract import WITHDRAWN
 from reviewer.diff import Change, Git
 from reviewer.github import Api
@@ -58,6 +58,8 @@ PAUSED = "paused"
 # A command lifts the size limit, but not without end.
 COMMAND_FACTOR = 5
 # <!-- if NAME --> ... <!-- end NAME -->, each on a line of its own. Inside a list they are indented.
+# A line of a diff, as diff.py writes it.
+NUMBERED = re.compile(r"([RL]\d+) ([-+ ])(.*)", re.DOTALL)
 SECTION = re.compile(r"^ *<!-- if ([a-z]+) -->\n(.*?)^ *<!-- end \1 -->\n", re.MULTILINE | re.DOTALL)
 FULL_PART = "full"
 INCREMENTAL_PART = "incremental"
@@ -69,12 +71,14 @@ FETCH_PART = "fetch"
 DEPENDS_PART = "depends"
 LOCKS_PART = "locks"
 CHUNK = 40_000
+# Claude's Read tool shows these.
+IMAGES = (".gif", ".jpeg", ".jpg", ".png", ".webp")
 # For all files with review rules together.
 LONGEST_GUIDANCE = 40_000
 MOST_PROBLEMS = 5
 LONGEST_NAME = 200
 MOST_LISTED = 200
-LISTS = ("excluded", "wrong_pins", "unknown_pins", "unmerged", "unused", "unread_rules", "problems", "wrong_settings")
+LISTS = ("excluded", "wrong_pins", "unknown_pins", "unmerged", "unused", "unread_rules", "problems", "wrong_settings", "unseen", "partial")
 
 
 @dataclass(frozen=True)
@@ -87,7 +91,8 @@ class Meta:
     elsewhere that this one depends on, and unused what its Depends-On lines name without effect.
     unread_rules are the files with review rules that Claude did not get, or not in full. problems is what
     is wrong in the settings this round had, and wrong_settings what would be wrong in them after the
-    merge. basis stands for those that decide what is left out, see Settings.
+    merge. basis stands for those that decide what is left out, see Settings. unseen are the changed files
+    whose content nobody can read here, and partial what Claude did not get in full besides the change.
     """
 
     status: str
@@ -107,6 +112,8 @@ class Meta:
     unread_rules: tuple[str, ...] = ()
     problems: tuple[str, ...] = ()
     wrong_settings: tuple[str, ...] = ()
+    unseen: tuple[str, ...] = ()
+    partial: tuple[str, ...] = ()
     basis: str = ""
 
     def as_dict(self) -> dict[str, Any]:
@@ -140,6 +147,20 @@ def measure(git: Git, reviewed: Identity, excluded: Sequence[str], limit: int, s
     status = NOTHING if not kept and not since else TOO_LARGE if size > limit else REVIEW
     changes = diff.read(git, base, head, excluded) if status == REVIEW else []
     return Meta(status, size, limit, len(kept), left_out), changes
+
+
+def with_gaps(meta: Meta, changes: list[Change], staged: Staged, gaps: Sequence[str]) -> Meta:
+    """Adds what of the change this review cannot see. gaps are those in lock files and release notes."""
+    there = [change for change in changes if change.status != diff.STATUS["D"]]
+    binary = {change.path for change in there if diff.BINARY in change.lines}
+    images = {path for path in binary if PurePosixPath(path).suffix.lower() in IMAGES and path not in staged.omitted}
+    unseen = dict.fromkeys(sorted(binary - images), "binary")
+    # The changed lines of any other file are in the diff, however large it is.
+    unseen |= {change.path: "submodule" for change in there if staged.omitted.get(change.path) == staging.SUBMODULE}
+    left_out = {change.path: staged.omitted[change.path] for change in there if change.path in staged.omitted and change.path not in unseen}
+    partial = [f"{path}: only its changed lines, {reason}" for path, reason in left_out.items() if reason != staging.LINK]
+    partial += [f"{path}: an image, looked at only when it matters" for path in sorted(images)]
+    return replace(meta, unseen=tuple(f"{path}: {reason}" for path, reason in unseen.items()), partial=(*partial, *gaps))
 
 
 def excluded_files(git: Git, base: str, head: str, excluded: Sequence[str]) -> list[str]:
@@ -212,6 +233,18 @@ def description(api: Api, pr: int) -> dict[str, Any]:
     }
 
 
+def _pieces(line: str) -> list[str]:
+    """A line of a diff, in pieces when it is very long. Of an unchanged one, the start is enough."""
+    match = NUMBERED.fullmatch(line)
+    if match is None or len(match[3]) <= diff.LONGEST_LINE:
+        return [line]
+    where, sign, content = match.groups()
+    parts = [content[start : start + diff.LONGEST_LINE] for start in range(0, len(content), diff.LONGEST_LINE)]
+    if sign == " ":
+        return [f"{where} {sign}{parts[0]} [unchanged, {len(content) - len(parts[0])} more characters]"]
+    return [f"{where} ({number} of {len(parts)}) {sign}{part}" for number, part in enumerate(parts, 1)]
+
+
 def _chunks(changes: list[Change]) -> list[str]:
     """The diff in files Claude can read in one go. A file that is cut repeats its title."""
     parts: list[str] = []
@@ -219,7 +252,7 @@ def _chunks(changes: list[Change]) -> list[str]:
     length = 0
     for change in changes:
         title = f"=== {change.title}"
-        for line in (title, *change.lines, ""):
+        for line in (title, *(piece for whole in change.lines for piece in _pieces(whole)), ""):
             if length + len(line) > CHUNK and length:
                 parts.append("\n".join(current))
                 current = [] if line == title else [f"{title}, continued"]

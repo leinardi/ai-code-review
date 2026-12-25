@@ -93,6 +93,22 @@ def test_line_numbers(repo: Repo) -> None:
     assert change.hunk(RIGHT, 20) is None
 
 
+def test_very_long_lines(repo: Repo) -> None:
+    long = "a" * 1500
+    base = repo.commit({"a.txt": f"{long}old\n{'c' * 1600}\n"})
+    head = repo.commit({"a.txt": f"{long}new\n{'c' * 1600}\n{'b' * 1500}\r\n"})
+    [change] = diff.read(repo.bare, base, head, [])
+    # Whatever compares lines, such as the check of pinned actions, gets them whole.
+    assert f"R1 +{long}new" in change.lines
+    pieces = [piece for line in change.lines for piece in bundle._pieces(line)]
+    assert [piece for piece in pieces if piece.endswith(("old", "new"))] == ["L1 (2 of 2) -old", "R1 (2 of 2) +new"]
+    assert f"R2  {'c' * 1500} [unchanged, 100 more characters]" in pieces
+    assert f"R3 +{'b' * 1500}" in pieces
+    # One line of 1,503 characters counts as 16, both on the old and on the new side.
+    assert diff.size(repo.bare, base, head, []) == 16 + 16 + 1
+    assert diff.size(repo.bare, base, head, ["a.txt"]) == 0
+
+
 def test_every_kind_of_change(repo: Repo) -> None:
     base = repo.commit({"gone.txt": "gone\n", "old name.txt": numbered(20), "kind": "text\n", "binary": b"\0a", "z.txt": "a"})
     repo.commit({"gone.txt": None, "old name.txt": None, 'new "name".txt': numbered(20, l3="x"), "added.txt": "a\n"})

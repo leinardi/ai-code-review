@@ -136,6 +136,8 @@ class Report:
     unread_rules: tuple[str, ...] = ()
     problems: tuple[str, ...] = ()
     wrong_settings: tuple[str, ...] = ()
+    unseen: tuple[str, ...] = ()
+    partial: tuple[str, ...] = ()
     is_exempt: bool = False
 
     @classmethod
@@ -161,6 +163,8 @@ class Report:
             unread_rules=_items(meta.unread_rules),
             problems=_items(meta.problems),
             wrong_settings=_items(meta.wrong_settings),
+            unseen=_items(meta.unseen),
+            partial=_items(meta.partial),
             is_exempt=meta.is_exempt,
         )
 
@@ -185,6 +189,7 @@ class Report:
             unread_rules=self.unread_rules[:MOST_BARE],
             problems=self.problems[:MOST_BARE],
             wrong_settings=self.wrong_settings[:MOST_BARE],
+            unseen=self.unseen[:MOST_BARE],
             is_exempt=self.is_exempt,
         )
 

@@ -32,8 +32,7 @@ Everything about the pull request is in {{data}}:
 <!-- if locks -->
 - `locks/`: what this round changes in lock files, in numbered files. They are left out of the other
   diffs and are not under review. Search them for the version that a dependency really gets.
-  Read
-  `locks/files.txt`, and name every file that it lists as cut or left out under `not_judged`.
+  `locks/files.txt` lists those that are cut or left out. The summary names them by itself.
 <!-- end locks -->
 <!-- if related -->
 - `related/`: other repositories that this one works with, see below.
@@ -46,6 +45,9 @@ Everything about the pull request is in {{data}}:
 
   In the diffs, each line starts with its side and number: `R12 +` is added as line 12 of the new
   file, `L12 -` was removed as line 12 of the old one, and `R12` is an unchanged line for context.
+  `R12 (2 of 4) +` is the second piece of a very long line 12. In `head/` such a line can be cut
+  when you read it, so go by the pieces. `(binary)` stands for content that is no text: look at an
+  image in `head/` when it matters for the change.
 
 - `pull-request.json`: title, description, author and commit messages. They say what the change is
   meant to do.
@@ -151,7 +153,7 @@ The change updates dependencies. Start with `dependencies/updates.txt`. For each
 - Search `head/` for where this repository uses that: calls, options, inputs of an action, versions
   of a runtime. Report what breaks as a finding, and name the release that changed it.
 - A breaking change that this repository does not use is no finding. Say in the `summary` which ones
-  you looked for, and name notes that are missing or incomplete under `not_judged`.
+  you looked for. The summary names missing and incomplete notes by itself.
 
 A pinned action whose commit is not the one of its version is a security problem, of severity
 `high`. A tag such as `v4` can move, so for those the difference alone proves nothing.

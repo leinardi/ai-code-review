@@ -359,6 +359,19 @@ class Report:
         return tuple(item.line for item in self.pins if item.is_wrong)
 
     @property
+    def gaps(self) -> tuple[str, ...]:
+        """The updates whose release notes Claude does not get, or not in full."""
+        named = {update: f"{update.name} {update.old} to {update.new}" for update in self.updates}
+        states = {update: self.state(update) for update in self.updates}
+        return tuple(f"{named[update]}: {state}" for update, state in states.items() if state)
+
+    def state(self, update: Update) -> str:
+        """What is missing. Never says that there are no notes when nobody has looked."""
+        if self.texts.get(update):
+            return "release notes incomplete" if self.texts[update].endswith((CUT, UNREAD)) else ""
+        return "no release notes found" if update in self.texts or not update.repo else "release notes not looked up"
+
+    @property
     def unknown(self) -> tuple[str, ...]:
         return tuple(item.line for item in self.pins if item.is_unknown)
 
@@ -402,11 +415,9 @@ def _cut(text: str, longest: int) -> str:
 
 
 def _where(update: Update, report: Report, files: dict[Update, str]) -> str:
-    """Never says that there are no notes when nobody has looked, or that they are all there when some are not."""
     if update in files:
-        is_part = report.texts[update].endswith((CUT, UNREAD))
-        return f"release notes in {files[update]}{', incomplete' if is_part else ''}"
-    return "no release notes found" if update in report.texts or not update.repo else "release notes not looked up"
+        return f"release notes in {files[update]}{', incomplete' if report.state(update) else ''}"
+    return report.state(update)
 
 
 def write(folder: Path, report: Report) -> None:

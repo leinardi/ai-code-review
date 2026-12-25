@@ -587,7 +587,9 @@ def _review(context: Context, result: Result, known: Ledger, event: str, place: 
     for inline in (comments, []) if comments else ([],):
         url = place["html_url"]
         visible = (
-            render.approval_text(url, known.result, is_exempt=result.meta.is_exempt) if event == APPROVE else render.review_text(url, len(inline))
+            render.approval_text(url, known.result, is_exempt=result.meta.is_exempt, is_partial=bool(result.meta.unseen))
+            if event == APPROVE
+            else render.review_text(url, len(inline))
         )
         # Without commit_id GitHub attaches a review to the newest commit.
         review = {"commit_id": result.reviewed.head, "event": event, "body": f"{visible}\n\n{notes.hide(data)}", "comments": inline}
