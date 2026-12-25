@@ -35,6 +35,7 @@ from reviewer import bundle, ledger, notes, publish, render, start, threads, ver
 from reviewer.bundle import Meta
 from reviewer.contract import Account, Answer, Finding, parse
 from reviewer.diff import Change
+from reviewer.github import GitHubError
 from reviewer.identity import Identity
 from reviewer.settings import Settings
 from reviewer.start import Request
@@ -199,11 +200,61 @@ def test_reviews_of_v0_7_0_are_hidden_unless_they_wait_for_a_change() -> None:
     github.threads = [github.thread("thread-1", notes.hide({"kind": notes.FINDING, "id": "r1.1"}))]
     first, second = (item["id"] for item in github.reviews)
     review(github, B, Answer("One more.", "approve", (finding(),)), later(A))
-    # The open bug keeps the first one visible. The new review has no text, and stays.
+    # The open bug keeps the first one visible, and the new review is the newest.
     assert github.hidden == [second]
     github.threads[0]["isResolved"] = True
     review(github, C, CLEAN, later(B))
     assert github.hidden == [second, first]
+
+
+def test_only_the_newest_review_and_those_with_open_conversations_stay() -> None:
+    github = FakeGitHub(pull())
+    review(github, A, Answer("Two.", "approve", (finding("bug"), finding("small", "medium"))))
+    review(github, B, Answer("One more.", "approve", (finding("new"),), (Account("r1.1", "fixed", ""),)), later(A))
+    first, second = (item["id"] for item in github.reviews)
+    assert github.hidden == []
+    # The minor finding of round 1 is still open, also when nothing blocks the merge any more.
+    fixed = Answer("Fixed.", "approve", (finding("last"),), (Account("r2.1", "fixed", ""),))
+    review(github, C, fixed, later(B))
+    assert github.hidden == [second]
+    github.threads[1]["isResolved"] = True
+    # This round is silent, so the review of the round before stays.
+    review(github, "d" * 40, Answer("Fixed.", "approve", (), (Account("r3.1", "fixed", ""),)), later(C))
+    assert len(github.reviews) == 3
+    assert github.hidden == [second, first]
+
+
+def test_open_conversation_keeps_its_review_when_the_ledger_is_lost() -> None:
+    github = FakeGitHub(pull())
+    review(github, A, Answer("One.", "approve", (finding(),)))
+    github.comments[0]["editor"] = github.actor(OWNER, "User")
+    review(github, B, Answer("Another.", "approve", (finding("new"),)))
+    assert len(github.reviews) == 2
+    assert github.hidden == []
+
+
+def test_finding_without_a_conversation_keeps_no_review() -> None:
+    github = FakeGitHub(pull())
+    review(github, A, Answer("Two.", "approve", (finding("bug"), finding("elsewhere", is_inline=False))))
+    review(github, B, Answer("Another.", "approve", (finding("new"),), (Account("r1.1", "fixed", ""),)), later(A))
+    assert [entry.id for entry in known(github).open] == ["r1.2", "r2.1"]
+    assert github.hidden == [github.reviews[0]["id"]]
+
+
+def test_failure_to_hide_does_not_fail_the_round(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    github = FakeGitHub(pull())
+    review(github, A, Answer("One.", "approve", (finding(),)))
+    graphql = github.graphql
+
+    def refuse(query: str, variables: dict[str, Any]) -> Any:
+        if "minimizeComment" in query:
+            raise GitHubError(403, "refused")
+        return graphql(query, variables)
+
+    monkeypatch.setattr(github, "graphql", refuse)
+    review(github, B, Answer("One more.", "approve", (finding("new"),), (Account("r1.1", "fixed", ""),)), later(A))
+    assert known(github).round == 2
+    assert "is not hidden" in capsys.readouterr().out
 
 
 def test_size_notice_comes_and_goes() -> None:

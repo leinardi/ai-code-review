@@ -145,8 +145,11 @@ from the pull request. A caller has no other place for a setting, so nothing has
 - **Threads:** each inline comment carries its finding's ID in hidden data. That is how replies are
   found, and which threads `resolve.yaml` gets. In later rounds, low findings and nits are only in
   the summary.
-- **Reviews of v0.7.0** have a text of their own. They are hidden after the next review, except one
-  with an open finding that asks for a change and whose thread nobody has resolved.
+- **Older reviews** are hidden as outdated after a round or a repeated approval, so that the newest
+  one stands out. An older one stays while one of its threads is not resolved, because GitHub folds
+  the threads away with their review. The thread of a finding that the ledger has as closed does not
+  count, since `resolve.yaml` resolves it only afterwards. If hiding fails, there is only a warning
+  in the log.
 
 A push with an identical diff can still break the pull request, because something it uses changed.
 Skipping therefore says "no new review", never "approved". The ledger has both: `reviewed` is the
@@ -571,6 +574,7 @@ Run on 2026-12-25 with Sonnet, with approvals on a branch of its own.
 | A reviewed pull request retargeted to another branch and back, with no approval required | the green check is replaced by a yellow one, and the merge is blocked |
 | A line with a second statement 1,800 characters to the right | found, a request for changes |
 | An image and a page about it | the image was looked at, no findings |
+| A bug and a nit; the bug fixed and a new one; everything fixed | after round 2 the first review stays because of the nit; after round 3 both are hidden as outdated, and only the approval is left |
 | Eight real runs with Opus whose transcripts were kept, encrypted: a workflow that pins an older version of a shared action and its next round, updates by Dependabot, a hostile pull request, and #30 with six planted bugs | no refused or failed call, nothing read outside the data folder, no token in a transcript; the older version was fetched, and four of the six bugs were found, as in the benchmark |
 
 Not tested there: a file that GitHub does not give, and an App without the permission for checks. The
