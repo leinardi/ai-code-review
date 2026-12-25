@@ -276,6 +276,12 @@ class Ledger:
         return [entry for entry in self.entries if not entry.is_closed]
 
     @property
+    def acceptances(self) -> list[Receipt]:
+        """The receipts that still make a difference."""
+        used = {entry.accepted for entry in self.standing if entry.accepted}
+        return [receipt for receipt in self.receipts if receipt.url in used or (receipt.asks and receipt.round == self.round)]
+
+    @property
     def recorded(self) -> str:
         """The result without anything the owner has accepted."""
         is_covered = self.asks or any(entry.accepted and entry.is_blocking for entry in self.standing)
@@ -312,11 +318,11 @@ def _accepted(known: Ledger, receipts: tuple[Receipt, ...]) -> Ledger:
 
     def marked(entry: Entry) -> Entry:
         url = next((receipt.url for receipt in receipts if receipt.covers(entry)), "")
-        return replace(entry, accepted=url) if url and not entry.is_closed else entry
+        return replace(entry, accepted="" if entry.is_closed else url)
 
     now = replace(known, entries=tuple(marked(entry) for entry in known.entries), receipts=receipts)
     is_covered = any(receipt.asks and receipt.round == known.round for receipt in receipts)
-    if not is_covered and not any(entry.accepted for entry in now.entries):
+    if not is_covered and not any(entry.accepted for entry in now.standing):
         return now
     # What a script has found is not for the owner to accept, and neither is what is missing.
     is_refused = now.is_blind or now.is_cut or bool(now.report.wrong_pins or now.report.wrong_settings)
@@ -444,7 +450,7 @@ class Round:
     """A review that goes into the ledger. is_full: it looked at the whole pull request, and not only at what
     was new. is_complete: it knew everything the target branch gained.
     is_refused: a script has found something that must change. command is the one it serves. basis is that
-    of the settings it had.
+    of the settings it had. receipts are all there are, also when the record they were for is gone.
     """
 
     number: int
@@ -456,6 +462,7 @@ class Round:
     command: int = 0
     report: Report = Report()
     basis: str = ""
+    receipts: tuple[Receipt, ...] = ()
 
 
 def after(current: Ledger | None, done: Round, answer: Answer, shown: list[Finding]) -> Ledger:
@@ -472,10 +479,10 @@ def after(current: Ledger | None, done: Round, answer: Answer, shown: list[Findi
     new = Ledger(done.number, done.reviewed, "", tuple(entries), checked, done.report, done.command, is_blind=done.is_blind, basis=done.basis)
     if current and not done.is_full:
         new = replace(new, is_short=current.is_short, is_cut=current.is_cut)
-    new = replace(new, is_cut=new.is_cut or answer.is_cut, asks=verdict.asks(answer, new.open), receipts=current.receipts if current else ())
+    new = replace(new, is_cut=new.is_cut or answer.is_cut, asks=verdict.asks(answer, new.open))
     result = verdict.of(answer, new.open, is_refused=done.is_refused or done.is_blind or new.is_cut)
-    is_accepted = any(entry.accepted for entry in new.standing)
-    return replace(new, result=verdict.NITS if is_accepted and result == verdict.CLEAN else result)
+    # A round that is only written down again can have receipts of its own.
+    return _accepted(replace(new, result=result), done.receipts)
 
 
 def _accounted(entry: Entry, account: Account | None, done: Round) -> Entry:

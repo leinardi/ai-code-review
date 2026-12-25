@@ -28,6 +28,8 @@ the findings as open, so without its receipt a finding is open again. ledger.rea
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING, Any
@@ -114,6 +116,13 @@ def body(receipt: Receipt, links: Mapping[str, str]) -> str:
     bare = replace(receipt, items=tuple(replace(item, problem="") for item in receipt.items))
     texts = (f"{_visible(receipt, links)}\n\n{notes.hide({'kind': notes.ACCEPTED, **known.as_dict()})}" for known in (receipt, bare))
     return next((whole for whole in texts if len(whole) <= LONGEST), "")
+
+
+def digest(current: Ledger) -> str:
+    """Stands for all that the summary of this state shows: the record, the receipts, and what follows from both."""
+    view = {"record": current.as_dict(), "receipts": [{**receipt.as_dict(), "url": receipt.url} for receipt in current.receipts]}
+    view |= {"open": [entry.id for entry in current.open], "result": current.result}
+    return hashlib.sha256(json.dumps(view, sort_keys=True).encode()).hexdigest()
 
 
 def _visible(receipt: Receipt, links: Mapping[str, str]) -> str:

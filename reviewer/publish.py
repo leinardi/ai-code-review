@@ -32,7 +32,23 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
-from reviewer import approval, bundle, checks, identity, ledger, notes, reactions, records, render, settings, summary, text, threads, verdict
+from reviewer import (
+    acceptance,
+    approval,
+    bundle,
+    checks,
+    identity,
+    ledger,
+    notes,
+    reactions,
+    records,
+    render,
+    settings,
+    summary,
+    text,
+    threads,
+    verdict,
+)
 from reviewer import start as start_job
 from reviewer.bundle import Meta
 from reviewer.contract import Answer
@@ -220,8 +236,8 @@ def _recovered(context: Context) -> tuple[list[Note], bool]:
         # Can differ from what was posted, when the findings are lost, or the receipt that has accepted them.
         reason = approval.MAY_BE_LOST if current.is_blind else approval.ASKS
         approval.dismiss_approvals(context.api, context.pr, context.app, reason)
-    if current and is_pending:
-        _save(context, found, current)
+    if current and (is_pending or summary.is_stale(found, current)):
+        _save(context, found, current, None if is_pending else summary.notice_of(found))
         found = _notes(context)
     if current:
         _confirm(context, found, current)
@@ -237,10 +253,10 @@ def _links(context: Context) -> dict[str, str]:
     return {thread.finding: thread.url for thread in _threads(context)}
 
 
-def _save(context: Context, found: list[Note], current: Ledger) -> str:
+def _save(context: Context, found: list[Note], current: Ledger, notice: Notice | None = None) -> str:
     """Writes the summary of a finished round, and returns its address."""
     links = _links(context)
-    body = summary.page(summary.kept(current, links, summary.LARGEST_RECORD), links)
+    body = summary.page(summary.kept(current, links, summary.LARGEST_RECORD), links, notice)
     return str(summary.put(context.api, context.pr, summary.place(context.api, context.app, context.pr, found), body)["html_url"])
 
 
@@ -404,6 +420,7 @@ def _approve_again(context: Context, current: Ledger, found: list[Note]) -> None
         return
     place = summary.place(context.api, context.app, context.pr, found)
     visible = render.EXEMPT_AGAIN if current.report.is_exempt else render.LGTM_AGAIN
+    visible = render.accepted_text(current) if current.acceptances else visible
     body = f"{visible}\n\n{notes.hide(_data(REUSED, 0, now) | {'summary': place})}"
     posted = context.api.post(f"pulls/{context.pr}/reviews", {"commit_id": now.head, "event": APPROVE, "body": body, "comments": []})
     _withdraw_if_changed(context, posted["id"], now, current.basis)
@@ -459,7 +476,7 @@ def _reviewed(context: Context, result: Result, found: list[Note]) -> str:
         return reactions.KEEP
     pull = context.api.get(f"pulls/{context.pr}")
     remark = _remark(context, pull, result.meta.basis, is_sound=not result.meta.problems)
-    now, answer = _round(result, current, remark, number=ledger.last_round(found) + 1, is_blind=ledger.is_blind(found))
+    now, answer = _round(result, current, remark, number=ledger.last_round(found) + 1, found=found)
     if identity.of(context.api, pull) != reviewed:
         return _outdated(context, result, now, found)
     known = summary.kept(now)
@@ -502,11 +519,11 @@ def _repair(context: Context, result: Result, found: list[Note]) -> None:
     if note is None or note.data.get("command") != (result.command or None):
         return
     remark = _remark(context, context.api.get(f"pulls/{context.pr}"), result.meta.basis, is_sound=not result.meta.problems)
-    now, _ = _round(result, ledger.read(found), remark, number=note.data["round"], is_blind=ledger.is_blind(found))
+    now, _ = _round(result, ledger.read(found), remark, number=note.data["round"], found=found)
     _save(context, found, summary.kept(now, _links(context)))
 
 
-def _round(result: Result, current: Ledger | None, remark: str, *, number: int, is_blind: bool) -> tuple[Ledger, Answer]:
+def _round(result: Result, current: Ledger | None, remark: str, *, number: int, found: list[Note]) -> tuple[Ledger, Answer]:
     """The state after this review, and the answer with its new IDs."""
     answer, meta = ledger.numbered(result.answer, number), result.meta
     shown = render.shown(answer)
@@ -514,7 +531,8 @@ def _round(result: Result, current: Ledger | None, remark: str, *, number: int, 
     is_refused = bool(meta.wrong_pins or meta.wrong_settings)
     # In an exempt change, nobody has looked at anything.
     is_full = not meta.since and not meta.is_exempt
-    done = ledger.Round(number, result.reviewed, is_full, meta.is_basis, is_refused, is_blind, result.command, report, meta.basis)
+    is_blind, receipts = ledger.is_blind(found), acceptance.read(found)
+    done = ledger.Round(number, result.reviewed, is_full, meta.is_basis, is_refused, is_blind, result.command, report, meta.basis, receipts)
     return ledger.after(current, done, answer, shown), answer
 
 
@@ -603,11 +621,11 @@ def _review(context: Context, result: Result, known: Ledger, event: str, place: 
     comments = render.comments(result.answer, result.meta)
     for inline in (comments, []) if comments else ([],):
         url = place["html_url"]
-        visible = (
-            render.approval_text(url, known.result, is_exempt=result.meta.is_exempt, is_partial=bool(result.meta.unseen))
-            if event == APPROVE
-            else render.review_text(url, len(inline))
-        )
+        visible = render.review_text(url, len(inline))
+        if event == APPROVE and known.acceptances:
+            visible = render.accepted_text(known, url)
+        elif event == APPROVE:
+            visible = render.approval_text(url, known.result, is_exempt=result.meta.is_exempt, is_partial=bool(result.meta.unseen))
         # Without commit_id GitHub attaches a review to the newest commit.
         review = {"commit_id": result.reviewed.head, "event": event, "body": f"{visible}\n\n{notes.hide(data)}", "comments": inline}
         try:

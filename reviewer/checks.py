@@ -41,6 +41,7 @@ GREEN = "success"
 RED = "failure"
 # No conclusion: the check is still running, which blocks a merge as well. For whatever is no error.
 PENDING = "in_progress"
+ACCEPTED = "With accepted findings"
 UNUSABLE = "The settings cannot be used"
 WAITING = (PENDING, "Not reviewed yet", "There is no finished review of this commit. If none is running, comment `/review`.")
 PUBLISHING = (PENDING, "Publishing the review", "If this does not change, publishing has failed. Comment `/review` then.")
@@ -119,16 +120,21 @@ def settle(api: Api, repo: str, app: str, pr: int, look: Look) -> bool:
         _take_back(api, app, code)
         return False
     if not is_shared(api, app, *code):
-        _turn_green(api, app, pr, now, rules.basis, look)
+        texts = ("No blocking findings", f"See the summary in #{pr}.")
+        if current.acceptances:
+            texts = (ACCEPTED, f"The summary in #{pr} says what the owner has accepted, and which remarks are open.")
+        _turn_green(api, app, pr, now, rules.basis, look, texts)
     return True
 
 
-def _turn_green(api: Api, app: str, pr: int, now: Identity, basis: str, look: Look) -> None:  # noqa: PLR0913, PLR0917
+def _turn_green(  # noqa: PLR0913, PLR0917
+    api: Api, app: str, pr: int, now: Identity, basis: str, look: Look, texts: tuple[str, str]
+) -> None:
     """The only place that does. Looks once more afterwards: whatever came in the meantime has looked before
     this check was there. basis is that of the review it stands for.
     """
     code = (now.head, now.base)
-    report(api, app, code, (GREEN, "No blocking findings", f"See the summary in #{pr}."))
+    report(api, app, code, (GREEN, *texts))
     if is_shared(api, app, *code):
         return
     rules = look()

@@ -36,7 +36,7 @@ from typing import Any
 import pytest
 
 from fakes import APP, APP_ID, APPROVING, BASIS, OWNER, REPO, RULES, FakeGitHub, pull
-from reviewer import approval, bundle, checks, cli, ledger, notes, publish, records, render, rounds, settings, start, summary, verdict
+from reviewer import acceptance, approval, bundle, checks, cli, ledger, notes, publish, records, render, rounds, settings, start, summary, verdict
 from reviewer.bundle import Meta
 from reviewer.command import Options
 from reviewer.contract import Account, Answer, Finding
@@ -115,7 +115,11 @@ class Runs:
         }
         for name, value in values.items():
             self.monkeypatch.setenv(name, value)
-        return cli.run_publish()
+        code = cli.run_publish()
+        known = ledger.read(self.notes)
+        # What the summary says that it shows is what the next job reads.
+        assert known is None or summary.digest(self.notes) in ("", acceptance.digest(known))
+        return code
 
     def reconcile(self) -> None:
         for name, value in {

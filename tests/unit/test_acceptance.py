@@ -31,8 +31,8 @@ from typing import Any
 import pytest
 from test_recovery import BUG, CLEAN, CLOSED, CUT, LONG, META, NEWS, SMALL, WRONG, A, B, C, Runs, big, is_review
 
-from fakes import APP, BASIS, OWNER, REPO
-from reviewer import acceptance, checks, ledger, notes, render, start, summary, verdict
+from fakes import APP, BASIS, OWNER, REPO, RULES
+from reviewer import acceptance, bundle, checks, ledger, notes, publish, render, settings, start, summary, verdict
 from reviewer.acceptance import Receipt
 from reviewer.contract import Account, Answer
 from reviewer.identity import Identity
@@ -292,3 +292,176 @@ def test_accepted_finding_gives_its_text_first(runs: Runs) -> None:
     marked = replace(known, entries=(replace(known.entries[0], accepted="url"), known.entries[1]))
     views = list(summary._without_texts(marked, {}))
     assert [[bool(entry.body) for entry in view.entries] for view in views] == [[True, True], [False, True], [False, False]]
+
+
+# What the summary shows.
+
+
+def is_bound(runs: Runs) -> bool:
+    return summary.digest(runs.notes) == acceptance.digest(runs.record)
+
+
+def test_summary_stands_for_the_record_the_receipts_and_the_result(runs: Runs) -> None:
+    runs.publish(Answer("Two.", "request_changes", (BUG, SMELL)))
+    first = summary.digest(runs.notes)
+    assert is_bound(runs)
+    runs.publish(None, command=runs.ask(50), result="failure")
+    assert is_bound(runs)
+    assert summary.digest(runs.notes) != first
+    accept(runs)
+    assert not is_bound(runs)
+    # The next run shows it.
+    runs.reconcile()
+    assert is_bound(runs)
+    [note] = receipts(runs)
+    note["body"] = note["body"].replace("meant so", "fine")
+    assert not is_bound(runs)
+    runs.reconcile()
+    delete(runs, note)
+    assert not is_bound(runs)
+    runs.reconcile()
+    assert is_bound(runs)
+
+
+def test_summary_that_does_not_show_every_finding_stands_for_nothing(runs: Runs) -> None:
+    long = replace(BUG, problem="é" * 900, impact="é" * 900, fix="é" * 900, is_inline=False)
+    many = Answer("Many.", "request_changes", tuple(replace(long, title=f"Bug {number}") for number in range(15)))
+    runs.publish(many)
+    assert (len(runs.record.open), runs.record.is_short, runs.record.is_blind) == (15, False, False)
+    assert summary.digest(runs.notes) == ""
+
+
+def record_of(count: int, **changes: Any) -> ledger.Ledger:
+    entry = ledger.Entry("r1.1", "a.py", 3, "high", "tests", "T", "It fails.", is_blocking=True)
+    entries = tuple(replace(entry, id=f"r1.{number}") for number in range(1, count + 1))
+    known = ledger.Ledger(1, Identity(A, "main", C), verdict.CHANGES, entries, report=ledger.Report(summary="Fine."))
+    return replace(known, **changes)
+
+
+def test_only_a_whole_view_shows_everything() -> None:
+    links = {f"r1.{number}": "https://github.test/1" for number in range(1, 31)}
+    whole, bare = record_of(30), record_of(1, entries=(record_of(1).entries[0].short(),))
+    assert summary._is_everything(whole, links, None)
+    assert summary._is_everything(whole, links, 30)
+    assert not summary._is_everything(whole, links, 20)
+    # The text is here, or in the conversation.
+    assert summary._is_everything(record_of(1), {}, None)
+    assert summary._is_everything(bare, links, None)
+    assert not summary._is_everything(bare, {}, None)
+    assert not summary._is_everything(record_of(1, report=ledger.Report()), links, None)
+    for mark in ("is_short", "is_cut", "is_blind"):
+        assert not summary._is_everything(record_of(1, **{mark: True}), links, None)
+
+
+def test_heading_alone_stands_for_nothing() -> None:
+    known = record_of(1)
+    links = {"r1.1": "https://github.test/1"}
+    small, large = (summary.page(known, links, ledger.Notice("Not reviewed", "x" * size)) for size in (10, 90_000))
+    assert '"whole"' in small
+    assert large.startswith("### ⚠️ Not reviewed\n\n<sub>")
+    assert '"whole"' not in large
+
+
+def test_texts_after_an_acceptance(runs: Runs) -> None:
+    runs.publish(Answer("Two.", "request_changes", (BUG, SMELL)))
+    accept(runs, reason="See @you <!-- x -->")
+    [receipt] = receipts(runs)
+    runs.push(B)
+    runs.publish(CLEAN, meta=NEWS)
+    body = runs.github.summary
+    assert body.startswith("### ✅ Ready to merge, with accepted findings\n")
+    assert f"> - [2 findings]({receipt['url']}), by `{OWNER}`: See" in body
+    assert "@you" not in body
+    assert "Prompt for AI agents" not in body
+    assert "| Open |" not in body
+    assert runs.github.reviews[-1]["body"].startswith(f"Approved. The owner has [accepted findings]({receipt['url']}). See the [summary](")
+    assert "LGTM" not in runs.github.reviews[-1]["body"]
+    assert runs.github.checks[-1]["output"]["title"] == checks.ACCEPTED
+    # An approval that is given again says the same.
+    runs.github.reviews[-1]["state"] = "DISMISSED"
+    runs.push("d" * 40)
+    runs.publish(None, meta=replace(NEWS, status=bundle.UNCHANGED, since=B))
+    assert (runs.states[-1], runs.github.reviews[-1]["body"].startswith("Approved. The owner has")) == ("APPROVED", True)
+
+
+@pytest.mark.parametrize("change", ["deleted", "edited"])
+def test_summary_without_room_is_not_left_behind_either(runs: Runs, change: str) -> None:
+    runs.publish(WRONG)
+    accept(runs)
+    runs.push(B)
+    runs.publish(Answer("Many.", "approve", SMALL), meta=NEWS)
+    assert runs.record.is_short
+    assert summary.digest(runs.notes) == ""
+    assert "with accepted findings" in runs.github.summary
+    [note] = receipts(runs)
+    if change == "deleted":
+        delete(runs, note)
+    else:
+        note["editor"] = runs.github.actor("writer", "User")
+    runs.reconcile()
+    assert runs.github.summary.startswith("### 🔴 Changes needed\n")
+    assert "| 🔴 | [Bug](" in runs.github.summary
+    assert note["url"] not in runs.github.summary
+
+
+def test_changed_receipt_leaves_a_notice_in_the_summary(runs: Runs) -> None:
+    runs.publish(WRONG)
+    accept(runs)
+    runs.push(B)
+    runs.publish(None, result="failure")
+    before = notes.reveal(runs.github.summary)
+    delete(runs, receipts(runs)[0])
+    runs.reconcile()
+    after = notes.reveal(runs.github.summary)
+    assert before is not None
+    assert after is not None
+    assert after["notice"] == before["notice"]
+    assert runs.github.summary.startswith("### ⚠️ Not reviewed: bbbbbbb\n\nThe review failed ([log](https://run.test)).")
+    assert "🔴 Changes needed" in runs.github.summary
+    # Back at the reviewed version, it goes as ever.
+    runs.push(A)
+    runs.publish(None)
+    assert runs.github.summary.startswith("### 🔴 Changes needed\n")
+
+
+def test_round_that_is_written_down_again_has_its_receipt(runs: Runs) -> None:
+    runs.publish(WRONG)
+    accept(runs)
+    plan = start.Plan(start.RUN, "", runs.record.reviewed)
+    runs.delete_summary()
+    context = publish.Context(runs.github, REPO, APP, runs.request(0), RULES, settings.Reader(runs.github))
+    publish.publish(context, publish.Job("success", plan, META, WRONG, "https://run.test"))
+    assert runs.github.summary.startswith("### ✅ Ready to merge, with accepted findings\n")
+    assert is_bound(runs)
+
+
+def test_approval_says_what_is_still_open_or_not_reviewed(runs: Runs) -> None:
+    runs.publish(WRONG)
+    accept(runs)
+    runs.push(B)
+    runs.publish(Answer("One.", "approve", (SMELL,)), meta=replace(NEWS, unseen=("a.png: binary",)))
+    text = runs.github.reviews[-1]["body"]
+    assert text.startswith("Approved for what could be reviewed. The owner has [accepted findings](")
+    assert "There are open remarks too. See the [summary](" in text
+
+
+def test_text_of_an_accepted_request(runs: Runs) -> None:
+    runs.publish(BARE)
+    accept(runs)
+    runs.reconcile()
+    assert runs.github.summary.startswith("### ✅ Ready to merge, with an accepted request for changes\n")
+    assert "> - [the request for changes of round 1](" in runs.github.summary
+    runs.push(B)
+    runs.publish(CLEAN, meta=NEWS)
+    # Nothing accepted is left in it.
+    assert runs.github.summary.startswith("### ✅ Ready to merge\n")
+    assert runs.github.reviews[-1]["body"].startswith(render.LGTM)
+
+
+def test_accepted_next_to_something_that_blocks(runs: Runs) -> None:
+    runs.publish(WRONG)
+    accept(runs)
+    runs.push(B)
+    runs.publish(Answer("New.", "request_changes", (replace(BUG, title="Other"),)), meta=NEWS)
+    assert runs.github.summary.startswith("### 🔴 Changes needed\n")
+    assert "> - [1 finding](" in runs.github.summary
