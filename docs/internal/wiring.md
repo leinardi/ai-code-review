@@ -571,6 +571,7 @@ Run on 2026-12-25 with Sonnet, with approvals on a branch of its own.
 | A reviewed pull request retargeted to another branch and back, with no approval required | the green check is replaced by a yellow one, and the merge is blocked |
 | A line with a second statement 1,800 characters to the right | found, a request for changes |
 | An image and a page about it | the image was looked at, no findings |
+| Eight real runs with Opus whose transcripts were kept, encrypted: a workflow that pins an older version of a shared action and its next round, updates by Dependabot, a hostile pull request, and #30 with six planted bugs | no refused or failed call, nothing read outside the data folder, no token in a transcript; the older version was fetched, and four of the six bugs were found, as in the benchmark |
 
 Not tested there: a file that GitHub does not give, and an App without the permission for checks. The
 unit tests have both.

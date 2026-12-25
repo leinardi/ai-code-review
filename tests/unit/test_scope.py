@@ -182,4 +182,4 @@ def test_earlier_findings_in_the_data(tmp_path: Path) -> None:
     assert '"text": "no"' in text
     assert "meant so" in text
     assert "gone" not in text
-    assert (tmp_path / "since/001.txt").read_text(encoding="utf-8") == ""
+    assert (tmp_path / "since/001.txt").read_text(encoding="utf-8") == "(nothing)"

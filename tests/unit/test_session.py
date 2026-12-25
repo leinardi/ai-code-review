@@ -63,6 +63,14 @@ def test_any_difference_is_a_problem(change: dict[str, Any]) -> None:
     assert len(problems([START, {**START, **change}], "/data")) == 1
 
 
+def test_built_in_agent_that_is_switched_on_from_outside() -> None:
+    """It costs no review. Any other agent still does, whatever its name looks like."""
+    assert problems([{**START, "agents": [*START["agents"], "web-fetch"]}], "/data") == []
+    for name in ("planted", "web-fetch-2", "Web-Fetch", "planted:web-fetch"):
+        [problem] = problems([{**START, "agents": [*START["agents"], "web-fetch", name]}], "/data")
+        assert problem == f"agents: ['{name}']"
+
+
 @pytest.mark.parametrize("status", ["connected", "failed"])
 def test_session_with_the_fetch_tool(status: str) -> None:
     tools = [*START["tools"], "mcp__related__fetch"] if status == "connected" else START["tools"]

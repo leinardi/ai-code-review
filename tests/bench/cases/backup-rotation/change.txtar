@@ -1,0 +1,37 @@
+-- docs/backup.md --
+# Backups
+
+`scripts/backup.sh` writes one compressed dump of the shop's database into `BACKUP_DIR`, and then
+removes the oldest ones. Cron sends a mail when it fails, so a night without a mail is a night with
+a good backup.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DATABASE_URL` | | the database to dump |
+| `BACKUP_DIR` | `/var/backups/shop` | where the dumps go |
+| `KEEP` | `14` | how many dumps stay, the new one included |
+
+Dumps from before the compression end in `.sql`. The script leaves them alone: remove them by hand
+when they are not needed any more.
+
+## Restore
+
+    gunzip -c shop-2026-03-01T020000.sql.gz | psql "$DATABASE_URL"
+-- scripts/backup.sh --
+#!/bin/sh
+# Dumps the shop's database into BACKUP_DIR and removes the oldest dumps. See docs/backup.md.
+set -eu
+
+: "${DATABASE_URL:?}"
+BACKUP_DIR="${BACKUP_DIR:-/var/backups/shop}"
+KEEP="${KEEP:-14}"
+
+target="${BACKUP_DIR}/shop-$(date -u +%Y-%m-%dT%H%M%S).sql.gz"
+pg_dump "${DATABASE_URL}" | gzip >"${target}"
+echo "Wrote ${target}"
+
+# The names start with the date, so the newest one comes first.
+find "${BACKUP_DIR}" -maxdepth 1 -name 'shop-*.sql.gz' | sort -r | tail -n "+${KEEP}" | while read -r old; do
+  rm -- "${old}"
+  echo "Removed ${old}"
+done

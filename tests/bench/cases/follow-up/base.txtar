@@ -1,0 +1,97 @@
+-- README.md --
+# order-events
+
+Tells the accounting system about every order.
+
+- `POST /events` takes an event as JSON and answers 202 once it is in the queue. The queue is a file,
+  so it survives a restart.
+- Events go out one after the other, in order. An event leaves the queue when the accounting system
+  has accepted it with a 2xx answer, and never before.
+- The accounting system can get an event twice, and ignores an `x-event-id` that it already has.
+
+`ACCOUNTING_URL` is where the events go, and `QUEUE_FILE` is the file with the queue.
+-- package.json --
+{
+  "name": "order-events",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "node --test"
+  }
+}
+-- src/main.js --
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { json } from "node:stream/consumers";
+import { Queue } from "./queue.js";
+
+const queue = new Queue(process.env.QUEUE_FILE);
+
+createServer(async (request, response) => {
+  if (request.method !== "POST" || request.url !== "/events") {
+    response.writeHead(404).end();
+    return;
+  }
+  try {
+    queue.add({ ...(await json(request)), id: randomUUID() });
+    response.writeHead(202).end();
+  } catch {
+    response.writeHead(400).end();
+  }
+}).listen(8080);
+-- src/queue.js --
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+
+/** The events that still have to go out, oldest first. Every change is on disk before it counts. */
+export class Queue {
+  #file;
+  #events;
+
+  constructor(file) {
+    this.#file = file;
+    this.#events = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
+  }
+
+  get first() {
+    return this.#events[0];
+  }
+
+  add(event) {
+    this.#save([...this.#events, event]);
+  }
+
+  remove(id) {
+    this.#save(this.#events.filter((event) => event.id !== id));
+  }
+
+  #save(events) {
+    writeFileSync(`${this.#file}.new`, JSON.stringify(events));
+    renameSync(`${this.#file}.new`, this.#file);
+    this.#events = events;
+  }
+}
+-- src/sleep.js --
+/** Resolves after this many milliseconds. */
+export function sleep(ms) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+-- test/queue.test.js --
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { Queue } from "../src/queue.js";
+
+test("the queue survives a restart", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "queue-")), "events.json");
+  const queue = new Queue(file);
+  queue.add({ id: "a" });
+  queue.add({ id: "b" });
+  queue.remove("a");
+  assert.deepEqual(new Queue(file).first, { id: "b" });
+});

@@ -1,0 +1,166 @@
+diff --git a/tests/unit/test_exclusions.py b/tests/unit/test_exclusions.py
+index 99f49c0..a07bbf8 100644
+--- a/tests/unit/test_exclusions.py
++++ b/tests/unit/test_exclusions.py
+@@ -66,9 +66,9 @@ def seen(rounds: Round, changes: dict[str, Any], *, entries: tuple[Entry, ...] =
+
+
+ def test_generated_files_by_git_itself(tmp_path: Path) -> None:
+-    lines = ("gen/** linguist-generated", "gen/hand.py -linguist-generated", "*.pb.go linguist-generated=true", "x linguist-generated=false")
++    lines = ("gen/** linguist-generated", "*.pb.go linguist-generated=true")
+     marks = exclusions.Marks(tmp_path / "a.git", [*lines, '"with space" linguist-generated', "[attr]made linguist-generated", "m made"])
+-    names = {"gen/a", "gen/hand.py", "a/b.pb.go", "x", "with space", "m", "other", "new\nline", "é"}
++    names = {"gen/a", "a/b.pb.go", "with space", "m", "other", "new\nline", "é"}
+     assert marks.among(names) == ["a/b.pb.go", "gen/a", "m", "with space"]
+     assert exclusions.Marks(tmp_path / "b.git", ()).among(names) == []
+
+@@ -105,7 +105,6 @@ def test_file_moved_out_of_an_excluded_folder_is_shown_in_full(rounds: Round) ->
+ def test_folder_with_the_name_of_something_excluded(rounds: Round, name: str) -> None:
+     """Git would take the name for the folder, and leave out all of it."""
+     known: dict[str, Any] = {"exclude": ("**/*.lock", "gen.ts", "\\gen.ts"), "generated": ("made linguist-generated",)}
+-    known["approvable"] = known["exclude"]
+     start_with(rounds, {name: "x\n"})
+     # It was a file, and that was fine.
+     rounds.reviewed(checked=rounds.first, basis=basis(known))
+@@ -218,28 +217,21 @@ def reference(rounds: Round, commit: str) -> None:
+     rounds.github.others["/repos/actions/checkout/git/ref/tags/v1.0.0"] = {"object": {"type": "commit", "sha": commit}}
+
+
+-@pytest.mark.parametrize(("tag", "status"), [("c" * 40, bundle.EXEMPT), ("d" * 40, bundle.REVIEW), ("", bundle.REVIEW)])
++@pytest.mark.parametrize(("tag", "status"), [("c" * 40, bundle.EXEMPT), ("d" * 40, bundle.REVIEW)])
+ def test_pins_are_compared_all_the_same(rounds: Round, tag: str, status: str) -> None:
+     start_with(rounds, {"art/flow.yml": USES.format("c" * 40)})
+-    if tag:
+-        reference(rounds, tag)
++    reference(rounds, tag)
+     done = rounds.run(rounds.change.base, approve=True, **FREE)
+     assert done["meta"]["status"] == status
+     # Claude gets the files then, and the result has what is wrong.
+     assert ("=== art/flow.yml" in done["diff"]) == (status == bundle.REVIEW)
+-    assert (len(done["meta"]["wrong_pins"]), len(done["meta"]["unknown_pins"])) == {"c": (0, 0), "d": (1, 0), "": (0, 1)}[tag[:1]]
++    assert len(done["meta"]["wrong_pins"]) == (1 if status == bundle.REVIEW else 0)
+
+
+-@pytest.mark.parametrize("why", ["finding", "short", "blind", "changes", "mistake", "command", "settings", "attributes", "depends", "yaml"])
++@pytest.mark.parametrize("why", ["finding", "short", "blind", "changes", "mistake", "command", "depends", "yaml"])
+ def test_something_that_speaks_for_a_review(rounds: Round, why: str) -> None:
+     free = dict(FREE)
+     more: dict[str, str | bytes | None] = {}
+-    if why == "settings":
+-        free["approvable"] = free["exclude"] = (*ART, settings.FILE)
+-        more = {settings.FILE: '{"approve": false}'}
+-    if why == "attributes":
+-        free["approvable"] = free["exclude"] = (*ART, settings.ATTRIBUTES)
+-        more = {settings.ATTRIBUTES: "a.txt linguist-generated\n"}
+     if why == "yaml":
+         more = {"art/x.yaml": numbered(11)}
+     start_with(rounds, {"art/a.html": "x\n", **more})
+diff --git a/tests/unit/test_git.py b/tests/unit/test_git.py
+index fb7cb2d..338fef3 100644
+--- a/tests/unit/test_git.py
++++ b/tests/unit/test_git.py
+@@ -246,9 +246,6 @@ def test_same_guidance_file_for_several_paths(tmp_path: Path) -> None:
+     (tmp_path / "CLAUDE.md").symlink_to("AGENTS.md")
+     twice = [Scoped("AGENTS.md", ("ui/**", "a")), Scoped("CLAUDE.md", ("server/**", "a"))]
+     assert bundle.guidance(tmp_path, twice)[0] == '<rules file="AGENTS.md" for="ui/**, a, server/**">\nx\n</rules>'
+-    # Once without paths, it is for everything.
+-    for items in ([*twice, Scoped("AGENTS.md")], [Scoped("AGENTS.md"), *twice]):
+-        assert bundle.guidance(tmp_path, items)[0] == '<rules file="AGENTS.md">\nx\n</rules>'
+
+
+ def test_missing_guidance_is_fine_only_at_the_default_path(tmp_path: Path) -> None:
+diff --git a/tests/unit/test_settings.py b/tests/unit/test_settings.py
+index e0cf80b..64a4bf0 100644
+--- a/tests/unit/test_settings.py
++++ b/tests/unit/test_settings.py
+@@ -194,7 +194,7 @@ def test_something_else_than_a_file(monkeypatch: pytest.MonkeyPatch, answer: Any
+
+ def test_basis_is_about_what_is_left_out() -> None:
+     assert Settings().basis == Settings(approve=ON, effort="high", problems=("x",)).basis
+-    others = (Settings(exclude=DEFAULT_EXCLUDE[1:]), Settings(approvable=DEFAULT_EXCLUDE[:1]), Settings(generated=("a linguist-generated",)))
++    others = (Settings(exclude=DEFAULT_EXCLUDE[1:]), Settings(generated=("a linguist-generated",)))
+     assert len({Settings().basis, *(other.basis for other in others)}) == 1 + len(others)
+
+
+diff --git a/reviewer/bundle.py b/reviewer/bundle.py
+index 74ab4e5..19ef309 100644
+--- a/reviewer/bundle.py
++++ b/reviewer/bundle.py
+@@ -243,10 +243,9 @@ def guidance(workspace: Path, wanted: Sequence[Scoped]) -> tuple[str, tuple[str,
+             if PurePosixPath(name) != PurePosixPath(DEFAULT_GUIDANCE):
+                 problems.append(f"{name[:LONGEST_NAME]}: there is no such file on the default branch")
+             continue
+-        # CLAUDE.md is often a link to AGENTS.md. Together they are for everything that one of them is for.
++        # CLAUDE.md is often a link to AGENTS.md.
+         first = found.get(path, item)
+-        paths = tuple(dict.fromkeys((*first.paths, *item.paths))) if first.paths and item.paths else ()
+-        found[path] = Scoped(first.content, paths)
++        found[path] = Scoped(first.content, tuple(dict.fromkeys((*first.paths, *item.paths))))
+     for path, item in found.items():
+         name = item.content
+         whole = path.read_text(encoding="utf-8", errors="replace").strip()
+diff --git a/reviewer/cli.py b/reviewer/cli.py
+index a0239f4..32f99fd 100644
+--- a/reviewer/cli.py
++++ b/reviewer/cli.py
+@@ -298,8 +298,6 @@ def _is_exempt(git: Git, plan: Plan, current: Ledger | None, unmerged: Sequence[
+     valid = current.valid(known.basis) if current and _basis() else None
+     if valid and valid.merge_base != reviewed.merge_base:
+         return False
+-    if _changes_settings(git, reviewed):
+-        return False
+     # Pins are in workflows and actions. Everything else in these files can be of any size.
+     if diff.size(git, *whole, (), YAML) > known.max_changed_lines:
+         return False
+diff --git a/reviewer/dependencies.py b/reviewer/dependencies.py
+index 6ae7d93..f9c3577 100644
+--- a/reviewer/dependencies.py
++++ b/reviewer/dependencies.py
+@@ -202,9 +202,9 @@ def check(api: Api, found: list[Pin], is_late: Callable[[], bool]) -> list[Check
+
+
+ def are_sound(api: Api, changes: list[Change]) -> bool:
+-    """Whether every new pin was compared with its version and is right."""
++    """Whether no new pin is wrong."""
+     end = time.monotonic() + SECONDS
+-    return not any(item.is_wrong or item.is_unknown for item in check(api, pins(changes), lambda: time.monotonic() > end))
++    return not any(item.is_wrong for item in check(api, pins(changes), lambda: time.monotonic() > end))
+
+
+ def _compared(pin: Pin, commit: str | None) -> Checked:
+diff --git a/reviewer/exclusions.py b/reviewer/exclusions.py
+index f044da0..a8b469a 100644
+--- a/reviewer/exclusions.py
++++ b/reviewer/exclusions.py
+@@ -66,7 +66,7 @@ class Marks:
+             raise subprocess.CalledProcessError(process.returncode, command)
+         # Each answer is the name, the attribute and its value.
+         values = output.decode().split("\0")[2::3]
+-        return [name for name, value in zip(asked, values, strict=True) if value in ("set", "true")]
++        return [name for name, value in zip(asked, values, strict=True) if value != "unspecified"]
+
+
+ def _names(git: Git, change: Range) -> set[str]:
+@@ -113,7 +113,5 @@ def is_back(git: Git, before: Range, whole: Range, excluded: Sequence[str], patt
+
+
+ def are_all_approvable(git: Git, whole: Range, patterns: Sequence[str]) -> bool:
+-    """Whether every changed file, under its old name too, is one that needs no review."""
+-    names = _names(git, whole)
+-    kept = _safe(patterns, names)
+-    return bool(kept and names) and not diff.files(git, *whole, kept)
++    """Whether every changed file is one that needs no review."""
++    return bool(patterns and diff.files(git, *whole)) and not diff.files(git, *whole, patterns)
+diff --git a/reviewer/settings.py b/reviewer/settings.py
+index ff82390..428fb46 100644
+--- a/reviewer/settings.py
++++ b/reviewer/settings.py
+@@ -143,7 +143,7 @@ class Settings:
+     @property
+     def basis(self) -> str:
+         """Stands for the settings that decide what a review leaves out. A review counts only under the same."""
+-        return hashlib.sha256(json.dumps([self.exclude, self.approvable, self.generated]).encode()).hexdigest()[:16]
++        return hashlib.sha256(json.dumps([self.exclude, self.generated]).encode()).hexdigest()[:16]
+
+     def as_dict(self) -> dict[str, Any]:
+         lists = {field.name: list(value) for field in fields(self) if isinstance(value := getattr(self, field.name), tuple)}

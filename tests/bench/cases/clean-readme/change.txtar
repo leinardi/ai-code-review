@@ -1,0 +1,15 @@
+-- README.md --
+# tidy-names
+
+Renames the photos in a folder after the time they were taken.
+
+## Install
+
+    make dev-deps
+
+## Use
+
+    python3 tidy.py ~/Pictures/inbox
+
+A photo without a time in it keeps its name. Nothing is ever overwritten: when the new name is
+taken, the photo gets a number at the end.

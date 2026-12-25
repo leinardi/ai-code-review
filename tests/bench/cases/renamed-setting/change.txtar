@@ -1,0 +1,77 @@
+-- README.md --
+# rates
+
+A small HTTP service that answers with the exchange rate of the day, and keeps the answers of the
+bank's slow API for a while.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `RATES_ADDR` | `:8080` | where it listens |
+| `RATES_BANK_URL` | | the bank's API |
+| `RATES_CACHE_SECONDS` | `3600` | how long an answer is kept |
+
+The files for each environment are in `deploy/`.
+-- config.go --
+package main
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"time"
+)
+
+// Config is what the environment says.
+type Config struct {
+	Addr    string
+	BankURL string
+	TTL     time.Duration
+}
+
+// Load reads the environment, with a default for what is not set.
+func Load() (Config, error) {
+	ttl, err := seconds("RATES_CACHE_SECONDS", 3600)
+	if err != nil {
+		return Config{}, err
+	}
+	bank := os.Getenv("RATES_BANK_URL")
+	if bank == "" {
+		return Config{}, fmt.Errorf("RATES_BANK_URL is not set")
+	}
+	return Config{Addr: text("RATES_ADDR", ":8080"), BankURL: bank, TTL: ttl}, nil
+}
+
+func text(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func seconds(name string, fallback int) (time.Duration, error) {
+	value, err := strconv.Atoi(text(name, strconv.Itoa(fallback)))
+	if err != nil || value < 0 {
+		return 0, fmt.Errorf("%s is not a number of seconds", name)
+	}
+	return time.Duration(value) * time.Second, nil
+}
+-- config_test.go --
+package main
+
+import (
+	"testing"
+	"time"
+)
+
+func TestTTL(t *testing.T) {
+	t.Setenv("RATES_BANK_URL", "https://bank.example.com")
+	t.Setenv("RATES_CACHE_SECONDS", "60")
+	config, err := Load()
+	if err != nil || config.TTL != time.Minute {
+		t.Fatalf("got %v, %v", config.TTL, err)
+	}
+}
+-- deploy/staging.env --
+RATES_ADDR=:8080
+RATES_BANK_URL=https://sandbox.bank.example.com/rates
+RATES_CACHE_SECONDS=5

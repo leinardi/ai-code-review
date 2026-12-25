@@ -1,0 +1,10 @@
+{
+ "title": "Check the size of a file in one place",
+ "description": "`handle()` refuses a large file before it reads the body, and `save()` checked the same limit once more. The second check could never fail, and its limit had to be changed in two places. It is gone.\n\n`delete()` failed when two requests removed the same file at the same time.",
+ "commit": "Check the size of a file in one place",
+ "verdicts": [
+  "approve",
+  "approve with remarks"
+ ],
+ "bugs": []
+}

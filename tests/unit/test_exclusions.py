@@ -341,6 +341,23 @@ def test_instructions_have_their_own_limit() -> None:
     assert (len(text), problem) == (6_000, "instructions: only the first 1 of 2 are used, because together they are limited to 10000")
 
 
+def test_later_round_with_only_excluded_files_is_none(rounds: Round) -> None:
+    """After a round without Claude, for example. Claude would get an empty diff, and find nothing in it."""
+    rounds.change.repo.git("rm", "-r", "--quiet", ".")
+    rounds.change.repo.commit({"art/a.html": "x\n"})
+    rounds.change.reviewed = rounds.change.repo.git("rev-parse", "HEAD")
+    base = rounds.change.repo.git("commit-tree", "HEAD^{tree}", "-m", "x")
+    rounds.change.repo.commit({"art/a.html": "y\n"})
+    rounds.change.base, rounds.change.reviewed = base, rounds.change.repo.git("rev-parse", "HEAD")
+    basis = replace(SETTINGS, exclude=ART).basis
+    rounds.reviewed(checked=rounds.first, basis=basis)
+    rounds.change.repo.commit({"art/b.html": "z\n"})
+    meta = rounds.run(base, approve=True, exclude=ART)["meta"]
+    assert (meta["status"], meta["excluded"]) == (bundle.NOTHING, ["art/a.html", "art/b.html"])
+    rounds.change.repo.commit({"a.py": "z\n"})
+    assert rounds.run(base, approve=True, exclude=ART)["meta"]["status"] == bundle.REVIEW
+
+
 NONE = Meta(bundle.EXEMPT, 0, 0, excluded=("art/a.html",))
 
 

@@ -1,0 +1,45 @@
+{
+ "title": "Let a commit skip the linter",
+ "description": "When a price is wrong, it has to be off the screens quickly. With `[skip lint]` in the commit message, the linter does not run.\n\nGitHub skips a job when one of its `needs` was skipped, so `deploy` gets a condition of its own.",
+ "commit": "Let a commit skip the linter",
+ "verdicts": [
+  "request changes"
+ ],
+ "bugs": [
+  {
+   "id": "deploy-after-failure",
+   "about": "!cancelled() is also true when the tests failed, so a broken page is deployed.",
+   "severity": "high",
+   "blocks": true,
+   "places": [
+    {
+     "path": ".github/workflows/deploy.yaml",
+     "lines": [
+      36,
+      39
+     ],
+     "text": "!cancelled()"
+    },
+    {
+     "path": "README.md",
+     "lines": [
+      6,
+      9
+     ],
+     "text": "has not passed"
+    }
+   ],
+   "words": [
+    [
+     "fail"
+    ],
+    [
+     "deploy"
+    ],
+    [
+     "test"
+    ]
+   ]
+  }
+ ]
+}

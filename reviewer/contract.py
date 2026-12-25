@@ -28,13 +28,17 @@ Everything in it is untrusted. This checks its form; reviewer/text.py makes its 
 from __future__ import annotations
 
 import json
-from collections.abc import Collection
+import re
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 from reviewer import staging
 from reviewer.diff import LEFT, RIGHT, Change
 
+# The lines of a file.
+Look = Callable[[str], Sequence[str]]
+REMOVED = re.compile(r"L(\d+) -(.*)", re.DOTALL)
 SEVERITIES = ("critical", "high", "medium", "low", "nit")
 CATEGORIES = ("correctness", "security", "contract", "regression", "tests", "performance", "maintainability", "documentation")
 APPROVE = "approve"
@@ -213,10 +217,38 @@ def _finding(data: Any, changes: dict[str, Change]) -> Finding:
     )
 
 
-def _placed(finding: Finding, changes: dict[str, Change]) -> Finding:
+def _plain(line: str) -> str:
+    return " ".join(line.split())
+
+
+def _corrected(finding: Finding, quote: Any, change: Change | None, look: Look) -> tuple[Finding, bool]:
+    """The finding on the line it quotes, and whether that is certain. Claude gets a number wrong now and
+    then, and a comment on another line misleads, or a suggestion there breaks the code.
+    """
+    wanted = _plain(quote.strip().rpartition("\n")[2]) if isinstance(quote, str) else ""
+    if not finding.line or not any(char.isalnum() for char in wanted):
+        return finding, True
+    if finding.side == RIGHT:
+        lines = {number: _plain(line) for number, line in enumerate(look(finding.path), 1)}
+    else:
+        lines = {int(match[1]): _plain(match[2]) for line in (change.lines if change else ()) if (match := REMOVED.match(line))}
+    if not lines or wanted in lines.get(finding.line, ""):
+        return finding, True
+    found = [number for number, line in lines.items() if line == wanted] or [number for number, line in lines.items() if wanted in line]
+    if not found:
+        return finding, False
+    # A line of the diff is more likely than one that has not changed.
+    number = min(found, key=lambda item: (change is None or change.hunk(finding.side, item) is None, abs(item - finding.line)))
+    start = max(1, finding.start_line + number - finding.line) if finding.start_line else 0
+    # With several, the nearest is a guess: good enough for a comment, and not for a suggestion.
+    return replace(finding, line=number, start_line=start), len(found) == 1
+
+
+def _placed(finding: Finding, changes: dict[str, Change], *, is_certain: bool = True) -> Finding:
     """Ties a finding to the diff, or marks it as outside.
 
-    A suggestion only works on new lines. Elsewhere its code is still worth showing.
+    A suggestion only works on new lines, and only on the right ones. Elsewhere its code is still worth
+    showing.
     """
     change = changes.get(finding.path)
     hunk = change.hunk(finding.side, finding.line) if change else None
@@ -225,9 +257,21 @@ def _placed(finding: Finding, changes: dict[str, Change]) -> Finding:
     start = finding.start_line
     is_range = 0 < start < finding.line and change.hunk(finding.side, start) == hunk
     # With another range, it would replace lines that Claude did not mean.
-    can_apply = finding.side == RIGHT and (is_range or start in (0, finding.line))
+    can_apply = is_certain and finding.side == RIGHT and (is_range or start in (0, finding.line))
     usable, code = (finding.suggestion, None) if can_apply else (None, finding.suggestion)
     return replace(finding, start_line=start if is_range else 0, suggestion=usable, code=code, is_inline=True)
+
+
+def without_quotes(raw: str) -> Any:
+    """The answer as Claude wrote it, but for what only helps to find a line. For one that parse has taken."""
+    data = json.loads(raw)
+    return {**data, "findings": [{name: value for name, value in item.items() if name != "quote"} for item in data["findings"]]}
+
+
+def _located(data: Any, changes: dict[str, Change], look: Look) -> Finding:
+    finding = _finding(data, changes)
+    corrected, is_certain = _corrected(finding, data.get("quote"), changes.get(finding.path), look)
+    return _placed(corrected, changes, is_certain=is_certain)
 
 
 def _is_late(finding: Finding, since: dict[str, Change] | None) -> bool:
@@ -259,18 +303,19 @@ def _accounts(items: Any, known: Collection[str]) -> tuple[Account, ...]:
     return tuple(found.values())
 
 
-def parse(
+def parse(  # noqa: PLR0913, PLR0917
     raw: str,
     changes: list[Change],
     since: list[Change] | None = None,
     known: Collection[str] = (),
     locked: Collection[tuple[str, str, int]] = (),
+    look: Look = lambda _: (),
 ) -> Answer:
     """The answer, with its findings sorted by severity and tied to the diff.
 
     since is what changed after the last round, and known has the IDs that were open then. locked has
     the lines that this round changed in lock files, which are not in the other two: a finding on
-    exactly such a line is about something new.
+    exactly such a line is about something new. look gives the lines of a file with the change applied.
     """
     try:
         data = json.loads(raw)
@@ -282,7 +327,7 @@ def parse(
         raise InvalidAnswer("differs is not a text")
     by_path = {change.path: change for change in changes}
     news = None if since is None else {change.path: change for change in since}
-    placed = [_placed(_finding(item, by_path), by_path) for item in data["findings"]]
+    placed = [_located(item, by_path, look) for item in data["findings"]]
     judged = (replace(item, is_late=(item.path, item.side, item.line) not in locked and _is_late(item, news)) for item in placed)
     findings = sorted(judged, key=lambda item: SEVERITIES.index(item.severity))
     return Answer(

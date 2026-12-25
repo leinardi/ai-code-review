@@ -207,7 +207,8 @@ def write_locks(data: Path, locked: Locked) -> None:
 
 
 def _write_diff(folder: Path, changes: list[Change]) -> int:
-    parts = _chunks(changes)
+    # Claude's Read tool warns about an empty file, as if something were wrong.
+    parts = _chunks(changes) if changes else ["(nothing)"]
     folder.mkdir()
     for number, part in enumerate(parts, 1):
         (folder / f"{number:03}.txt").write_text(part, encoding="utf-8")

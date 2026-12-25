@@ -1,0 +1,60 @@
+-- README.md --
+# menu-board
+
+The web page with the menu, shown on the screens of the restaurants.
+
+- `npm run lint` and `npm test` check a change.
+- Every push to `main` goes to the screens within minutes. Nothing is deployed that has not passed
+  the tests: there is nobody in the restaurants who could repair a broken screen.
+- With `[skip lint]` in the message of the last commit, a push is deployed without the linter. That
+  is for a wrong price, which has to be off the screens quickly.
+-- .github/workflows/deploy.yaml --
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  lint:
+    if: ${{ !contains(github.event.head_commit.message, '[skip lint]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm install
+      - run: npm run lint
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm install
+      - run: npm test
+
+  deploy:
+    needs: [lint, test]
+    # Without a condition of its own, a job is skipped when one that it needs was skipped.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./scripts/deploy.sh
+        env:
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}

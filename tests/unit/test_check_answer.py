@@ -111,3 +111,11 @@ def test_secret_does_not(output: Path, monkeypatch: pytest.MonkeyPatch, name: st
 def test_secret_in_what_was_checked_does_not(output: Path, monkeypatch: pytest.MonkeyPatch, checked: Any) -> None:
     assert check(monkeypatch, checked) == 1
     assert output.read_text(encoding="utf-8") == ""
+
+
+def test_quoted_line_can_hold_a_key_of_the_change(output: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The finding about it is what the author needs. The job's own tokens have no place there either."""
+    monkeypatch.setattr(cli, "_lines", lambda *_: [f'KEY = "{GOOGLE}"'])
+    assert check(monkeypatch, quote=f'KEY = "{GOOGLE}"') == 0
+    assert GOOGLE not in output.read_text(encoding="utf-8")
+    assert check(monkeypatch, quote=JOB) == 1

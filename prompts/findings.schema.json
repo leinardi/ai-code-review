@@ -39,6 +39,7 @@
           "line",
           "start_line",
           "side",
+          "quote",
           "severity",
           "category",
           "title",
@@ -61,6 +62,12 @@
           "start_line": {
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "quote": {
+            "type": [
+              "string",
               "null"
             ]
           },

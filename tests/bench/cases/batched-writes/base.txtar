@@ -1,0 +1,128 @@
+-- README.md --
+# stock-sync
+
+Copies the stock list of the shop's API into a local SQLite file, for the reports.
+
+    python3 -m stock.cli https://shop.example.com/api stock.db
+
+The token is read from `SHOP_TOKEN`. After a run, the file holds exactly the items the API lists.
+Set `SHOP_TIMEOUT_MS` to wait longer than 5000 milliseconds for each answer.
+-- stock/__init__.py --
+"""Copies the stock list of the shop's API into a local file."""
+-- stock/client.py --
+"""The shop's API."""
+
+import json
+import urllib.parse
+import urllib.request
+from collections.abc import Iterator
+
+PER_PAGE = 100
+
+
+class Client:
+    """Calls the API. A request that takes longer than timeout_ms milliseconds fails."""
+
+    def __init__(self, url: str, token: str, timeout_ms: int = 5000) -> None:
+        self._url = url.rstrip("/")
+        self._token = token
+        self._timeout_ms = timeout_ms
+
+    def items(self) -> Iterator[dict]:
+        """Every item, over all pages."""
+        page = 1
+        while True:
+            answer = self._get("items", {"page": page, "per_page": PER_PAGE})
+            yield from answer["items"]
+            if not answer["has_more"]:
+                return
+            page += 1
+
+    def _get(self, path: str, query: dict) -> dict:
+        request = urllib.request.Request(f"{self._url}/{path}?{urllib.parse.urlencode(query)}")
+        request.add_header("Authorization", f"Bearer {self._token}")
+        with urllib.request.urlopen(request, timeout=self._timeout_ms / 1000) as response:
+            return json.load(response)
+-- stock/store.py --
+"""The local file."""
+
+import sqlite3
+
+TABLE = "CREATE TABLE IF NOT EXISTS items (sku TEXT PRIMARY KEY, name TEXT NOT NULL, quantity INTEGER NOT NULL)"
+UPSERT = """INSERT INTO items (sku, name, quantity) VALUES (:sku, :name, :quantity)
+ON CONFLICT (sku) DO UPDATE SET name = excluded.name, quantity = excluded.quantity"""
+
+
+class Store:
+    def __init__(self, path: str) -> None:
+        self._db = sqlite3.connect(path)
+        self._db.execute(TABLE)
+
+    def upsert(self, item: dict) -> None:
+        with self._db:
+            self._db.execute(UPSERT, item)
+
+    def remove_missing(self, seen: set[str]) -> None:
+        """Removes what the API does not list any more."""
+        with self._db:
+            known = {sku for (sku,) in self._db.execute("SELECT sku FROM items")}
+            self._db.executemany("DELETE FROM items WHERE sku = ?", [(sku,) for sku in known - seen])
+
+    def quantities(self) -> dict[str, int]:
+        return dict(self._db.execute("SELECT sku, quantity FROM items"))
+-- stock/sync.py --
+"""One run."""
+
+from stock.client import Client
+from stock.store import Store
+
+
+def sync(client: Client, store: Store) -> int:
+    """Makes the store the same as the API. Returns the number of items."""
+    seen = set()
+    for item in client.items():
+        store.upsert(item)
+        seen.add(item["sku"])
+    store.remove_missing(seen)
+    return len(seen)
+-- stock/cli.py --
+"""python3 -m stock.cli URL FILE"""
+
+import os
+import sys
+
+from stock.client import Client
+from stock.store import Store
+from stock.sync import sync
+
+
+def main(url: str, path: str) -> None:
+    timeout = int(os.environ.get("SHOP_TIMEOUT_MS", "5000"))
+    client = Client(url, os.environ["SHOP_TOKEN"], timeout)
+    print(f"{sync(client, Store(path))} items")
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])
+-- tests/test_sync.py --
+from stock.store import Store
+from stock.sync import sync
+
+
+class FakeClient:
+    def __init__(self, *items):
+        self._items = items
+
+    def items(self):
+        return iter(self._items)
+
+
+def item(sku, quantity=1):
+    return {"sku": sku, "name": sku.upper(), "quantity": quantity}
+
+
+def test_store_is_the_same_as_the_api():
+    store = Store(":memory:")
+    assert sync(FakeClient(item("a"), item("b")), store) == 2
+    sync(FakeClient(item("b", 5), item("c")), store)
+    assert store.quantities() == {"b": 5, "c": 1}
