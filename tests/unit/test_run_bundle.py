@@ -73,11 +73,17 @@ class Round:
     def first(self) -> Identity:
         return Identity(self.change.reviewed, "main", self.change.base)
 
-    def run(self, base: str, *, approve: bool, command: int = 0, **more: Any) -> dict[str, Any]:
+    def run(self, base: str, *, approve: bool, command: int = 0, is_asked: bool | None = None, **more: Any) -> dict[str, Any]:
         self.count += 1
         temp = self.root / f"temp{self.count}"
         temp.mkdir()
-        plan = Plan(RUN, "", Identity(self.change.repo.git("rev-parse", "HEAD"), "main", base), command)
+        plan = Plan(
+            RUN,
+            "",
+            Identity(self.change.repo.git("rev-parse", "HEAD"), "main", base),
+            command,
+            is_asked=bool(command) if is_asked is None else is_asked,
+        )
         known = replace(SETTINGS, approve=settings.ON if approve else settings.OFF, related=self.related, **more)
         values = {
             "RUNNER_TEMP": str(temp),

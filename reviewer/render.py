@@ -47,6 +47,7 @@ LGTM = "LGTM ✅"
 # In place of Claude's, for files that need no review.
 EXEMPT = Answer("The settings of this repository want no review of any file in it.", APPROVE, ())
 LGTM_AGAIN = f"{LGTM} Nothing new since the last review."
+EXEMPT_AGAIN = "Approved without a review. Nothing new since the last round."
 # In a later round these go into the summary, so that they start no new conversations.
 MINOR = ("low", "nit")
 SKETCH = "This shows the idea and cannot be applied with one click:"
@@ -342,6 +343,10 @@ def _footer(now: Ledger, *, is_record: bool = True) -> str:
     return f"<sub>{done} {now.reviewed.head[:7]} · round {now.round}{model}{warning}</sub>"
 
 
+def paused(limit: int) -> str:
+    return f"The automatic reviews pause after {'1 round' if limit == 1 else f'{limit} rounds'}. Comment `/review` for one more."
+
+
 def notice(meta: Meta, version: Identity | None, *, is_command: bool) -> Notice:
     """For a pull request that is not reviewed because of its size or its files."""
     head = version.head if version else ""
@@ -352,6 +357,8 @@ def notice(meta: Meta, version: Identity | None, *, is_command: bool) -> Notice:
         more = f"\n- and {len(meta.excluded) - MOST_LISTED} more" if len(meta.excluded) > MOST_LISTED else ""
         content = "Every changed file is excluded by configuration.\n\n" + _details(f"Excluded ({len(meta.excluded)})", listed + more)
         return Notice(f"Nothing to review in {head[:7]}", content + wrong, meta.status, version)
+    if meta.status == bundle.PAUSED:
+        return Notice(f"Paused: {head[:7]} is not reviewed", f"{paused(meta.limit)}{wrong}", meta.status, version)
     again = "Split the pull request." if is_command else "Comment `/review` to have it reviewed anyway."
     return Notice(
         f"Not reviewed: {head[:7]}", f"{meta.size} changed lines are more than the limit of {meta.limit}. {again}{wrong}", meta.status, version

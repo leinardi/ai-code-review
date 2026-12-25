@@ -127,7 +127,7 @@ What to expect:
   changes.
 - GitHub ties a check to a commit. While two open pull requests have the same head and target, it is
   red for both. When one of them is closed or changes, the other one gets its check back, or a new
-  review.
+  review. If the settings [skip or pause](#skipping-and-pausing) it, the check stays red and says so.
 
 ### Review rules
 
@@ -258,13 +258,15 @@ instructions:
 | `review.effort` | `medium` | `low`, `medium` or `high` |
 | `review.max-changed-lines` | `4000` | a larger change gets a notice instead of a review; `/review` allows five times as much |
 | `review.timeout-minutes` | `20` | how long Claude may take, at most 40 |
+| `review.pause-after` | `0` | after this many rounds a push gets a notice instead of a review, and each `/review` one more round; `0` is never |
 | `models.strong` | `opus` | the model that `strong` stands for |
 | `models.weak` | `sonnet` | the model that `weak` stands for |
 | `models.full` | `strong` | which of the two reviews a whole pull request |
 | `models.incremental` | `strong` | which of the two reviews what is new since the last round; `weak` uses less of the plan |
 | `exclude` | [see below](#files-that-are-not-reviewed) | changed files that are not reviewed, as glob patterns; added to the defaults |
 | `guidance` | `.agents/skills/adversarial-review/SKILL.md` | the files with the repository's [review rules](#review-rules) |
-| `instructions` |  | more instructions for the reviewer, each one as `text` and up to 10,000 characters |
+| `instructions` |  | more instructions for the reviewer, each one as `text`; those that apply to a pull request can have 10,000 characters together, and the first ones win |
+| `skip.labels`, `skip.titles` |  | no automatic review with one of these labels, or words in the title; see [below](#skipping-and-pausing) |
 | `related` |  | the [related repositories](#related-repositories) |
 | `allow-private-related` | `false` | let the reviews of a public repository read private related ones |
 
@@ -303,6 +305,19 @@ it, with these files, when
 
 Such a review has the usual size limit. So a large pull request of this kind is best merged before the
 target branch changes, or updated by a new pull request.
+
+#### Skipping and pausing
+
+A pull request with a label from `skip.labels`, or a word from `skip.titles` in its title, gets no
+automatic review. Upper and lower case are the same, and `WIP` matches "[wip] Add x", but not
+"swipe". The review starts by itself when the label is removed or the title changed. For that,
+the caller needs `unlabeled` and `edited` in its triggers, and `github.event.changes.title` in its
+condition, as [the example](examples/ai-review.yaml) has them. `/review` works in spite of a
+label, a title and a pause.
+
+With approvals on, the check of a skipped or paused commit is red, unless exactly this commit has a
+finished review. Files that need no review are approved also during a pause.
+Every round counts for the pause, also one after `/review` or without Claude.
 
 #### When a change to the settings counts
 

@@ -167,12 +167,13 @@ def _take_back(api: Api, app: str, code: tuple[str, str]) -> None:
         report(api, app, code, WAITING)
 
 
-def unreviewed(api: Api, app: str, pr: int) -> None:
-    """The newest code of the pull request has no valid review."""
+def unreviewed(api: Api, app: str, pr: int, why: tuple[str, str] | None = None) -> None:
+    """The newest code of the pull request has no valid review. why is a title and a text."""
+    title, reason = why or ("Not reviewed", f"See #{pr} for the reason.")
     pull = api.get(f"pulls/{pr}")
     code = (pull["head"]["sha"], pull["base"]["ref"])
     if pull["state"] == "open" and not is_shared(api, app, *code):
-        report(api, app, code, (RED, "Not reviewed", f"See #{pr} for the reason."))
+        report(api, app, code, (RED, title, reason))
 
 
 def _reset(api: Api, repo: str, app: str, pr: int, now: Identity, basis: str) -> None:  # noqa: PLR0913, PLR0917

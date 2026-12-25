@@ -124,17 +124,28 @@ def publish(context: Context, job: Job) -> bool:
         return True
     is_done, reaction = _post(context, job, found)
     reactions.finish(context.api, context.pr, context.app, reaction)
-    _set_check(context, is_unreviewed=reaction == reactions.NOTHING)
+    is_skipped = job.result == "success" and job.plan is not None and job.plan.status == start_job.SKIPPED
+    # A pause that is not in the summary, because another run had more to say.
+    is_skipped = is_skipped or (job.result == "success" and job.meta is not None and job.meta.status == bundle.PAUSED and reaction == reactions.KEEP)
+    _set_check(context, is_unreviewed=is_skipped or reaction == reactions.NOTHING, is_skipped=is_skipped)
     return is_done
 
 
-def _set_check(context: Context, *, is_unreviewed: bool) -> bool:
-    """Whether the check says all there is to say. is_unreviewed: without a round to go by, it is red."""
+def _set_check(context: Context, *, is_unreviewed: bool, is_skipped: bool = False, is_paused: bool = False) -> bool:
+    """Whether the check says all there is to say. is_unreviewed: without a round to go by, it is red.
+    is_skipped and is_paused: nothing else says why, and the reason to skip can be gone by now.
+    """
     if not (context.is_guarding and context.has_checks):
         return True
     is_settled = checks.settle(context.api, context.repo, context.app, context.pr, context.look)
     if is_unreviewed and not is_settled:
-        checks.unreviewed(context.api, context.app, context.pr)
+        reason = context.policy.skip.reason(context.api.get(f"pulls/{context.pr}")) if is_skipped else ""
+        why = checks.WAITING[1:] if is_skipped else None
+        if reason:
+            why = ("Skipped", f"No review, because {reason}. Comment `/review` to get one.")
+        elif is_paused:
+            why = ("Paused", render.paused(context.policy.pause_after))
+        checks.unreviewed(context.api, context.app, context.pr, why)
     return is_settled
 
 
@@ -144,10 +155,12 @@ def reconcile(context: Context, *, may_review: bool) -> None:
     may_review: whoever caused this may also start a review. Nobody else can spend usage this way.
     """
     found, _ = _recovered(context)
-    if _set_check(context, is_unreviewed=True) or records.pending(found):
+    pull, current = context.api.get(f"pulls/{context.pr}"), ledger.read(found)
+    is_skipped = bool(context.policy.skip.reason(pull))
+    is_paused = current is not None and 0 < context.policy.pause_after <= current.round
+    if _set_check(context, is_unreviewed=True, is_skipped=is_skipped, is_paused=is_paused) or records.pending(found):
         return
-    pull = context.api.get(f"pulls/{context.pr}")
-    if pull["draft"]:
+    if pull["draft"] or is_skipped or is_paused:
         return
     why = "Another pull request had the same code, or the settings could not be used. This one has no valid review of its own"
     if may_review and not identity.is_fork(pull):
@@ -161,11 +174,15 @@ def _post(context: Context, job: Job, found: list[Note]) -> tuple[bool, str]:
     """Whether the review job did its work, and the reaction to its result."""
     plan, meta = job.plan, job.meta
     if job.result == "success" and plan is not None:
-        if plan.status == start_job.MOVED:
-            _moved(context, plan.command, found)
-            return True, reactions.KEEP
+        if why := _quiet_reason(context, plan, meta, found):
+            _drop(context, found, plan.command, why)
+            current = ledger.read(found)
+            now = identity.of(context.api, context.api.get(f"pulls/{context.pr}"))
+            # An older reaction is about another version.
+            is_reviewed = current is not None and current.newest(context.basis) == now
+            return True, reactions.KEEP if is_reviewed or meta is not None else reactions.NOTHING
         if plan.status != start_job.RUN:
-            return True, _without_notice(context, found)
+            return True, _moved(context, plan.command, found) if plan.status == start_job.MOVED else _without_notice(context, found)
         if meta is not None and plan.identity is not None:
             if meta.status == bundle.UNCHANGED:
                 return True, _unchanged(context, meta, plan.identity, found)
@@ -239,7 +256,9 @@ def _finish(context: Context, found: list[Note], command: int, url: str) -> None
 
 
 def _close(context: Context, found: list[Note], command: int, url: str) -> None:
-    """Closes the served record, and the older ones that its result has replaced."""
+    """Closes the served record, and the ones that its result has replaced: older ones, and the App's own.
+    That one never replaces what a person has asked for.
+    """
     still_open = [record for record in records.of(found) if record.is_open]
     own = next((record for record in still_open if record.command == command), None)
     if own is None:
@@ -247,11 +266,33 @@ def _close(context: Context, found: list[Note], command: int, url: str) -> None:
     for record in still_open:
         if record.command == command:
             records.close(context.api, record, f"Done: {url}")
-        elif record.command < command and record.target == own.target:
+        elif record.target == own.target and (record.is_own or (record.command < command and not own.is_own)):
             records.close(context.api, record, f"Replaced by a newer `/review`: {url}")
         else:
             continue
         _fold(context, record.note.node)
+
+
+def _drop(context: Context, found: list[Note], command: int, why: str) -> None:
+    """Closes the App's own commands, when it does not serve the one it has."""
+    for record in records.of(found):
+        if record.is_open and command and record.is_own:
+            records.close(context.api, record, f"Not reviewed: {why}.")
+            _fold(context, record.note.node)
+
+
+def _quiet_reason(context: Context, plan: Plan, meta: Meta | None, found: list[Note]) -> str:
+    """Why a run without a review says nothing about it, if it does not. Another one can have finished while
+    this one was waiting.
+    """
+    if plan.status == start_job.SKIPPED:
+        return plan.reason
+    if meta is None or meta.status != bundle.PAUSED:
+        return ""
+    current = ledger.read(found)
+    is_done = current is not None and current.newest(context.basis) == plan.identity
+    is_old = identity.of(context.api, context.api.get(f"pulls/{context.pr}")) != plan.identity
+    return "this version is reviewed, or a newer one is there" if is_done or is_old else ""
 
 
 def _fold(context: Context, node: str) -> None:
@@ -291,11 +332,11 @@ def _ask_again(context: Context, command: int, found: list[Note]) -> str:
     return " Comment `/review` to have the newest commit reviewed."
 
 
-def _moved(context: Context, command: int, found: list[Note]) -> None:
-    if command in records.served(found):
-        return
-    text = f"The pull request got a newer commit.{_ask_again(context, command, found)}"
-    _finish(context, found, command, _notify(context, found, Notice("Not reviewed", text, FAILED), command))
+def _moved(context: Context, command: int, found: list[Note]) -> str:
+    if command not in records.served(found):
+        text = f"The pull request got a newer commit.{_ask_again(context, command, found)}"
+        _finish(context, found, command, _notify(context, found, Notice("Not reviewed", text, FAILED), command))
+    return reactions.KEEP
 
 
 def _not_reviewable(context: Context, plan: Plan, meta: Meta, found: list[Note]) -> None:
@@ -357,7 +398,8 @@ def _approve_again(context: Context, current: Ledger, found: list[Note]) -> None
     if approval.is_approved(context.api, context.repo, context.pr, context.app, now) or _remark(context, pull, current.basis):
         return
     place = summary.place(context.api, context.app, context.pr, found)
-    body = f"{render.LGTM_AGAIN}\n\n{notes.hide(_data(REUSED, 0, now) | {'summary': place})}"
+    visible = render.EXEMPT_AGAIN if current.report.is_exempt else render.LGTM_AGAIN
+    body = f"{visible}\n\n{notes.hide(_data(REUSED, 0, now) | {'summary': place})}"
     posted = context.api.post(f"pulls/{context.pr}/reviews", {"commit_id": now.head, "event": APPROVE, "body": body, "comments": []})
     _withdraw_if_changed(context, posted["id"], now, current.basis)
 

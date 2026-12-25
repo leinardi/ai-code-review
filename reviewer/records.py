@@ -39,11 +39,14 @@ from reviewer.notes import Note
 
 @dataclass(frozen=True)
 class Command:
-    """An authorised command as the gate read it. id is the ID of its comment."""
+    """An authorised command as the gate read it. id is the ID of its comment. is_own: the App has asked for
+    this review itself, and no person.
+    """
 
     id: int
     options: Options
     target: str | None
+    is_own: bool = False
 
 
 @dataclass(frozen=True)
@@ -55,6 +58,7 @@ class Record:
     options: Options
     target: str | None
     is_open: bool
+    is_own: bool = False
 
 
 def _read(note: Note) -> Record | None:
@@ -62,7 +66,7 @@ def _read(note: Note) -> Record | None:
     if note.kind != notes.COMMAND or not isinstance(data.get("command"), int):
         return None
     options = Options(data.get("scope"), data.get("tier"), data.get("effort"))
-    return Record(note, data["command"], options, data.get("target"), data.get("state") == "open")
+    return Record(note, data["command"], options, data.get("target"), data.get("state") == "open", data.get("own") is True)
 
 
 def served(found: list[Note]) -> dict[int, Note]:
@@ -86,12 +90,16 @@ def _body(text: str, command: Command, state: str) -> str:
     options = command.options
     data: dict[str, Any] = {"kind": notes.COMMAND, "command": command.id, "state": state, "target": command.target}
     data |= {"scope": options.scope, "tier": options.tier, "effort": options.effort}
+    data |= {"own": True} if command.is_own else {}
     return f"{text}\n\n{notes.hide(data)}"
 
 
 def newest(found: list[Note], target: str | None) -> Record | None:
-    """The newest command that waits for a review of this commit, or of the newest one for None."""
-    return next((record for record in reversed(pending(found)) if record.target == target), None)
+    """The newest command that waits for a review of this commit, or of the newest one for None. One of a
+    person counts before the App's own.
+    """
+    waiting = [record for record in pending(found) if record.target == target]
+    return max(waiting, key=lambda record: (not record.is_own, record.command), default=None)
 
 
 def write(api: Api, pr: int, found: list[Note], command: Command) -> Command:
@@ -102,7 +110,7 @@ def write(api: Api, pr: int, found: list[Note], command: Command) -> Command:
     """
     for record in of(found):
         if record.command == command.id:
-            return Command(record.command, record.options, record.target)
+            return Command(record.command, record.options, record.target, record.is_own)
     commit = f" for commit `{command.target[:7]}`" if command.target else ""
     text = f"Review queued: {command.options}{commit}."
     api.post(f"issues/{pr}/comments", {"body": _body(text, command, "open")})
@@ -110,5 +118,5 @@ def write(api: Api, pr: int, found: list[Note], command: Command) -> Command:
 
 
 def close(api: Api, record: Record, text: str) -> None:
-    body = _body(text, Command(record.command, record.options, record.target), "closed")
+    body = _body(text, Command(record.command, record.options, record.target, record.is_own), "closed")
     api.patch(f"issues/comments/{record.note.id}", {"body": body})

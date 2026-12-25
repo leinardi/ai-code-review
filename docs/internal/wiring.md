@@ -81,6 +81,19 @@ from the pull request. A caller has no other place for a setting, so nothing has
 - **A pull request that breaks the file** is refused like a wrong pin, whatever Claude says.
   `check-settings` does the same in CI, which also covers the pull request that adds the file.
 
+## Skipping and pausing
+
+- **A person's `/review` comes first,** whichever event started the job: an automatic run may just have
+  cancelled the one of that command. Then a version that is reviewed needs nothing. Only then a label
+  or a title skips it (`start.plan()`, status `skipped`).
+- **`publish` looks at the pull request again** before it sets the check of a skipped version. Another
+  review can have finished while it waited, and that result counts. Otherwise the check is red, with
+  the reason if it still holds. Nothing is posted.
+- **The pause** (`review.pause-after`) is decided in `run_bundle`, after "unchanged", so a rebase without
+  news still gets its approval back.
+- **A `/review` that the App has queued itself** is no wish of a person and overrides neither. Its
+  record says `own`. It is closed with the reason then, and `reconcile` does not queue one at all.
+
 ## Exclusions
 
 - **Patterns** of the settings are pathspecs of git, as they are. That is why `!` takes away a whole
@@ -536,6 +549,9 @@ Run on 2026-12-25 with Sonnet, with approvals on a branch of its own.
 | `/review` on that pull request | Claude reviews these files |
 | A push with a normal file | only that file is reviewed, the others are left out |
 | A generated file, and review rules for `scripts/**` | the file is left out and listed, a rule is applied |
+| A title with `WIP`, then corrected | the check red with the reason, then reviewed without a command |
+| A label from `skip.labels` and a push, then `/review`, then without the label | red, reviewed and green, not reviewed again |
+| `pause-after: 2`, a push after two rounds, then `/review` | "Paused" in the summary and red, then reviewed and green |
 
 Not tested there: a file that GitHub does not give, and an App without the permission for checks. The
 unit tests have both.

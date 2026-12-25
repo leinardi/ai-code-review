@@ -14,6 +14,8 @@ review:
   effort: medium
   max-changed-lines: 4000
   timeout-minutes: 20
+  # After this many rounds, only /review gets another one. 0 is without end.
+  pause-after: 0
 
 models:
   strong: opus
@@ -55,6 +57,10 @@ guidance:
 #   - text: Report every new setting that is missing in config.example.toml.
 #   - text: Report only tests that cannot fail.
 #     paths: ["tests/**"]
+# No automatic review of a pull request with one of these labels, or words in its title.
+# skip:
+#   labels: [no-review]
+#   titles: [WIP]
 # related:
 #   - repo: owner/shared-library
 #     why: The parser this project builds on.

@@ -48,6 +48,13 @@
           "minimum": 1,
           "maximum": 40,
           "default": 20
+        },
+        "pause-after": {
+          "description": "After this many rounds, a push gets a notice instead of a review, and /review one more round. 0 for never.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000,
+          "default": 0
         }
       }
     },
@@ -186,6 +193,34 @@
         }
       },
       "default": []
+    },
+    "skip": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "labels": {
+          "description": "No automatic review of a pull request with one of these labels.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "default": []
+        },
+        "titles": {
+          "description": "No automatic review of a pull request with one of these words in its title.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100,
+            "pattern": "\\S"
+          },
+          "default": []
+        }
+      }
     },
     "related": {
       "description": "Repositories this one depends on, for the reviewer to read.",

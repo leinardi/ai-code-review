@@ -102,7 +102,7 @@ def test_file_moved_out_of_an_excluded_folder_is_shown_in_full(rounds: Round) ->
 
 
 @pytest.mark.parametrize("name", ["gen.ts", "**/*.lock", "\\gen.ts", "made"])
-def test_folder_with_the_name_of_something_excluded(rounds: Round, name: str) -> None:
+def test_folder_with_the_name_of_something_excluded(rounds: Round, name: str, capsys: pytest.CaptureFixture[str]) -> None:
     """Git would take the name for the folder, and leave out all of it."""
     known: dict[str, Any] = {"exclude": ("**/*.lock", "gen.ts", "\\gen.ts"), "generated": ("made linguist-generated",)}
     known["approvable"] = known["exclude"]
@@ -116,6 +116,7 @@ def test_folder_with_the_name_of_something_excluded(rounds: Round, name: str) ->
     start_with(rounds, {f"{name}/evil.py": "x\n"})
     done = rounds.run(rounds.change.base, approve=True, **known)
     assert (done["meta"]["status"], f"=== {name}/evil.py" in done["diff"]) == (bundle.REVIEW, True)
+    assert (f"The pattern {name} of exclude is also a folder" in capsys.readouterr().out) == (name != "made")
 
 
 def test_pull_request_that_breaks_the_attributes(rounds: Round) -> None:
@@ -283,6 +284,14 @@ def test_rebase_without_approvals_needs_no_review(rounds: Round) -> None:
     assert rounds.run(base, approve=False, **FREE)["meta"]["status"] == bundle.EXEMPT
 
 
+def test_other_settings_hide_no_new_state_of_the_target_branch(rounds: Round) -> None:
+    start_with(rounds, {"art/a.html": "x\n"})
+    rounds.reviewed(checked=rounds.first, basis="other")
+    base = rounds.change.move_main({"helper.txt": "two\n"})
+    rounds.change.repo.git("rebase", "--quiet", "main-line")
+    assert rounds.run(base, approve=True, **FREE)["meta"]["status"] == bundle.REVIEW
+
+
 def test_target_branch_that_cannot_be_compared(rounds: Round, monkeypatch: pytest.MonkeyPatch) -> None:
     start_with(rounds, {"art/a.html": "x\n"})
     seen(rounds, FREE)
@@ -358,6 +367,15 @@ def test_round_without_claude_is_approved(runs: Runs) -> None:
     assert (runs.record.round, runs.record.checked) == (1, runs.record.reviewed)
     # Also in a record that has to be short.
     assert runs.record.report.bare().is_exempt
+
+
+def test_repeated_approval_does_not_claim_a_review(runs: Runs) -> None:
+    finish(runs)
+    runs.push("b" * 40)
+    basis = settings.fetch(runs.github).basis
+    runs.publish(None, meta=Meta(bundle.UNCHANGED, 0, 0, basis=basis, since="a" * 40))
+    assert runs.states[-1] == "APPROVED"
+    assert runs.github.reviews[-1]["body"].startswith("Approved without a review. Nothing new since the last round.")
 
 
 @pytest.mark.parametrize("why", ["bot", "fork", "rule"])

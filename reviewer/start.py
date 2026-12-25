@@ -36,10 +36,13 @@ from reviewer.command import Options
 from reviewer.github import Api
 from reviewer.identity import Identity
 from reviewer.notes import Note
+from reviewer.skipping import NEVER, Skip
 
 RUN = "run"
 SKIP = "skip"
 MOVED = "moved"
+# The settings want no automatic review of this pull request, by its label or title.
+SKIPPED = "skipped"
 REVIEWED = notes.REVIEWED
 
 
@@ -56,23 +59,27 @@ class Request:
 
 @dataclass(frozen=True)
 class Plan:
-    """What the review job does, passed on to the publish job. command is the record it serves."""
+    """What the review job does, passed on to the publish job. command is the record it serves, and
+    is_asked whether a person wants this review.
+    """
 
     status: str
     reason: str
     identity: Identity | None = None
     command: int = 0
     options: Options = field(default_factory=Options)
+    is_asked: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         options = {"scope": self.options.scope, "tier": self.options.tier, "effort": self.options.effort}
         reviewed = self.identity.as_dict() if self.identity else None
-        return {"status": self.status, "reason": self.reason, "identity": reviewed, "command": self.command, "options": options}
+        plain = {name: getattr(self, name) for name in ("status", "reason", "command", "is_asked")}
+        return {**plain, "identity": reviewed, "options": options}
 
     @classmethod
     def read(cls, data: dict[str, Any]) -> Plan:
         reviewed = Identity.read(data["identity"]) if data["identity"] else None
-        return cls(data["status"], data["reason"], reviewed, data["command"], Options(**data["options"]))
+        return cls(data["status"], data["reason"], reviewed, data["command"], Options(**data["options"]), data["is_asked"])
 
 
 def is_reviewed(found: list[Note], wanted: Identity, basis: str | None = None) -> bool:
@@ -96,8 +103,8 @@ def unrecorded(found: list[Note], wanted: Identity) -> Note | None:
     return None
 
 
-def plan(api: Api, repo: str, app: str, request: Request, basis: str | None = None) -> Plan:
-    """basis is that of the settings, or None when nothing can be approved."""
+def plan(api: Api, repo: str, app: str, request: Request, basis: str | None = None, skip: Skip = NEVER) -> Plan:  # noqa: PLR0913, PLR0917
+    """basis is that of the settings, or None when nothing can be approved. skip has their rules for that."""
     pull = api.get(f"pulls/{request.pr}")
     if pull["state"] != "open":
         return Plan(SKIP, "the pull request is not open any more")
@@ -108,14 +115,16 @@ def plan(api: Api, repo: str, app: str, request: Request, basis: str | None = No
     if identity.is_fork(pull):
         return Plan(SKIP, "the head is in a fork, which needs its own /review")
     now = identity.of(api, pull)
-    if waiting:
-        return Plan(RUN, "/review", now, waiting.command, waiting.options)
+    if waiting and not waiting.is_own:
+        return Plan(RUN, "/review", now, waiting.command, waiting.options, is_asked=True)
     # A late command that another run has served is no reason to stop: this run may just have
     # cancelled the review of a newer push, and then has to do it itself.
     is_draft = request.trigger == gate.AUTO and pull["draft"] and request.action != "opened"
-    if is_draft or (is_reviewed(found, now, basis) and not (basis and _lacks_approval(api, repo, app, pull, found))):
+    if not waiting and (is_draft or (is_reviewed(found, now, basis) and not (basis and _lacks_approval(api, repo, app, pull, found)))):
         return Plan(SKIP, "the pull request is a draft again" if is_draft else "this code is already reviewed")
-    return Plan(RUN, "automatic review", now)
+    command, options = (waiting.command, waiting.options) if waiting else (0, Options())
+    why = skip.reason(pull)
+    return Plan(SKIPPED if why else RUN, why or ("queued by the App" if waiting else "automatic review"), now, command, options)
 
 
 def _lacks_approval(api: Api, repo: str, app: str, pull: dict[str, Any], found: list[Note]) -> bool:
@@ -136,4 +145,4 @@ def _fork(api: Api, pull: dict[str, Any], waiting: records.Record | None, target
         return Plan(SKIP, "every command for this commit is served")
     if pull["head"]["sha"] != target:
         return Plan(MOVED, "the fork has a newer commit", None, waiting.command, waiting.options)
-    return Plan(RUN, "/review", identity.of(api, pull), waiting.command, waiting.options)
+    return Plan(RUN, "/review", identity.of(api, pull), waiting.command, waiting.options, is_asked=not waiting.is_own)
