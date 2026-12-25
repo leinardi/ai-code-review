@@ -39,6 +39,10 @@ All of them are needed: with one missing, GitHub gives the workflow no token. Se
 account permissions. Under **Where can this GitHub App be installed?** choose **Only on this account**,
 then click **Create GitHub App**.
 
+These permissions are enough for reviews that comment. If the App should also approve,
+[Approvals](recipes/approvals.md#what-it-adds) needs more: **Checks: Read and write**, and **Contents:
+Read and write** where a ruleset asks for approvals. You can add them later.
+
 If you want a picture next to the reviews, upload one under **Display information** on the App's page,
 such as [this project's icon](https://github.com/leinardi/ai-code-review/blob/main/assets/icon.png).
 
