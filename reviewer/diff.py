@@ -283,6 +283,8 @@ def _number(change: Change, section: bytes) -> None:
         if not in_hunk:
             if raw.startswith(b"Binary files"):
                 change.lines.append(BINARY)
+            elif raw.startswith((b"old mode ", b"new mode ", b"new file mode 100755")):
+                change.lines.append(f"({_text(raw)})")
             continue
         text = _text(raw[1:]).rstrip("\r")
         if raw.startswith(b"+"):

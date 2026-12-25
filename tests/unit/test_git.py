@@ -109,6 +109,16 @@ def test_very_long_lines(repo: Repo) -> None:
     assert diff.size(repo.bare, base, head, ["a.txt"]) == 0
 
 
+def test_execute_bit_is_shown(repo: Repo) -> None:
+    base = repo.commit({"run.sh": "a\n"})
+    (repo.root / "run.sh").chmod(0o755)
+    (repo.root / "new.sh").write_text("b\n", encoding="utf-8")
+    (repo.root / "new.sh").chmod(0o755)
+    changes = {change.path: change.lines for change in diff.read(repo.bare, base, repo.save(), [])}
+    assert changes["run.sh"] == ["(old mode 100644)", "(new mode 100755)"]
+    assert changes["new.sh"][0] == "(new file mode 100755)"
+
+
 def test_every_kind_of_change(repo: Repo) -> None:
     base = repo.commit({"gone.txt": "gone\n", "old name.txt": numbered(20), "kind": "text\n", "binary": b"\0a", "z.txt": "a"})
     repo.commit({"gone.txt": None, "old name.txt": None, 'new "name".txt': numbered(20, l3="x"), "added.txt": "a\n"})

@@ -136,8 +136,10 @@ def test_what_nobody_can_read_is_listed(rounds: Round, monkeypatch: pytest.Monke
     rounds.change.repo.commit(
         {"logo.PNG": b"\0a", "big.png": b"\0" * 1001, "a.zip": b"\0a", "large.txt": "x\n" * 600, "Cargo.lock": LOCK.format("2.0.0")}
     )
+    rounds.change.repo.git("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},module")
+    rounds.change.repo.git("commit", "--quiet", "--message=x")
     meta = rounds.run(rounds.change.base, approve=True, exclude=DEFAULT_EXCLUDE, max_changed_lines=1000)["meta"]
-    assert meta["unseen"] == ["a.zip: binary", "big.png: binary"]
+    assert meta["unseen"] == ["a.zip: binary", "big.png: binary", "module: submodule"]
     image = "logo.PNG: an image, looked at only when it matters"
     assert meta["partial"] == ["large.txt: only its changed lines, too large", image, "Cargo.lock: left out, it is too large"]
 

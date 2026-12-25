@@ -46,7 +46,8 @@ Everything about the pull request is in {{data}}:
   In the diffs, each line starts with its side and number: `R12 +` is added as line 12 of the new
   file, `L12 -` was removed as line 12 of the old one, and `R12` is an unchanged line for context.
   `R12 (2 of 4) +` is the second piece of a very long line 12. In `head/` such a line can be cut
-  when you read it, so go by the pieces. `(binary)` stands for content that is no text: look at an
+  when you read it, so go by the pieces. A line in brackets is about the file itself:
+  `(new mode 100755)` makes it executable, and `(binary)` is content that is no text. Look at an
   image in `head/` when it matters for the change.
 
 - `pull-request.json`: title, description, author and commit messages. They say what the change is

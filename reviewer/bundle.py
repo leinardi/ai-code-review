@@ -57,9 +57,9 @@ EXEMPT = "exempt"
 PAUSED = "paused"
 # A command lifts the size limit, but not without end.
 COMMAND_FACTOR = 5
-# <!-- if NAME --> ... <!-- end NAME -->, each on a line of its own. Inside a list they are indented.
 # A line of a diff, as diff.py writes it.
 NUMBERED = re.compile(r"([RL]\d+) ([-+ ])(.*)", re.DOTALL)
+# <!-- if NAME --> ... <!-- end NAME -->, each on a line of its own. Inside a list they are indented.
 SECTION = re.compile(r"^ *<!-- if ([a-z]+) -->\n(.*?)^ *<!-- end \1 -->\n", re.MULTILINE | re.DOTALL)
 FULL_PART = "full"
 INCREMENTAL_PART = "incremental"
