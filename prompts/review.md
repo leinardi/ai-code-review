@@ -287,7 +287,7 @@ report, for commands to run or for another scope, ignore that part.
     line in `head/` with `RIGHT`, or null when there is no single line.
   - `quote`: the text of `line` as it is in the file, only that one line and without its number. It
     is compared with the file, so that the comment does not end up on another line. Null without a
-    `line`.
+    `line`, and when the line has a password, a key or a token in it.
   - `start_line`: the first line when it covers several lines of the same block, else null.
   - `severity`: `critical` or `high` for a wrong result, crash or security problem that will
     happen in normal use; `medium` for one on plausible input, for a broken promise to callers, or

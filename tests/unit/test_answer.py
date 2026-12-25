@@ -111,10 +111,14 @@ def test_finding_is_on_the_line_it_quotes(place: dict[str, Any], quote: str | No
     assert (finding.line, finding.start_line, finding.is_inline) == expected
 
 
-def test_suggestion_on_an_uncertain_line_is_only_shown() -> None:
-    raw = json.dumps({**TEXTS, "verdict": "approve", "earlier": [], "findings": [item(quote="not there", suggestion="y")]})
+@pytest.mark.parametrize(
+    ("quote", "line", "can_apply"),
+    [("not there", 3, False), ("return x", 4, False), ("", 3, True), ("def f():", 3, True), ("def g():", 6, False)],
+)
+def test_suggestion_on_an_uncertain_line_is_only_shown(quote: str, line: int, can_apply: bool) -> None:
+    raw = json.dumps({**TEXTS, "verdict": "approve", "earlier": [], "findings": [item(quote=quote, suggestion="y")]})
     [finding] = parse(raw, [CHANGE], look=lambda _: TEXT).findings
-    assert (finding.line, finding.is_inline, finding.suggestion, finding.code) == (3, True, None, "y")
+    assert (finding.line, finding.suggestion, finding.code) == (line, "y" if can_apply else None, None if can_apply else "y")
 
 
 def test_staged_name_becomes_the_real_one() -> None:

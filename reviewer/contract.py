@@ -240,7 +240,8 @@ def _corrected(finding: Finding, quote: Any, change: Change | None, look: Look) 
     # A line of the diff is more likely than one that has not changed.
     number = min(found, key=lambda item: (change is None or change.hunk(finding.side, item) is None, abs(item - finding.line)))
     start = max(1, finding.start_line + number - finding.line) if finding.start_line else 0
-    return replace(finding, line=number, start_line=start), True
+    # With several, the nearest is a guess: good enough for a comment, and not for a suggestion.
+    return replace(finding, line=number, start_line=start), len(found) == 1
 
 
 def _placed(finding: Finding, changes: dict[str, Change], *, is_certain: bool = True) -> Finding:
@@ -259,6 +260,12 @@ def _placed(finding: Finding, changes: dict[str, Change], *, is_certain: bool = 
     can_apply = is_certain and finding.side == RIGHT and (is_range or start in (0, finding.line))
     usable, code = (finding.suggestion, None) if can_apply else (None, finding.suggestion)
     return replace(finding, start_line=start if is_range else 0, suggestion=usable, code=code, is_inline=True)
+
+
+def without_quotes(raw: str) -> Any:
+    """The answer as Claude wrote it, but for what only helps to find a line. For one that parse has taken."""
+    data = json.loads(raw)
+    return {**data, "findings": [{name: value for name, value in item.items() if name != "quote"} for item in data["findings"]]}
 
 
 def _located(data: Any, changes: dict[str, Change], look: Look) -> Finding:

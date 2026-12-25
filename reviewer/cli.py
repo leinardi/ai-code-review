@@ -612,7 +612,8 @@ def run_check_answer() -> int:
     if leaks.has_token("\n".join(found), (os.environ["CLAUDE_TOKEN"], os.environ["GH_TOKEN"], os.environ["RELATED_TOKEN"])):
         print("::error::Claude's answer contains one of the job's tokens, so it is discarded.")
         return 1
-    if any(leaks.has_credential(text) for text in found):
+    # A finding about a key in the change can quote its line. The quote is not published, and goes no further.
+    if any(leaks.has_credential(text) for text in (*leaks.texts(contract.without_quotes(raw)), *leaks.texts(answer.as_dict()))):
         print("::error::Claude's answer contains what looks like a credential, so it is discarded.")
         return 1
     print(f"{len(answer.findings)} findings, {sum(finding.is_inline for finding in answer.findings)} on lines of the diff")
