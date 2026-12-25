@@ -50,6 +50,21 @@ updates:
     commit-message:
       prefix: "chore(deps)"
 
+  # Zensical, for the documentation site. A bump can change the site: look at it before merging.
+  - package-ecosystem: "uv"
+    directory: "/tools/docs"
+    schedule:
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    labels: ["dependencies", "ci"]
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      docs:
+        patterns:
+          - "*"
+
   - package-ecosystem: "pre-commit"
     directory: "/"
     schedule:

@@ -17,6 +17,8 @@ opts in. [docs/internal/](docs/internal/) holds the requirements and decisions
 make check               # pre-commit on all files: the local gate, as CI's pre-commit-all
 make check-stage         # pre-commit on the staged files only
 make test                # the unit tests, in parallel: no network, no token (PYTEST_ARGS="<file> -x" for some)
+make docs-build          # the documentation site, strict (needs uv)
+make docs-serve          # the site with live reload
 make pre-commit-install  # installs the pre-commit and commit-msg hooks
 make mk-common-update    # refresh the shared .mk snippets from leinardi/make-common@v1
 make help                # lists every target
@@ -24,8 +26,8 @@ make help                # lists every target
 
 Before calling a change done, run `make check` (checkmake, mypy, ruff, actionlint, markdownlint,
 shellcheck, prettier, the license headers and yamllint) and `make test`. In CI, `ci-result` is the
-one required check: it needs `pre-commit-all`, `conventional-commits`, `unit-tests` and
-`isolation-test` (`ci.yaml`); the reviewdog jobs only annotate pull requests.
+one required check: it needs `pre-commit-all`, `conventional-commits`, `unit-tests`,
+`docs-build` and `isolation-test` (`ci.yaml`); the reviewdog jobs only annotate pull requests.
 
 The Makefile pulls shared snippets from `leinardi/make-common@v1` into `.mk/` on first run. Project
 targets live in the local `.mk/*.mk` files listed in `MK_LOCAL_FILES`, never as recipes in the
@@ -44,21 +46,26 @@ Makefile.
 | `tests/unit/` | pytest, with a fake GitHub in `fakes.py` |
 | `tests/isolation/` | the fake Claude API and the check behind `isolation-test` |
 | `tests/bench/` | the benchmark: `bench.py` reviews the pull requests in `cases/` on your own computer; it uses your Claude plan and is no part of `make test` or CI |
-| `.github/workflows/ci.yaml` | `pre-commit-all`, `conventional-commits`, `unit-tests`, `isolation-test` and the `ci-result` aggregator; the reviewdog jobs on pull requests |
+| `.github/workflows/ci.yaml` | `pre-commit-all`, `conventional-commits`, `unit-tests`, `docs-build`, `isolation-test` and the `ci-result` aggregator; the reviewdog jobs on pull requests |
 | `.github/workflows/ai-review.yaml` | reviews this repository's own pull requests with the released version it pins; the settings are in `.ai-code-review.yaml` |
+| `.github/workflows/docs.yaml` | deploys the documentation site to GitHub Pages from `main` |
 | `.github/workflows/release.yaml` | the **Release** workflow, on gh-reusable-workflows' `simple-tag-and-release` |
 | `.github/workflows/pre-commit-warmup.yaml` | refreshes the pre-commit cache on `main` (hook config change, weekly) and prunes the older entries; the only writer of that cache ([GitHub conventions](#github-conventions)) |
 | `.license-headers.conf` | which files carry the MIT header ([License headers](#license-headers)) |
-| `assets/` | the GitHub App's icon: `icon.svg` is the source, `icon.png` the upload |
-| `docs/setup.md`, `docs/recipes/` | the user's way to a first review, and the opt-in parts: approvals, resolving threads, related repositories |
-| `docs/internal/` | requirements, decisions and maintainer guides |
+| `assets/` | the GitHub App's icon: `icon.svg` is the source, `icon.png` the upload; `docs/assets/icon.svg` links to it for the site |
+| `docs/` | the documentation site: `index.md` is the homepage, `setup.md` the way to a first review, `commands.md` and `settings.md` the reference, `recipes/` the opt-in parts |
+| `docs/internal/` | requirements, decisions and maintainer guides; never published, and no published page links to it |
+| `zensical.toml`, `overrides/`, `tools/docs/` | the site's configuration, its homepage template and the pinned Zensical |
 | `.agents/skills/` | project skills; `.claude/skills` is a symlink to it |
 
 ### Generated or vendored: never hand-edit
 
-- `.mk/help.mk`, `.mk/pre-commit.mk`, `.mk/password.mk` and `.mk/.mk-common-version`: fetched from
-  `leinardi/make-common`, refreshed with `make mk-common-update`.
+- `.mk/help.mk`, `.mk/pre-commit.mk`, `.mk/password.mk`, `.mk/zensical.mk` and
+  `.mk/.mk-common-version`: fetched from `leinardi/make-common`, refreshed with `make mk-common-update`.
 - `scripts/bootstrap-mk-common.sh`: also from make-common; a change is ported upstream.
+- `overrides/home.html` and `docs/stylesheets/home.css`: the homepage template, as shipped by
+  repo-docs-toolkit's zensical-site skill. Only `docs/stylesheets/brand.css` is this project's.
+- `tools/docs/uv.lock`: written by `make docs-deps-lock`.
 
 ## Conventions
 
@@ -76,8 +83,12 @@ Makefile.
 - A new gating CI job is added to `ci-result`'s `needs`. A hook that needs a system tool gets that
   tool installed in `pre-commit-all`; a hook that a dedicated job runs instead is listed in
   `pre-commit-all`'s `SKIP`, with the job named in a comment.
-- `README.md` is the user-facing contract, with `docs/setup.md` and `docs/recipes/`: keep them in step
-  with what the repository does.
+- `README.md` and the published pages of `docs/` are the user-facing contract: keep them in step with
+  what the repository does. The README stays short and links to the pages. Its tagline, feature
+  titles and first code block are those of `docs/index.md`.
+- `docs/setup.md` and its heading "When nothing happens", and `docs/recipes/approvals.md`, keep their
+  names: released versions and the callers' files link to them. A published page links to a file
+  outside `docs/` by its GitHub address.
 
 ## GitHub conventions
 
@@ -173,6 +184,7 @@ Run before considering an edit done. `make check` applies to every row.
 | `Makefile`, the `.mk/*.mk` files in `MK_LOCAL_FILES` | `make check` (checkmake), `make help` |
 | `scripts/bootstrap-mk-common.sh`, the make-common `.mk` files | never by hand: port the change to make-common, then `make mk-common-update` and `make help` |
 | `.license-headers.conf` | `pre-commit run check-license-headers --all-files`, and see a file without the header fail it |
+| `docs/**`, `zensical.toml`, `overrides/**`, `tools/docs/**` | `make docs-build`; for the look, `make docs-serve` in both colour schemes |
 | `**/*.md`, `.agents/skills/**` | `make check` (markdownlint); prose wrapped at 100 columns |
 
 ## Project skills

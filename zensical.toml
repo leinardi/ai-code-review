@@ -1,0 +1,145 @@
+# The documentation site, built with Zensical 0.1.7 (tools/docs/uv.lock) from the template of
+# repo-docs-toolkit's zensical-site skill, whose references/config.md explains each block.
+#   make docs-build    (strict, as ci.yaml's docs-build job)
+#   make docs-serve    (live preview)
+
+[project]
+site_name = "ai-code-review"
+site_url = "https://leinardi.github.io/ai-code-review/"  # needed for instant navigation and the sitemap
+site_description = "A GitHub Action that reviews pull requests with Claude and follows up on every finding."
+repo_url = "https://github.com/leinardi/ai-code-review"
+edit_uri = "edit/main/docs/"
+copyright = "Copyright &copy; 2026 Roberto Leinardi"
+
+# Maintainer-only pages live in docs/internal/ and are never published.
+exclude_docs = """
+internal/
+"""
+
+# The landing page stylesheet (as shipped) and the project's brand colour.
+extra_css = ["stylesheets/home.css", "stylesheets/brand.css"]
+
+nav = [
+  { "Home" = "index.md" },
+  { "Setup" = "setup.md" },
+  { "Guides" = [
+    "review-rules.md",
+    "recipes/approvals.md",
+    "recipes/resolve-threads.md",
+    "recipes/related-repositories.md",
+  ] },
+  { "Reference" = [
+    "commands.md",
+    "settings.md",
+  ] },
+  { "How it works" = [
+    "reviews.md",
+    "security.md",
+  ] },
+]
+
+[project.theme]
+custom_dir = "overrides"  # holds home.html, the landing page template
+# The header icon and the favicon, relative to docs/. icon.svg is a link to assets/icon.svg.
+logo = "assets/icon.svg"
+favicon = "assets/icon.svg"
+features = [
+  "content.code.copy",
+  "content.tabs.link",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.tabs",
+  "navigation.top",
+  "search.highlight",
+  # Do not add search.suggest or search.share: Zensical 0.1.7 ignores both.
+  # navigation.indexes does not work with toc.integrate; navigation.prune not with navigation.expand.
+]
+
+# Three palette entries (system, light, dark) with one accent. primary = "custom" takes the
+# colour from stylesheets/brand.css; a named colour ("indigo", "teal", ...) works too.
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.plugins.search]
+
+# GitHub alerts (> [!NOTE]) render as admonitions, so a page reads the same on GitHub and on the site.
+[project.plugins.gh-admonitions]
+
+# A click on a screenshot opens it full size over the page. The theme loads the lightbox from unpkg.com;
+# without it the click opens the image file.
+[project.plugins.glightbox]
+
+# Redirects keep old URLs working after a page moves; anchors work too ("old.md#a" = "new.md#b").
+# docstool plan apply adds entries here for the pages a restructure moves.
+# [project.plugins.redirects.redirect_maps]
+# "old-page.md" = "guide/new-page.md"
+
+# Setting markdown_extensions replaces Zensical's defaults, so this list is complete on purpose.
+[project.markdown_extensions.abbr]
+[project.markdown_extensions.admonition]
+[project.markdown_extensions.attr_list]
+[project.markdown_extensions.def_list]
+[project.markdown_extensions.footnotes]
+[project.markdown_extensions.md_in_html]
+[project.markdown_extensions.tables]
+
+# GitHub-compatible anchors: the same #slug works on GitHub and on the site.
+[project.markdown_extensions.toc]
+permalink = true
+slugify = { object = "pymdownx.slugs.slugify", kwds = { case = "lower" } }
+
+[project.markdown_extensions."pymdownx.betterem"]
+[project.markdown_extensions."pymdownx.caret"]
+[project.markdown_extensions."pymdownx.details"]
+[project.markdown_extensions."pymdownx.emoji"]
+emoji_index = "zensical.extensions.emoji.twemoji"
+emoji_generator = "zensical.extensions.emoji.to_svg"
+[project.markdown_extensions."pymdownx.highlight"]
+anchor_linenums = true
+line_spans = "__span"
+pygments_lang_class = true
+[project.markdown_extensions."pymdownx.inlinehilite"]
+[project.markdown_extensions."pymdownx.keys"]
+[project.markdown_extensions."pymdownx.magiclink"]
+[project.markdown_extensions."pymdownx.mark"]
+[project.markdown_extensions."pymdownx.smartsymbols"]
+
+# Snippets: --8<-- "compose.yaml" includes a repository file; a missing one fails the build.
+[project.markdown_extensions."pymdownx.snippets"]
+base_path = ["."]
+check_paths = true
+
+# Mermaid diagrams in ```mermaid fences.
+[project.markdown_extensions."pymdownx.superfences"]
+custom_fences = [{ name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" }]
+
+[project.markdown_extensions."pymdownx.tabbed"]
+alternate_style = true
+combine_header_slug = true
+[project.markdown_extensions."pymdownx.tasklist"]
+custom_checkbox = true
+[project.markdown_extensions."pymdownx.tilde"]
+
+# Link and anchor checks in the build (the Zensical 0.1.7 defaults, written out).
+[project.validation]
+invalid_links = true
+invalid_link_anchors = true

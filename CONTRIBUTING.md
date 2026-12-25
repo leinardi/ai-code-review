@@ -10,9 +10,13 @@ is on `PATH`, as it is in CI.
 
 - `make check` runs the full pre-commit suite on every file, `make check-stage` on the staged files
   only.
+- `make test` runs the unit tests.
+- `make docs-build` builds the documentation site as CI does, and `make docs-serve` shows it with live
+  reload. Both need [`uv`](https://docs.astral.sh/uv/).
 - `make help` lists every target.
 
-Read [AGENTS.md](AGENTS.md) for the layout and the conventions a change must keep.
+Read [AGENTS.md](AGENTS.md) for the layout and the conventions a change must keep, and
+[docs/internal/](docs/internal/README.md) for how the jobs work together and why.
 
 ## Commit messages
 

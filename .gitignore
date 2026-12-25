@@ -34,6 +34,9 @@ __pycache__/
 .tmp/
 tmp/
 
+# The documentation site's build output
+/site/
+
 # Claude Code: the shared settings and the skills symlink are tracked; local settings
 # (settings.local.json) and session state never are.
 .claude/*

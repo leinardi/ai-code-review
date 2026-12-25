@@ -38,7 +38,7 @@ When one is missing, there is no approval, and the summary names it.
    checks, every run with `approve` fails. Without the one for contents, the App's approval does not
    count towards the approvals a ruleset requires.
 2. Set `approve: true` in `.ai-code-review.yaml` on the default branch, and keep `closed` in the
-   triggers of the workflow, as [the example](../../examples/ai-review.yaml) has it.
+   triggers of the workflow, as [the example][workflow] has it.
 3. Comment `/review` on a pull request, so that the App reports its check once. GitHub offers the App
    as the source of the check only after that.
 4. Add the three rules to the ruleset of the target branch. A tool that writes rulesets through the
@@ -101,7 +101,7 @@ repository, add a line to its `AGENTS.md`:
   where one is given. A failed review or a change over the size limit leaves it red until a
   `/review` succeeds. With nothing but excluded files there is nothing to review, so it stays red, and
   only a person who may bypass the rules can merge, unless
-  [the settings](../../README.md#files-that-are-not-reviewed) want no review of them. A bot's update
+  [the settings](../settings.md#files-that-need-no-review) want no review of them. A bot's update
   in a lock file alone is reviewed by its release notes, so it does not end like that.
 - It is yellow while there is no result: during the last steps of a review, and when an earlier result
   does not count any more. That blocks a merge like red does. If no review is running, comment
@@ -113,5 +113,7 @@ repository, add a line to its `AGENTS.md`:
   but never an approval. The next review without such findings takes the request back.
 - GitHub ties a check to a commit. While two open pull requests have the same head and target, it is
   red for both. When one of them is closed or changes, the other one gets its check back, or a new
-  review. If the settings [skip or pause](../../README.md#skipping-and-pausing) it, the check stays
+  review. If the settings [skip or pause](../settings.md#skipping-and-pausing) it, the check stays
   red and says so.
+
+[workflow]: https://github.com/leinardi/ai-code-review/blob/main/examples/ai-review.yaml
