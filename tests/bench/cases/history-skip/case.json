@@ -22,6 +22,14 @@
       114
      ],
      "text": "Command(record.command, record.options, record.target)"
+    },
+    {
+     "path": "reviewer/gate.py",
+     "lines": [
+      171,
+      172
+     ],
+     "text": "recorded.is_own"
     }
    ],
    "words": [
