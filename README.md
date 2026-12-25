@@ -129,7 +129,7 @@ guidance:
   - AGENTS.md
 ```
 
-Together they can have 40,000 characters, and the first ones go first. When a file is cut, left out
+Together they can have 64,000 bytes, and the first ones go first. When a file is cut, left out
 or does not exist, the review goes on and shows a warning. Only the default path may be missing
 without one.
 

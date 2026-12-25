@@ -287,20 +287,30 @@ def test_missing_guidance_is_fine_only_at_the_default_path(tmp_path: Path) -> No
 
 def test_long_guidance_is_cut_and_said(tmp_path: Path) -> None:
     line = "x" * 99
-    (tmp_path / "a.md").write_text(f"{line}\n" * 300, encoding="utf-8")
-    (tmp_path / "b.md").write_text(f"{line}\n" * 300, encoding="utf-8")
+    (tmp_path / "a.md").write_text(f"{line}\n" * 400, encoding="utf-8")
+    (tmp_path / "b.md").write_text(f"{line}\n" * 400, encoding="utf-8")
     (tmp_path / "c.md").write_text("y" * 5000, encoding="utf-8")
     text, (cut, left_out) = bundle.guidance(tmp_path, [Scoped("a.md"), Scoped("b.md"), Scoped("c.md")])
     # Only whole lines, and nothing of a file after a cut.
-    assert text.count(line) == 400
+    assert text.count(line) == 640
     assert set(text.splitlines()) == {line, '<rules file="a.md">', '<rules file="b.md">', "</rules>", ""}
-    assert cut.startswith("b.md: only the first 9999 of 29999 characters are used")
+    assert cut.startswith("b.md: only the first 23999 of 39999 bytes are used")
     assert left_out.startswith("c.md: left out, because")
     (tmp_path / "a.md").write_text("z" * (bundle.LONGEST_GUIDANCE + 1), encoding="utf-8")
     text, (cut, left_out) = bundle.guidance(tmp_path, [Scoped("a.md"), Scoped("c.md")])
     assert text.count("z") == bundle.LONGEST_GUIDANCE
-    assert cut.startswith("a.md: only the first 40000 of 40001")
+    assert cut.startswith("a.md: only the first 64000 of 64001")
     assert left_out.startswith("c.md: left out")
+
+
+def test_guidance_is_measured_in_bytes(tmp_path: Path) -> None:
+    # As many characters as are allowed bytes would not fit into a variable of the runner.
+    (tmp_path / "a.md").write_text("x" + "ж" * bundle.LONGEST_GUIDANCE, encoding="utf-8")
+    text, (cut,) = bundle.guidance(tmp_path, [Scoped("a.md")])
+    # Not half a character at the end.
+    assert text.count("ж") == bundle.LONGEST_GUIDANCE // 2 - 1
+    assert "\N{REPLACEMENT CHARACTER}" not in text
+    assert cut.startswith("a.md: only the first 63999 of 128001 bytes are used")
 
 
 def test_problems_with_guidance_are_bounded(tmp_path: Path) -> None:
