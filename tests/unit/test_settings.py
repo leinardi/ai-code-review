@@ -59,7 +59,8 @@ def test_whole_file() -> None:
         {
             "approve": True,
             "allowed-bots": ["renovate[bot]"],
-            "review": {"effort": "high", "max-changed-lines": 10, "timeout-minutes": 40},
+            "review": {"effort": "high", "max-changed-lines": 10, "timeout-minutes": 40, "pause-after": 3},
+            "skip": {"labels": [" no-review"], "titles": ["WIP"]},
             "models": {"strong": "claude-opus-5-6", "weak": "haiku", "full": "weak", "incremental": "weak"},
             "exclude": ["a/**", {"path": "b/**", "approve": True}, "!**/*.snap"],
             "guidance": ["AGENTS.md", {"file": "UI.md", "paths": ["ui/**"]}],
@@ -84,6 +85,9 @@ def test_whole_file() -> None:
         instructions=(Scoped("Be kind."), Scoped("x", ("a", "b"))),
         related=(Entry(("o/a",), "x"),),
         allow_private_related=True,
+        skip_labels=("no-review",),
+        skip_titles=("WIP",),
+        pause_after=3,
     )
     assert Settings.read(json.loads(json.dumps(found.as_dict()))) == found
 
@@ -95,7 +99,8 @@ def test_no_file_and_an_empty_one_are_the_defaults() -> None:
 
 WRONG: dict[str, Any] = {
     "allowed-bots": ["*", "a,b", 1],
-    "review": {"effort": "hgih", "max-changed-lines": 0, "timeout-minutes": 41},
+    "review": {"effort": "hgih", "max-changed-lines": 0, "timeout-minutes": 41, "pause-after": -1},
+    "skip": {"labels": "x", "titles": ["", "a\nb", 1]},
     "models": {"strong": "opus --dangerously-skip-permissions", "weak": "-x", "full": "opus", "incremental": ""},
     "exclude": ["", "/etc", "a/../../b", "!**/*.py", "a\nb", 1, {"path": "a", "approve": "yes"}, {"approve": True}, {"path": "!**/*.lock"}],
     "guidance": "AGENTS.md",

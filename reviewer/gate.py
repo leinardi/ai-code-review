@@ -34,11 +34,12 @@ from typing import Any
 from reviewer import command, notes, records
 from reviewer.github import HTTP_NOT_FOUND, Api, GitHubError, quote
 from reviewer.identity import is_fork
+from reviewer.skipping import NEVER, Skip
 
 AUTO = "auto"
 COMMAND = "command"
 PULL_EVENTS = ("pull_request_target", "pull_request")
-ACTIONS = ("opened", "reopened", "synchronize", "ready_for_review", "edited")
+ACTIONS = ("opened", "reopened", "synchronize", "ready_for_review", "edited", "unlabeled")
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,7 @@ class Settings:
     repo: str
     app: str
     allowed_bots: frozenset[str]
+    skip: Skip = NEVER
 
 
 @dataclass(frozen=True)
@@ -120,7 +122,10 @@ def _automatic(api: Api, settings: Settings, event: dict[str, Any]) -> str | Non
     action, pull = event["action"], event["pull_request"]
     rules = (
         (action not in ACTIONS, f"action {action} starts no review"),
-        (action == "edited" and "base" not in event.get("changes", {}), "of all edits, only a new base branch starts a review"),
+        (
+            ((action == "edited" and "base" not in event.get("changes", {})) or action == "unlabeled") and not settings.skip.is_lifted(event),
+            "of all edits, only a new base branch starts a review, or one that ends the reason to skip it",
+        ),
         (pull["state"] != "open", "the pull request is not open"),
         (is_fork(pull), "a pull request from a fork needs /review"),
         (pull["draft"] and action != "opened", "a draft is reviewed when it is opened, marked ready, or on /review"),
@@ -163,8 +168,8 @@ def _command(api: Api, settings: Settings, event: dict[str, Any]) -> Decision:
         return Decision(False, f"invalid command: {problem}")
     target = pull["head"]["sha"] if is_fork(pull) else None
     found = notes.load(api, settings.repo, pr, settings.app)
-    recorded = records.write(api, pr, found, records.Command(comment["id"], options, target))
-    return Decision(True, "authorised", COMMAND, event["action"], pr, recorded.id, recorded.target or "", is_own)
+    recorded = records.write(api, pr, found, records.Command(comment["id"], options, target, is_own))
+    return Decision(True, "authorised", COMMAND, event["action"], pr, recorded.id, recorded.target or "", recorded.is_own)
 
 
 def _is_queued(settings: Settings, comment: dict[str, Any]) -> bool:

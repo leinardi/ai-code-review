@@ -177,7 +177,7 @@ def _take_back(api: Api, repo: str, app: str, event: dict[str, Any], known: Sett
 
 def run_gate() -> int:
     known = _settings()
-    who = gate.Settings(os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], gate.bot_names(",".join(known.allowed_bots)))
+    who = gate.Settings(os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], gate.bot_names(",".join(known.allowed_bots)), known.skip)
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     api, name = _api(), os.environ["GITHUB_EVENT_NAME"]
     unshared = _take_back(api, who.repo, who.app, event, known) if name in gate.PULL_EVENTS else 0
@@ -201,7 +201,7 @@ def run_gate() -> int:
 
 
 def run_start() -> int:
-    plan = start.plan(_api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], _request(), _basis())
+    plan = start.plan(_api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], _request(), _basis(), _settings().skip)
     print(f"{plan.status}: {plan.reason}. {plan.identity or ''} Options: {plan.options}")
     _output(status=plan.status, plan=plan.as_dict())
     return 0
@@ -263,6 +263,9 @@ def _compared(git: Git, before: Identity | None, reviewed: Identity, last: str |
     gained = (before.merge_base, reviewed.merge_base) if last and before else None
     others = [(last, reviewed.head), gained] if last and gained else []
     usual = exclusions.of(git, whole, known.exclude, marks, others)
+    for pattern in known.exclude:
+        if pattern not in usual:
+            print(f"::warning::The pattern {pattern} of exclude is also a folder here, so it does not count. A folder needs /** at its end.")
     excluded = () if exclusions.are_all_approvable(git, whole, known.approvable) else usual
     nothing = Scope(None, False, None, excluded, usual)
     if last is None or before is None or gained is None:
@@ -290,13 +293,13 @@ def _is_exempt(git: Git, plan: Plan, current: Ledger | None, unmerged: Sequence[
     """
     known, reviewed = _settings(), _identity(plan)
     whole = (reviewed.merge_base, reviewed.head)
-    if plan.command or known.problems or unmerged or not exclusions.are_all_approvable(git, whole, known.approvable):
+    if plan.is_asked or known.problems or unmerged or not exclusions.are_all_approvable(git, whole, known.approvable):
         return False
     if current and (current.open or current.is_short or current.is_blind or current.result == verdict.CHANGES):
         return False
     # What the target branch gained can break the change. Without approvals, that is never looked at.
-    valid = current.valid(known.basis) if current and _basis() else None
-    if valid and valid.merge_base != reviewed.merge_base:
+    checked = current.checked if current and _basis() else None
+    if checked and checked.merge_base != reviewed.merge_base:
         return False
     if _changes_settings(git, reviewed):
         return False
@@ -474,9 +477,18 @@ def _write_state(work: Path, since: str, current: Ledger | None, locked: Locked,
     (work / "round.json").write_text(json.dumps(state), encoding="utf-8")
 
 
-def _without_claude(git: Git, reviewed: Identity, meta: Meta, before: Identity | None, last: str | None) -> int:
+def _early_end(plan: Plan, current: Ledger | None, scope: str) -> str:
+    """The status when Claude has nothing to do, or nothing. Without news, a pause is no matter."""
+    if scope == rounds.UNCHANGED:
+        return bundle.UNCHANGED
+    is_paused = current is not None and 0 < _settings().pause_after <= current.round and not plan.is_asked
+    return bundle.PAUSED if is_paused else ""
+
+
+def _without_claude(git: Git, plan: Plan, meta: Meta, before: Identity | None, last: str | None) -> int:
     """A round for a change that needs no review, unless exactly this one had its round."""
-    is_same = last is not None and not diff.files(git, last, reviewed.head)
+    reviewed = _identity(plan)
+    is_same = last is not None and not plan.command and not diff.files(git, last, reviewed.head)
     if before and is_same and (before.merge_base == reviewed.merge_base or _basis() is None):
         meta = replace(meta, status=bundle.UNCHANGED, since=before.head)
     else:
@@ -502,15 +514,16 @@ def run_bundle() -> int:
 
     repos, is_private = _related(api, about)
     if _is_exempt(git, plan, current, repos.unmerged):
-        return _without_claude(git, reviewed, Meta(bundle.EXEMPT, 0, 0, **about_settings), before, last)
+        return _without_claude(git, plan, Meta(bundle.EXEMPT, 0, 0, **about_settings), before, last)
     compared = _compared(git, before, reviewed, last, is_update=is_update, is_command=bool(plan.command))
     last, excluded = compared.last, compared.excluded
     scope = rounds.scope(plan, current, is_comparable=last is not None, has_news=compared.has_news or bool(compared.gained) or has_new_settings)
     print(f"Scope: {scope}{', with a new state of the target branch' if compared.gained else ''}, after round {current.round if current else 0}")
     seen = before.head if before else ""
-    if scope == rounds.UNCHANGED:
+    if status := _early_end(plan, current, scope):
         is_identical = last is not None and not diff.files(git, last, reviewed.head)
-        _output(status=bundle.UNCHANGED, meta=Meta(bundle.UNCHANGED, 0, 0, since=seen, is_complete=is_identical, **about_settings).as_dict())
+        meta = Meta(status, 0, known.pause_after, since=seen, is_complete=is_identical, **about_settings)
+        _output(status=status, meta=meta.as_dict())
         return 0
     since = last if last and scope == rounds.INCREMENTAL else ""
     # A full review sees all of it anyway. These files are the exception, because they come without one.
@@ -540,8 +553,7 @@ def run_bundle() -> int:
         meta = replace(meta, wrong_pins=report.wrong, unknown_pins=report.unknown, unmerged=repos.unmerged, unused=repos.unused, unread_rules=unread)
         _stage(git, reviewed, data, changes, about, meta, excluded)
         parts = {bundle.INCREMENTAL_PART if since else bundle.FULL_PART, *_write_updates(data, report, locked)}
-        if repos.unmerged:
-            parts.add(bundle.DEPENDS_PART)
+        parts |= {bundle.DEPENDS_PART} if repos.unmerged else set()
         if current:
             _write_earlier(data, current, threads.of(api, repo, pr, app), _news(git, plan, since, excluded))
             parts.add(bundle.EARLIER_PART)

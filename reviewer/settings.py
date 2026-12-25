@@ -45,6 +45,7 @@ from typing import Any
 from reviewer import command, related
 from reviewer.github import HTTP_NOT_FOUND, Api, GitHubError
 from reviewer.related import Entry
+from reviewer.skipping import Skip
 
 FILE = ".ai-code-review.yaml"
 # Says which files are generated, in its own way. Only the one in the root counts.
@@ -59,7 +60,9 @@ ON, OFF, BLOCKED = "on", "off", "blocked"
 LARGEST = 64 * 1024
 MOST_MINUTES = 40
 MOST_LINES = 1_000_000
+MOST_ROUNDS = 1000
 LONGEST_NAME = 200
+LONGEST_WORD = 100
 LONGEST_KEY = 50
 MOST_PROBLEMS = 10
 # For all that apply to a pull request together, so a single one cannot be longer either.
@@ -137,8 +140,15 @@ class Settings:
     instructions: tuple[Scoped, ...] = ()
     related: tuple[Entry, ...] = ()
     allow_private_related: bool = False
+    skip_labels: tuple[str, ...] = ()
+    skip_titles: tuple[str, ...] = ()
+    pause_after: int = 0
     problems: tuple[str, ...] = ()
     is_fetched: bool = True
+
+    @property
+    def skip(self) -> Skip:
+        return Skip(self.skip_labels, self.skip_titles)
 
     @property
     def basis(self) -> str:
@@ -346,10 +356,10 @@ def _choice(*values: str) -> Read:
     return read
 
 
-def _number(most: int) -> Read:
+def _number(most: int, least: int = 1) -> Read:
     def read(value: Any, _: Report) -> int:
-        if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= most:
-            raise Wrong(f"it has to be a whole number from 1 to {most}")
+        if not isinstance(value, int) or isinstance(value, bool) or not least <= value <= most:
+            raise Wrong(f"it has to be a whole number from {least} to {most}")
         return value
 
     return read
@@ -362,6 +372,12 @@ def _named(form: re.Pattern[str], what: str) -> Read:
         return value
 
     return read
+
+
+def _word(value: Any, _: Report) -> str:
+    if not isinstance(value, str) or not value.strip() or not value.isprintable() or len(value) > LONGEST_WORD:
+        raise Wrong(f"it has to be a text of up to {LONGEST_WORD} characters")
+    return value.strip()
 
 
 def _path(value: Any, _: Report) -> str:
@@ -464,6 +480,11 @@ KEYS: dict[str, dict[str, tuple[str, Read]]] = {
         "effort": ("effort", _choice(*command.EFFORTS)),
         "max-changed-lines": ("max_changed_lines", _number(MOST_LINES)),
         "timeout-minutes": ("timeout_minutes", _number(MOST_MINUTES)),
+        "pause-after": ("pause_after", _number(MOST_ROUNDS, 0)),
+    },
+    "skip": {
+        "labels": ("skip_labels", _list(_word)),
+        "titles": ("skip_titles", _list(_word)),
     },
     "models": {
         "strong": ("strong_model", _MODEL),

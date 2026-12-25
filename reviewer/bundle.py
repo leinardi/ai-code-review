@@ -53,6 +53,8 @@ NOTHING = "nothing"
 UNCHANGED = "unchanged"
 # The settings want no review of these files, so there is a round without Claude.
 EXEMPT = "exempt"
+# It had as many rounds as the settings want without being asked.
+PAUSED = "paused"
 # A command lifts the size limit, but not without end.
 COMMAND_FACTOR = 5
 # <!-- if NAME --> ... <!-- end NAME -->, each on a line of its own. Inside a list they are indented.
