@@ -59,6 +59,7 @@ from reviewer import (
     staging,
     start,
     threads,
+    trace,
     verdict,
 )
 from reviewer.bundle import Meta
@@ -614,6 +615,7 @@ def run_explain_failure() -> int:
 
 def run_check_session() -> int:
     messages = json.loads(Path(os.environ["EXECUTION_FILE"]).read_text(encoding="utf-8"))
+    print(trace.line(messages))
     problems = session.problems(messages, os.environ["DATA_DIR"], may_fetch=bool(os.environ["MCP_CONFIG"]))
     for problem in problems:
         print(f"::error::Claude Code did not start as expected, so its result is discarded: {problem}")

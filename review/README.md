@@ -9,6 +9,8 @@ returns its answer as JSON. It cannot run a command, reach the web or post anyth
   `claude-code-action` pin has to pass it too.
 - After the run, a script compares the tools, servers, skills, agents and plugins the session
   reported with the expected ones, and discards the answer if they differ.
+- The log gets one line about the session, such as its turns, tool calls and tokens. It has only
+  numbers and the names of the tools.
 - The transcript is deleted, and Claude does not start while debug logging is on.
 
 It needs a git checkout of a trusted branch as the workspace, because `claude-code-action` runs git
