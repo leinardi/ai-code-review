@@ -23,21 +23,21 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: leinardi/ai-code-review/.github/workflows/review.yaml@f66344f0b533d171bb5f35a8ec9c51ef9ed59036 # v1.2.0
+    uses: leinardi/ai-code-review/.github/workflows/review.yaml@e3f24c7556399180b7348c546e06d04368d5edce # v1.3.0
     with:
       app-client-id: ${{ vars.REVIEW_APP_CLIENT_ID }}
     secrets:
       app-private-key: ${{ secrets.REVIEW_APP_PRIVATE_KEY }}
       claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
-  # Resolves the threads whose finding was fixed. Holds no secret and runs no model.
+  # Resolves the threads whose finding was fixed, withdrawn or accepted. Holds no secret and runs no model.
   resolve:
     needs: review
     if: needs.review.outputs.resolve-threads != '[]' && needs.review.outputs.resolve-threads != ''
     permissions:
       contents: write
       pull-requests: write
-    uses: leinardi/ai-code-review/.github/workflows/resolve.yaml@f66344f0b533d171bb5f35a8ec9c51ef9ed59036 # v1.2.0
+    uses: leinardi/ai-code-review/.github/workflows/resolve.yaml@e3f24c7556399180b7348c546e06d04368d5edce # v1.3.0
     with:
       pr: ${{ needs.review.outputs.pr }}
       app-slug: ${{ needs.review.outputs.app-slug }}
