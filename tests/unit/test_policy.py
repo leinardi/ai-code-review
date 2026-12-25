@@ -174,8 +174,7 @@ def test_reconcile_asks_for_the_settings_too(runs: Runs, when: str, text: str) -
         runs.github.on_write = lambda path: change(runs, text) if is_green(runs)(path) else None
     runs.reconcile()
     # An approval from before is taken back only when it has been relied on under other settings.
-    is_waiting = (when, text) == ("after the check", STRICTER)
-    expected = checks.PENDING if is_waiting else checks.RED
+    expected = checks.PENDING if text == STRICTER else checks.RED
     assert (runs.states, runs.check) == (["APPROVED" if when == "before" else "DISMISSED"], expected)
 
 
@@ -229,7 +228,7 @@ def repaired(runs: Runs, text: str = APPROVING) -> None:
     assert plan.status == start.RUN
     before = runs.states
     runs.reconcile()
-    assert (runs.states, runs.check) == (before, checks.RED)
+    assert (runs.states, runs.check) == (before, checks.PENDING)
     # A rebase without news carries nothing over.
     runs.push(B)
     runs.publish(None, meta=replace(SKIPPED, basis=basis))

@@ -251,7 +251,7 @@ def test_recovery_looks_at_the_approval_again(runs: Runs, how: str, change: str)
     else:
         runs.publish(None, result="cancelled" if how == "cancelled" else "failure")
     assert runs.states == ["DISMISSED"]
-    assert runs.check == checks.RED
+    assert runs.check == (checks.RED if how == "skipped" else checks.PENDING)
     assert (runs.record.is_pending, runs.record.reviewed.head) == (False, A)
 
 
@@ -280,7 +280,7 @@ def test_approval_of_unchanged_code_is_looked_at_again(runs: Runs) -> None:
     assert runs.states == ["DISMISSED", "APPROVED"]
     runs.github.merge_bases[("main", B)] = "n" * 40
     runs.reconcile()
-    assert (runs.states, runs.check) == (["DISMISSED", "DISMISSED"], checks.RED)
+    assert (runs.states, runs.check) == (["DISMISSED", "DISMISSED"], checks.PENDING)
 
 
 # When a review is posted.

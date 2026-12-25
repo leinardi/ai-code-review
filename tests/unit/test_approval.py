@@ -527,7 +527,7 @@ def test_nobody_is_left_alone_when_two_others_remain_or_none() -> None:
 def test_reconcile_queues_a_review_that_the_gate_accepts() -> None:
     fake = github()
     publish.reconcile(context(fake), may_review=True)
-    assert check(fake) == checks.RED
+    assert check(fake) == checks.PENDING
     [asked] = fake.comments
     assert asked["body"].startswith("/review\n")
 

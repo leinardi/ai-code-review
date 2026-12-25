@@ -275,8 +275,8 @@ def test_reconcile_queues_no_unwanted_review(runs: Runs, why: str) -> None:
     look = settings.Reader(runs.github)
     publish.reconcile(publish.Context(runs.github, REPO, APP, runs.request(0), look(), look), may_review=True)
     assert any(note["body"].startswith("/review") for note in runs.github.comments) == (why == "nothing")
-    assert runs.check == checks.RED
-    texts = {"label": "it has the label", "pause": "pause after 1 round. Comment `/review` for one more.", "nothing": "See #7"}
+    assert runs.check == (checks.PENDING if why == "nothing" else checks.RED)
+    texts = {"label": "it has the label", "pause": "pause after 1 round. Comment `/review` for one more.", "nothing": "There is no finished review"}
     assert texts[why] in runs.github.checks[-1]["output"]["summary"]
 
 
