@@ -24,6 +24,7 @@
 
 from __future__ import annotations
 
+import os
 import tracemalloc
 from pathlib import Path
 
@@ -101,10 +102,15 @@ def test_very_large_file_is_left_out(repo: Repo, monkeypatch: pytest.MonkeyPatch
         assert locks.read(git(repo), base, head, EXCLUDED) == locks.Locked((), ("Cargo.lock: left out, it is too large",))
 
 
-def test_time_has_a_limit(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_time_has_a_limit(repo: Repo, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     repo.commit({"Cargo.lock": "x\n"})
     monkeypatch.setattr(locks, "SECONDS", -1)
     assert locks.read(git(repo), "HEAD~", "HEAD", EXCLUDED).problems == ("Cargo.lock: left out, there is too much",)
-    change, _, is_whole = diff.read_some(git(repo), "HEAD~", "HEAD", "Cargo.lock", 1000, 0)
-    # It can be done before it is ended.
-    assert is_whole == ("R1 +x" in change.lines)
+    # The real git can be done before it is ended. This one never is.
+    slow = tmp_path / "bin/git"
+    slow.parent.mkdir()
+    slow.write_text("#!/bin/sh\nexec sleep 10\n", encoding="utf-8")
+    slow.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{slow.parent}:{os.environ['PATH']}")
+    _, _, is_whole = diff.read_some(git(repo), "HEAD~", "HEAD", "Cargo.lock", 1000, 0)
+    assert not is_whole
