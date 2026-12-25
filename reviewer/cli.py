@@ -29,6 +29,7 @@ from __future__ import annotations
 import functools
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -76,6 +77,10 @@ from reviewer.start import Plan, Request
 
 FALLBACK_API = "https://api.github.com"
 YAML = ("**/*.yml", "**/*.yaml")
+# GitHub Apps had Iv1. and 16 more characters, and have Iv23li and 14 more now.
+CLIENT_ID = re.compile(r"Iv[\w.]{18}", re.ASCII)
+CLIENT_ID_LENGTH = 20
+SETUP = "https://github.com/leinardi/ai-code-review/blob/main/docs/setup.md"
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -636,6 +641,18 @@ def run_explain_failure() -> int:
     return 0
 
 
+def run_explain_token() -> int:
+    """After GitHub gave no token for the App. Its own message does not say which value is wrong."""
+    client_id = os.environ["CLIENT_ID"]
+    if CLIENT_ID.fullmatch(client_id):
+        why = "Is it installed on this repository, does it have all the permissions, and is the private key complete and its own?"
+    else:
+        found = f"has {len(client_id)} characters" if client_id else "is empty"
+        why = f"Its client ID {found}, but should have {CLIENT_ID_LENGTH} and begin with Iv. The workflow passes it as app-client-id, from the variable REVIEW_APP_CLIENT_ID in the example."
+    print(f"::error::GitHub gave no token for the App. {why} See {SETUP}#when-nothing-happens")
+    return 0
+
+
 def run_check_session() -> int:
     messages = json.loads(Path(os.environ["EXECUTION_FILE"]).read_text(encoding="utf-8"))
     print(trace.line(messages))
@@ -717,6 +734,7 @@ COMMANDS: dict[str, Callable[[], int]] = {
     "bundle": run_bundle,
     "check-answer": run_check_answer,
     "explain-failure": run_explain_failure,
+    "explain-token": run_explain_token,
     "check-session": run_check_session,
     "serve-related": run_serve_related,
     "publish": run_publish,

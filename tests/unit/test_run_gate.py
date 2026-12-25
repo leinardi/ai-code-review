@@ -135,3 +135,22 @@ def test_the_app_reaches_claude_only_for_what_it_queued(  # noqa: PLR0913, PLR09
 def test_no_allowed_bots_stays_none(gate: Gate) -> None:
     assert gate.run(FakeGitHub(pull()), comment(OWNER, "User", "/review"), bots=())["allowed-bots"] == ""
     assert gate.run(FakeGitHub(pull()), comment(f"{APP}[bot]", "Bot", QUEUED), bots=())["allowed-bots"] == APP
+
+
+@pytest.mark.parametrize(
+    ("client_id", "hint"),
+    [
+        ("", "Its client ID is empty,"),
+        ("Iv23liABCDEFGHIJKLM", "Its client ID has 19 characters,"),
+        ("1234567", "Its client ID has 7 characters,"),
+        ("Iv23liABCDEFGHIJKLMN", "is the private key complete"),
+        ("Iv1.0123456789abcdef", "is the private key complete"),
+    ],
+)
+def test_missing_token_is_explained(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], client_id: str, hint: str) -> None:
+    monkeypatch.setenv("CLIENT_ID", client_id)
+    assert cli.main(["explain-token"]) == 0
+    [line] = capsys.readouterr().out.splitlines()
+    assert line.startswith("::error::")
+    assert hint in line
+    assert not client_id or client_id not in line
