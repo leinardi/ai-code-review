@@ -173,14 +173,23 @@ def _text(raw: bytes) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
-def _included(excluded: Sequence[str]) -> list[str]:
-    """The pathspec of everything but the excluded patterns."""
-    return ["--", ".", *(f":(top,exclude,glob){pattern}" for pattern in excluded)] if excluded else []
+class Name(str):
+    """The name of one file, next to patterns: no character in it has another meaning."""
+
+    __slots__ = ()
 
 
-def files(git: Git, base: str, head: str, excluded: Sequence[str] = ()) -> list[Change]:
-    """The changed files, without their lines."""
-    fields = git.run(*DIFF, "--raw", "-z", base, head, *_included(excluded)).split(b"\0")
+def _included(excluded: Sequence[str], only: Sequence[str] = ()) -> list[str]:
+    """The pathspec of everything, or of what only names, but the excluded patterns."""
+    if not excluded and not only:
+        return []
+    left_out = [f":(top,exclude,{'literal' if isinstance(pattern, Name) else 'glob'}){pattern}" for pattern in excluded]
+    return ["--", *([f":(top,glob){pattern}" for pattern in only] or ["."]), *left_out]
+
+
+def files(git: Git, base: str, head: str, excluded: Sequence[str] = (), only: Sequence[str] = ()) -> list[Change]:
+    """The changed files, without their lines. only has the patterns of those that are wanted, if not all."""
+    fields = git.run(*DIFF, "--raw", "-z", base, head, *_included(excluded, only)).split(b"\0")
     found = []
     position = 0
     while position < len(fields) - 1:
@@ -192,23 +201,23 @@ def files(git: Git, base: str, head: str, excluded: Sequence[str] = ()) -> list[
     return found
 
 
-def size(git: Git, base: str, head: str, excluded: Sequence[str]) -> int:
+def size(git: Git, base: str, head: str, excluded: Sequence[str], only: Sequence[str] = ()) -> int:
     """Added plus removed lines. A binary file counts as none."""
     total = 0
-    for line in git.run(*DIFF, "--numstat", base, head, *_included(excluded)).split(b"\n"):
+    for line in git.run(*DIFF, "--numstat", base, head, *_included(excluded, only)).split(b"\n"):
         added, _, rest = line.partition(b"\t")
         removed = rest.partition(b"\t")[0]
         total += int(added) + int(removed) if added.isdigit() and removed.isdigit() else 0
     return total
 
 
-def read(git: Git, base: str, head: str, excluded: Sequence[str]) -> list[Change]:
+def read(git: Git, base: str, head: str, excluded: Sequence[str], only: Sequence[str] = ()) -> list[Change]:
     """The changed files with their lines, each with its number in the old or new file.
 
     Three lines of context, as on GitHub: a comment on any other line is refused there.
     """
-    changes = files(git, base, head, excluded)
-    patch = git.run(*DIFF, "--unified=3", base, head, *_included(excluded))
+    changes = files(git, base, head, excluded, only)
+    patch = git.run(*DIFF, "--unified=3", base, head, *_included(excluded, only))
     # Git writes the patch in the order of the raw list. A line of a file always has a prefix, so
     # only a real header starts with "diff --git". A changed type is a removal and an addition.
     sections = re.split(rb"^diff --git .*\n", patch, flags=re.MULTILINE)[1:]

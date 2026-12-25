@@ -41,7 +41,7 @@ from reviewer.diff import Change, Git
 from reviewer.github import Api
 from reviewer.identity import Identity
 from reviewer.locks import Locked
-from reviewer.settings import DEFAULT_GUIDANCE
+from reviewer.settings import DEFAULT_GUIDANCE, LONGEST_INSTRUCTIONS, Scoped
 from reviewer.staging import Staged
 
 if TYPE_CHECKING:
@@ -51,6 +51,8 @@ REVIEW = "review"
 TOO_LARGE = "too-large"
 NOTHING = "nothing"
 UNCHANGED = "unchanged"
+# The settings want no review of these files, so there is a round without Claude.
+EXEMPT = "exempt"
 # A command lifts the size limit, but not without end.
 COMMAND_FACTOR = 5
 # <!-- if NAME --> ... <!-- end NAME -->, each on a line of its own. Inside a list they are indented.
@@ -107,6 +109,10 @@ class Meta:
 
     def as_dict(self) -> dict[str, Any]:
         return {**self.__dict__, **{name: list(getattr(self, name)[:MOST_LISTED]) for name in LISTS}}
+
+    @property
+    def is_exempt(self) -> bool:
+        return self.status == EXEMPT
 
     @property
     def is_basis(self) -> bool:
@@ -221,35 +227,56 @@ def _chunks(changes: list[Change]) -> list[str]:
     return [*parts, "\n".join(current)]
 
 
-def guidance(workspace: Path, names: Sequence[str]) -> tuple[str, tuple[str, ...]]:
+def guidance(workspace: Path, wanted: Sequence[Scoped]) -> tuple[str, tuple[str, ...]]:
     """The repository's own review rules, and which of its files are missing in them, with the reason.
 
-    The most important one comes first: together they have one limit.
+    wanted has those that apply to this change. The most important one comes first: together they have one
+    limit.
     """
     parts, problems = [], []
-    seen: set[Path] = set()
+    found: dict[Path, Scoped] = {}
     left = LONGEST_GUIDANCE
-    for name in names:
+    for item in wanted:
+        name = item.content
         path = _own_path(workspace, name)
         if path is None:
             if PurePosixPath(name) != PurePosixPath(DEFAULT_GUIDANCE):
                 problems.append(f"{name[:LONGEST_NAME]}: there is no such file on the default branch")
             continue
-        # CLAUDE.md is often a link to AGENTS.md.
-        if path in seen:
-            continue
-        seen.add(path)
+        # CLAUDE.md is often a link to AGENTS.md. Together they are for everything that one of them is for.
+        first = found.get(path, item)
+        paths = tuple(dict.fromkeys((*first.paths, *item.paths))) if first.paths and item.paths else ()
+        found[path] = Scoped(first.content, paths)
+    for path, item in found.items():
+        name = item.content
         whole = path.read_text(encoding="utf-8", errors="replace").strip()
         kept = whole if len(whole) <= left else _whole_lines(whole[:left])
         if len(kept) < len(whole):
             what = f"only the first {len(kept)} of {len(whole)} characters are used" if kept else "left out"
             problems.append(f"{name[:LONGEST_NAME]}: {what}, because all review rules together are limited to {LONGEST_GUIDANCE}")
         if kept:
-            parts.append(f'<rules file="{name}">\n{kept}\n</rules>')
+            only = f' for="{", ".join(item.paths)}"' if item.paths else ""
+            parts.append(f'<rules file="{name}"{only}>\n{kept}\n</rules>')
         # Nothing after a cut, so that the order is what decides.
         left = left - len(kept) if kept == whole else 0
     more = [f"and {len(problems) - MOST_PROBLEMS} more"] if len(problems) > MOST_PROBLEMS else []
     return "\n\n".join(parts), (*problems[:MOST_PROBLEMS], *more)
+
+
+def instructions(wanted: Sequence[Scoped]) -> tuple[str, tuple[str, ...]]:
+    """The instructions of the settings that apply to this change, and what is wrong with them."""
+    parts: list[str] = []
+    left = LONGEST_INSTRUCTIONS
+    for item in wanted:
+        if len(item.content) > left:
+            problem = (
+                f"instructions: only the first {len(parts)} of {len(wanted)} are used, because together they are limited to {LONGEST_INSTRUCTIONS}"
+            )
+            return "\n\n".join(parts), (problem,)
+        left -= len(item.content)
+        only = f"Only for {', '.join(f'`{path}`' for path in item.paths)}:\n\n" if item.paths else ""
+        parts.append(f"{only}{item.content}")
+    return "\n\n".join(parts), ()
 
 
 def _whole_lines(text: str) -> str:

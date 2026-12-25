@@ -21,22 +21,40 @@ models:
   full: strong
   incremental: strong
 
-exclude:
-  - "**/*.lock"
-  - "**/*.min.css"
-  - "**/*.min.js"
-  - "**/*.snap"
-  - "**/go.sum"
-  - "**/npm-shrinkwrap.json"
-  - "**/package-lock.json"
-  - "**/pnpm-lock.yaml"
-  - "**/node_modules/**"
-  - "**/vendor/**"
+# Changed files that are not reviewed. These are always there, and further ones are added to them:
+#   **/*.generated.*
+#   **/*.lock
+#   **/*.map
+#   **/*.min.css
+#   **/*.min.js
+#   **/*.snap
+#   **/.terraform.lock.hcl
+#   **/__generated__/**
+#   **/dist/**
+#   **/go.sum
+#   **/npm-shrinkwrap.json
+#   **/package-lock.json
+#   **/pnpm-lock.yaml
+#   **/node_modules/**
+#   **/vendor/**
+# exclude:
+#   - web/src/api/types.gen.ts
+#   # Takes this default away.
+#   - "!**/*.snap"
+#   # A pull request with nothing but such files needs no review, and is approved without one.
+#   - path: art/prototype/**
+#     approve: true
 
+# The files with the review rules, the most important one first.
 guidance:
   - .agents/skills/adversarial-review/SKILL.md
+#   # Only when such files change.
+#   - file: docs/ui-guidelines.md
+#     paths: ["src/ui/**"]
 # instructions:
 #   - text: Report every new setting that is missing in config.example.toml.
+#   - text: Report only tests that cannot fail.
+#     paths: ["tests/**"]
 # related:
 #   - repo: owner/shared-library
 #     why: The parser this project builds on.

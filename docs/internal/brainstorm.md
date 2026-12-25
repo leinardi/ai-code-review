@@ -96,6 +96,10 @@ newest version was not reviewed.
 - The file is read from the default branch. CodeRabbit, Greptile and Copilot read theirs from the pull
   request, which could then loosen its own review.
 - A mistake in it is shown and never loosens anything. As long as there is one, nothing is approved.
+- Whether a pull request with only excluded files is approved is chosen per entry, not with one switch:
+  the defaults have lock files and vendored code, and nobody would look at a change to those.
+- Images and fonts are not excluded by default. Their diff has no text, so they cost next to nothing,
+  and a pull request with only a new icon could not be merged with approvals on.
 
 ### Repository guidance
 

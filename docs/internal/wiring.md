@@ -21,7 +21,8 @@ All of this is in `reviewer/`, and no step trusts what the one before it read fr
    version is checked here, before anything can end the run. See [Settings](#settings).
 3. **Choose the scope** (`rounds.py`): see [Rounds](#rounds). An automatic run ends here when nothing
    is new.
-4. **Measure** (`bundle.py`): excluded files are left out, and a change that is still too large, or
+4. **Measure** (`bundle.py`, `exclusions.py`): excluded files are left out, see
+   [Exclusions](#exclusions), and a change that is still too large, or
    has nothing left to review, ends here with a notice. An automatic run posts that notice once, and
    a command always gets one.
 5. **Look up dependencies** (`dependencies.py`): see [Dependency updates](#dependency-updates).
@@ -79,6 +80,29 @@ from the pull request. A caller has no other place for a setting, so nothing has
   every open pull request a new review.
 - **A pull request that breaks the file** is refused like a wrong pin, whatever Claude says.
   `check-settings` does the same in CI, which also covers the pull request that adds the file.
+
+## Exclusions
+
+- **Patterns** of the settings are pathspecs of git, as they are. That is why `!` takes away a whole
+  default and nothing narrower: git has no order in which a later pattern wins.
+- **Generated files:** the settings step reads `.gitattributes` of the default branch, under the same
+  rules as the settings, and passes on the lines about `linguist-generated`. The review job writes them
+  to a repository of their own and asks `git check-attr`. The names it finds go to git as literal
+  pathspecs, in order and at most 1,000, because a command line has a limit.
+- **A pathspec is a folder too.** Git leaves out everything below a path that is equal to it. A pull
+  request could turn an excluded file into a folder, or name a folder exactly like a pattern. So a
+  pattern or name with a changed path below it does not count in that run.
+- **What comes back needs a full review.** `since/` shows only what has changed after the last round.
+  A file that was left out then and is not now would never show up. The same settings can lead to
+  that: with more than 1,000 generated files, a new one pushes another one out. So `run_bundle` works
+  out what the last round has left out, from that round's own merge base and head. This is decided
+  before "unchanged" is.
+- **No review needed** (`approve: true` on an entry): when every file matches, under its old name too,
+  and nothing speaks for a review (`_is_exempt()`), the status is `exempt`. `publish` makes a normal
+  round of it, with an answer from `render.py`, so everything that protects an approval applies.
+- **When something does speak for one,** these files are not left out this time. Otherwise the pull
+  request would end at "Nothing to review", and even `/review` could not help it. The next round takes
+  for granted that they were left out, and is a full one if it has to show them.
 
 ## Rounds
 
@@ -508,6 +532,10 @@ Run on 2026-12-25 with Sonnet, with approvals on a branch of its own.
 | Repaired, then reopened | green without Claude |
 | Another `exclude` | nothing changes until it is reopened, then a full review, approved and green |
 | No file | nothing fails, and a reviewed version is not reviewed again |
+| 5,000 lines in a folder with `approve: true`, then a push there | approved without Claude, twice |
+| `/review` on that pull request | Claude reviews these files |
+| A push with a normal file | only that file is reviewed, the others are left out |
+| A generated file, and review rules for `scripts/**` | the file is left out and listed, a rule is applied |
 
 Not tested there: a file that GitHub does not give, and an App without the permission for checks. The
 unit tests have both.

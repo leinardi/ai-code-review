@@ -37,8 +37,9 @@ import pytest
 
 from fakes import FakeGitHub
 from reviewer import cli, command, settings
+from reviewer.github import GitHubError
 from reviewer.related import Entry
-from reviewer.settings import BLOCKED, FILE, KEYS, OFF, ON, Settings
+from reviewer.settings import BLOCKED, DEFAULT_EXCLUDE, FILE, KEYS, OFF, ON, Scoped, Settings
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -60,9 +61,9 @@ def test_whole_file() -> None:
             "allowed-bots": ["renovate[bot]"],
             "review": {"effort": "high", "max-changed-lines": 10, "timeout-minutes": 40},
             "models": {"strong": "claude-opus-5-6", "weak": "haiku", "full": "weak", "incremental": "weak"},
-            "exclude": ["a/**"],
-            "guidance": ["AGENTS.md"],
-            "instructions": [{"text": " Be kind.\n"}],
+            "exclude": ["a/**", {"path": "b/**", "approve": True}, "!**/*.snap"],
+            "guidance": ["AGENTS.md", {"file": "UI.md", "paths": ["ui/**"]}],
+            "instructions": [{"text": " Be kind.\n"}, {"text": "x", "paths": ["a", "b"]}],
             "related": [{"repo": "o/a", "why": "x"}],
             "allow-private-related": True,
         }
@@ -77,9 +78,10 @@ def test_whole_file() -> None:
         weak_model="haiku",
         full_review="weak",
         incremental_review="weak",
-        exclude=("a/**",),
-        guidance=("AGENTS.md",),
-        instructions=("Be kind.",),
+        exclude=(*(pattern for pattern in DEFAULT_EXCLUDE if pattern != "**/*.snap"), "a/**", "b/**"),
+        approvable=("b/**",),
+        guidance=(Scoped("AGENTS.md"), Scoped("UI.md", ("ui/**",))),
+        instructions=(Scoped("Be kind."), Scoped("x", ("a", "b"))),
         related=(Entry(("o/a",), "x"),),
         allow_private_related=True,
     )
@@ -88,16 +90,23 @@ def test_whole_file() -> None:
 
 def test_no_file_and_an_empty_one_are_the_defaults() -> None:
     assert settings.fetch(FakeGitHub()) == settings.parse(b"null") == parse({}) == Settings()
-    assert parse({"allowed-bots": [], "exclude": [], "guidance": []}) == Settings(allowed_bots=(), exclude=(), guidance=())
+    assert parse({"allowed-bots": [], "exclude": [], "guidance": []}) == Settings(allowed_bots=(), guidance=())
 
 
 WRONG: dict[str, Any] = {
     "allowed-bots": ["*", "a,b", 1],
     "review": {"effort": "hgih", "max-changed-lines": 0, "timeout-minutes": 41},
     "models": {"strong": "opus --dangerously-skip-permissions", "weak": "-x", "full": "opus", "incremental": ""},
-    "exclude": ["", "/etc", "a/../../b", "!**/*.lock", "a\nb", 1],
+    "exclude": ["", "/etc", "a/../../b", "!**/*.py", "a\nb", 1, {"path": "a", "approve": "yes"}, {"approve": True}, {"path": "!**/*.lock"}],
     "guidance": "AGENTS.md",
-    "instructions": [{"text": " "}, "text", {"text": "a\0b"}],
+    "instructions": [
+        {"text": " "},
+        "text",
+        {"text": "a\0b"},
+        {"text": "x", "paths": []},
+        {"text": "x", "paths": ["a", "/b"]},
+        {"text": "x" * 10_001},
+    ],
     "related": [{"repo": "o/a"}, {"repo": "a/b", "why": "x\0"}],
     "allow-private-related": "true",
     "aprove": True,
@@ -109,7 +118,7 @@ def test_file_with_everything_wrong_is_the_defaults_without_approvals() -> None:
     kept = {"allowed_bots", "exclude", "approve", "problems"}
     assert all(getattr(found, field.name) == field.default for field in fields(Settings) if field.name not in kept)
     # Of a list, each entry counts for itself.
-    assert (found.approve, found.allowed_bots, found.exclude) == (BLOCKED, (), ())
+    assert (found.approve, found.allowed_bots, found.exclude, found.approvable) == (BLOCKED, (), DEFAULT_EXCLUDE, ())
     assert len(found.problems) == settings.MOST_PROBLEMS + 1
 
 
@@ -143,7 +152,7 @@ def test_file_that_cannot_be_read(raw: bytes, why: str) -> None:
 
 
 def test_size_counts_as_json(yq: Path) -> None:
-    raw = json.dumps({"instructions": [{"text": "é" * 12_000}]}, ensure_ascii=False).encode()
+    raw = json.dumps({"instructions": [{"text": "é" * 6_000}] * 2}, ensure_ascii=False).encode()
     assert len(raw) < settings.LARGEST
     [problem] = settings.parse(raw).problems
     assert problem == "the file cannot be read: with its aliases resolved, it is larger than 64 KB"
@@ -185,7 +194,52 @@ def test_something_else_than_a_file(monkeypatch: pytest.MonkeyPatch, answer: Any
 
 def test_basis_is_about_what_is_left_out() -> None:
     assert Settings().basis == Settings(approve=ON, effort="high", problems=("x",)).basis
-    assert Settings().basis != Settings(exclude=Settings().exclude[1:]).basis
+    others = (Settings(exclude=DEFAULT_EXCLUDE[1:]), Settings(approvable=DEFAULT_EXCLUDE[:1]), Settings(generated=("a linguist-generated",)))
+    assert len({Settings().basis, *(other.basis for other in others)}) == 1 + len(others)
+
+
+ATTRIBUTES = "# linguist-generated\r\n*.txt text\r\n  api/** linguist-generated=true\r\napi/x -linguist-generated\r\n"
+
+
+def test_generated_files_come_from_the_default_branch() -> None:
+    fake = github('{"approve": true}')
+    fake.files[settings.ATTRIBUTES] = ATTRIBUTES
+    assert settings.fetch(fake) == Settings(approve=ON, generated=("api/** linguist-generated=true", "api/x -linguist-generated"))
+    # An attribute can bring this one with it.
+    fake.files[settings.ATTRIBUTES] = "[attr]made linguist-generated\na made\n"
+    assert settings.fetch(fake).generated == ("[attr]made linguist-generated", "a made")
+
+
+@pytest.mark.parametrize("text", ["#" * (settings.LARGEST + 1), f"{'x' * 63_000} linguist-generated"])
+def test_attributes_that_cannot_be_used(text: str) -> None:
+    fake = github('{"approve": true, "instructions": [{"text": "' + "x" * 2_000 + '"}]}')
+    fake.files[settings.ATTRIBUTES] = text
+    found = settings.fetch(fake)
+    assert (found.approve, found.is_fetched, found.generated) == (BLOCKED, True, ())
+    assert found.problems[0].startswith(".gitattributes: ")
+    # Whoever wants no approvals gets no red check because of it.
+    fake.files[FILE] = "{}"
+    fake.files[settings.ATTRIBUTES] = "#" * (settings.LARGEST + 1)
+    assert (settings.fetch(fake).approve, len(settings.fetch(fake).problems)) == (OFF, 1)
+
+
+def test_attributes_that_github_does_not_give(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = github('{"approve": true}')
+    get = fake.get
+
+    def answer(path: str) -> Any:
+        if path.endswith(settings.ATTRIBUTES):
+            raise GitHubError(502, "x")
+        return get(path)
+
+    monkeypatch.setattr(fake, "get", answer)
+    assert (settings.fetch(fake).approve, settings.fetch(fake).is_fetched) == (BLOCKED, False)
+
+
+def test_same_pattern_twice() -> None:
+    assert parse({"exclude": ["a", {"path": "a", "approve": True}]}).problems == ("exclude, entry 2: this pattern is there twice",)
+    # One of the defaults can get its approval.
+    assert parse({"exclude": [{"path": "**/*.lock", "approve": True}]}).approvable == ("**/*.lock",)
 
 
 def test_step_passes_everything_on(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -234,7 +288,8 @@ def resolved(item: dict[str, Any]) -> dict[str, Any]:
 def test_schema_says_the_same() -> None:
     top = schema()
     groups = {"": top, **{name: top["properties"][name] for name in KEYS if name}}
-    known = {**Settings().as_dict(), "approve": False}
+    known = {**Settings().as_dict(), "approve": False, "guidance": [item.content for item in Settings().guidance]}
+    assert all(f"`{pattern}`" in top["properties"]["exclude"]["description"] for pattern in DEFAULT_EXCLUDE)
     for group, item in groups.items():
         assert item["additionalProperties"] is False
         names = set(item["properties"]) - (set(KEYS) if not group else set())
@@ -242,7 +297,8 @@ def test_schema_says_the_same() -> None:
         for name in names:
             field, read = KEYS[group][name]
             described = resolved(item["properties"][name])
-            assert described["default"] == known[field], name
+            # Entries of exclude are added to the defaults, which its description has.
+            assert described["default"] == ([] if name == "exclude" else known[field]), name
             assert "description" in described, name
             if "enum" in described:
                 assert [read(value, print) for value in described["enum"]] == described["enum"]
@@ -274,7 +330,7 @@ def real_yq(yq: Path) -> None:
 @pytest.mark.usefixtures("real_yq")
 def test_real_yaml() -> None:
     text = 'approve: true # yes\nexclude: &list\n  - "**/*.x"\nguidance: *list\n'
-    assert settings.parse(text.encode()) == Settings(approve=ON, exclude=("**/*.x",), guidance=("**/*.x",))
+    assert settings.parse(text.encode()) == Settings(approve=ON, exclude=(*DEFAULT_EXCLUDE, "**/*.x"), guidance=(Scoped("**/*.x"),))
     assert settings.parse(b"") == settings.parse(b"# nothing\n") == Settings()
     for wrong in ("approve: yes", "exclude:\n  - **/a", "exclude:\n  - !**/a", "approve: true\napprove: true", "a: 1\n---\nb: 1", "- a"):
         assert settings.parse(wrong.encode()).approve == BLOCKED, wrong

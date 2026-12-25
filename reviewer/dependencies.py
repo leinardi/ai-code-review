@@ -201,6 +201,12 @@ def check(api: Api, found: list[Pin], is_late: Callable[[], bool]) -> list[Check
     return checked
 
 
+def are_sound(api: Api, changes: list[Change]) -> bool:
+    """Whether every new pin was compared with its version and is right."""
+    end = time.monotonic() + SECONDS
+    return not any(item.is_wrong or item.is_unknown for item in check(api, pins(changes), lambda: time.monotonic() > end))
+
+
 def _compared(pin: Pin, commit: str | None) -> Checked:
     is_exact = bool(EXACT.match(pin.version))
     if commit is None:

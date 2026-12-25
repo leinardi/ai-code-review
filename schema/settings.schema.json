@@ -78,29 +78,83 @@
       }
     },
     "exclude": {
-      "description": "Changed files that are not reviewed, as glob patterns. Replaces the default.",
+      "description": "Changed files that are not reviewed, as glob patterns. Added to the defaults, which are `**/*.generated.*`, `**/*.lock`, `**/*.map`, `**/*.min.css`, `**/*.min.js`, `**/*.snap`, `**/.terraform.lock.hcl`, `**/__generated__/**`, `**/dist/**`, `**/go.sum`, `**/npm-shrinkwrap.json`, `**/package-lock.json`, `**/pnpm-lock.yaml`, `**/node_modules/**`, `**/vendor/**`. A default after an exclamation mark takes it away.",
       "type": "array",
       "items": {
-        "$ref": "#/definitions/path"
+        "anyOf": [
+          {
+            "$ref": "#/definitions/path"
+          },
+          {
+            "type": "string",
+            "enum": [
+              "!**/*.generated.*",
+              "!**/*.lock",
+              "!**/*.map",
+              "!**/*.min.css",
+              "!**/*.min.js",
+              "!**/*.snap",
+              "!**/.terraform.lock.hcl",
+              "!**/__generated__/**",
+              "!**/dist/**",
+              "!**/go.sum",
+              "!**/npm-shrinkwrap.json",
+              "!**/package-lock.json",
+              "!**/pnpm-lock.yaml",
+              "!**/node_modules/**",
+              "!**/vendor/**"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path"
+            ],
+            "properties": {
+              "path": {
+                "$ref": "#/definitions/path"
+              },
+              "approve": {
+                "description": "A pull request with nothing but such files needs no review.",
+                "type": "boolean",
+                "default": false
+              }
+            }
+          }
+        ]
       },
-      "default": [
-        "**/*.lock",
-        "**/*.min.css",
-        "**/*.min.js",
-        "**/*.snap",
-        "**/go.sum",
-        "**/npm-shrinkwrap.json",
-        "**/package-lock.json",
-        "**/pnpm-lock.yaml",
-        "**/node_modules/**",
-        "**/vendor/**"
-      ]
+      "default": []
     },
     "guidance": {
       "description": "Files with the repository's review rules, the most important one first. Replaces the default.",
       "type": "array",
       "items": {
-        "$ref": "#/definitions/path"
+        "anyOf": [
+          {
+            "$ref": "#/definitions/path"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "file"
+            ],
+            "properties": {
+              "file": {
+                "$ref": "#/definitions/path"
+              },
+              "paths": {
+                "description": "Only for a change to files that match one of these patterns.",
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/definitions/path"
+                }
+              }
+            }
+          }
+        ]
       },
       "default": [
         ".agents/skills/adversarial-review/SKILL.md"
@@ -118,7 +172,16 @@
         "properties": {
           "text": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 10000
+          },
+          "paths": {
+            "description": "Only for a change to files that match one of these patterns.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/definitions/path"
+            }
           }
         }
       },

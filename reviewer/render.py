@@ -30,7 +30,7 @@ from typing import Any
 
 from reviewer import bundle, notes, text, verdict
 from reviewer.bundle import Meta
-from reviewer.contract import FIXED, WITHDRAWN, Answer, Finding
+from reviewer.contract import APPROVE, FIXED, WITHDRAWN, Answer, Finding
 from reviewer.identity import Identity
 from reviewer.ledger import Entry, Ledger, Notice, Report
 from reviewer.settings import FILE
@@ -44,6 +44,8 @@ OTHER_SETTINGS = "the settings have changed since this review started"
 WRONG_SETTINGS = f"This pull request brings mistakes into `{FILE}`. They have to go before the merge:"
 UNUSED_SETTINGS = f"Mistakes in `{FILE}` on the default branch. What is wrong there was not used:"
 LGTM = "LGTM ✅"
+# In place of Claude's, for files that need no review.
+EXEMPT = Answer("The settings of this repository want no review of any file in it.", APPROVE, ())
 LGTM_AGAIN = f"{LGTM} Nothing new since the last review."
 # In a later round these go into the summary, so that they start no new conversations.
 MINOR = ("low", "nit")
@@ -115,8 +117,10 @@ def _code(sketch: str | None, code: str | None) -> list[str]:
     return [text.block(code)] if code else []
 
 
-def approval_text(url: str, result: str) -> str:
+def approval_text(url: str, result: str, *, is_exempt: bool = False) -> str:
     """The one line of an approval. GitHub shows an empty row for a review without a text."""
+    if is_exempt:
+        return f"Approved without a review, see the [summary]({url})."
     return LGTM if result == verdict.CLEAN else f"{LGTM} with remarks, see the [summary]({url})."
 
 
@@ -301,7 +305,7 @@ def _checked(now: Ledger) -> list[str]:
     """
     report = now.report
     # A record of v0.7.0 does not say. In a review of lock files alone, the number of files is 0.
-    if not report.effort:
+    if not report.effort and not report.is_exempt:
         return []
     # With findings, what was not found says little.
     lists = [("Looked for, and not found:", () if now.open else report.looked_for), ("Could not be judged:", report.not_judged)]
@@ -313,7 +317,8 @@ def _checked(now: Ledger) -> list[str]:
         ("`Depends-On` without effect:", report.unused),
     )
     parts += [_listed(title, _codes(items)) for title, items in codes if items]
-    return [_details("What was checked", "\n\n".join([*parts, f"{_scope(report)} By reading the code, nothing was run."]))]
+    scope = "Nobody has looked at these files." if report.is_exempt else f"{_scope(report)} By reading the code, nothing was run."
+    return [_details("What was checked", "\n\n".join([*parts, scope]))]
 
 
 def _listed(title: str, items: Sequence[str]) -> str:
@@ -325,7 +330,7 @@ def _scope(report: Report) -> str:
     lines = "1 changed line" if report.lines == 1 else f"{report.lines} changed lines"
     kind = f"New since {text.code(report.since[:7])}" if report.since else "Full review"
     if report.has_new_base:
-        kind += " and in the target branch"
+        kind += " and in the target branch" if report.since else ", with what is new in the target branch"
     return f"{kind}: {files}, {lines}, effort {text.line(report.effort)}."
 
 
@@ -333,7 +338,8 @@ def _footer(now: Ledger, *, is_record: bool = True) -> str:
     model = f" · {text.line(now.report.model)}" if now.report.model else ""
     warning = " · do not edit this comment, it is the reviewer's record" if is_record else ""
     # Without backticks, GitHub links the commit.
-    return f"<sub>Reviewed {now.reviewed.head[:7]} · round {now.round}{model}{warning}</sub>"
+    done = "Not reviewed:" if now.report.is_exempt else "Reviewed"
+    return f"<sub>{done} {now.reviewed.head[:7]} · round {now.round}{model}{warning}</sub>"
 
 
 def notice(meta: Meta, version: Identity | None, *, is_command: bool) -> Notice:

@@ -169,11 +169,12 @@ def _post(context: Context, job: Job, found: list[Note]) -> tuple[bool, str]:
         if meta is not None and plan.identity is not None:
             if meta.status == bundle.UNCHANGED:
                 return True, _unchanged(context, meta, plan.identity, found)
-            if meta.status != bundle.REVIEW:
+            answer = render.EXEMPT if meta.is_exempt else job.answer
+            if meta.status not in (bundle.REVIEW, bundle.EXEMPT):
                 _not_reviewable(context, plan, meta, found)
                 return True, reactions.NOTHING
-            if job.answer is not None:
-                return True, _reviewed(context, Result(job.answer, meta, plan.identity, plan.command), found)
+            if answer is not None:
+                return True, _reviewed(context, Result(answer, meta, plan.identity, plan.command), found)
     _failed(context, job, found)
     return False, reactions.NOTHING
 
@@ -542,7 +543,9 @@ def _review(context: Context, result: Result, known: Ledger, event: str, place: 
     comments = render.comments(result.answer, result.meta)
     for inline in (comments, []) if comments else ([],):
         url = place["html_url"]
-        visible = render.approval_text(url, known.result) if event == APPROVE else render.review_text(url, len(inline))
+        visible = (
+            render.approval_text(url, known.result, is_exempt=result.meta.is_exempt) if event == APPROVE else render.review_text(url, len(inline))
+        )
         # Without commit_id GitHub attaches a review to the newest commit.
         review = {"commit_id": result.reviewed.head, "event": event, "body": f"{visible}\n\n{notes.hide(data)}", "comments": inline}
         try:

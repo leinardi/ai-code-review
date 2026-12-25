@@ -39,7 +39,7 @@ from reviewer import bundle, cli, ledger, notes, related, settings, verdict
 from reviewer.command import Options
 from reviewer.contract import Answer
 from reviewer.identity import Identity
-from reviewer.settings import DEFAULT_EXCLUDE, Settings
+from reviewer.settings import DEFAULT_EXCLUDE, Scoped, Settings
 from reviewer.start import RUN, Plan
 
 
@@ -73,11 +73,11 @@ class Round:
     def first(self) -> Identity:
         return Identity(self.change.reviewed, "main", self.change.base)
 
-    def run(self, base: str, *, approve: bool, **more: Any) -> dict[str, Any]:
+    def run(self, base: str, *, approve: bool, command: int = 0, **more: Any) -> dict[str, Any]:
         self.count += 1
         temp = self.root / f"temp{self.count}"
         temp.mkdir()
-        plan = Plan(RUN, "", Identity(self.change.repo.git("rev-parse", "HEAD"), "main", base))
+        plan = Plan(RUN, "", Identity(self.change.repo.git("rev-parse", "HEAD"), "main", base), command)
         known = replace(SETTINGS, approve=settings.ON if approve else settings.OFF, related=self.related, **more)
         values = {
             "RUNNER_TEMP": str(temp),
@@ -101,6 +101,8 @@ class Round:
         return {
             "meta": meta,
             "prompt": text,
+            "since": (work / "data/since/001.txt").read_text(encoding="utf-8") if (work / "data/since").exists() else "",
+            "diff": (work / "data/diff/001.txt").read_text(encoding="utf-8") if (work / "data/diff").exists() else "",
             "data": sorted(item.name for item in (work / "data").iterdir()) if (work / "data").exists() else [],
             "base": (work / "data/base/001.txt").read_text(encoding="utf-8") if (work / "data/base").exists() else "",
             "state": json.loads(state.read_text(encoding="utf-8")) if state.exists() else {},
@@ -149,7 +151,7 @@ def test_model_of_a_round(  # noqa: PLR0913, PLR0917
 ) -> None:
     read = cli._plan
     monkeypatch.setattr(cli, "_plan", lambda: replace(read(), options=Options(tier=tier)))
-    inputs = {"full_review": full, "incremental_review": incremental}
+    inputs: dict[str, Any] = {"full_review": full, "incremental_review": incremental}
     first = rounds.run(rounds.change.base, approve=False, **inputs)["meta"]
     rounds.reviewed(checked=rounds.first)
     rounds.change.repo.commit({"b.txt": "new\n"})
@@ -389,7 +391,7 @@ def test_private_related_repository_needs_a_private_one_or_an_opt_in(rounds: Rou
 
 def test_review_rules(rounds: Round) -> None:
     (rounds.root / "AGENTS.md").write_text("Be careful.\n", encoding="utf-8")
-    done = rounds.run(rounds.change.base, approve=False, guidance=("AGENTS.md", "AGENT.md"))
+    done = rounds.run(rounds.change.base, approve=False, guidance=(Scoped("AGENTS.md"), Scoped("AGENT.md")))
     assert '<rules file="AGENTS.md">\nBe careful.\n</rules>' in done["prompt"]
     assert done["meta"]["unread_rules"] == ["AGENT.md: there is no such file on the default branch"]
 
@@ -431,7 +433,7 @@ def test_old_mistake_is_not_the_pull_requests(rounds: Round) -> None:
 def test_settings_as_a_link(rounds: Round) -> None:
     (rounds.change.repo.root / settings.FILE).symlink_to("a.txt")
     rounds.change.repo.commit({"b.txt": "x\n"})
-    assert rounds.run(rounds.change.base, approve=True)["meta"]["wrong_settings"] == ["it is no regular file"]
+    assert rounds.run(rounds.change.base, approve=True)["meta"]["wrong_settings"] == [".ai-code-review.yaml: it is no regular file"]
 
 
 @pytest.mark.parametrize("approve", [True, False])
@@ -446,6 +448,6 @@ def test_other_settings_than_in_the_last_round_mean_a_full_review(rounds: Round,
 
 
 def test_mistakes_reach_the_result(rounds: Round) -> None:
-    done = rounds.run(rounds.change.base, approve=False, problems=("x: y",), instructions=("Be kind.", "Be brief."))
+    done = rounds.run(rounds.change.base, approve=False, problems=("x: y",), instructions=(Scoped("Be kind."), Scoped("Be brief.")))
     assert done["meta"]["problems"] == ["x: y"]
     assert "Be kind.\n\nBe brief." in done["prompt"]

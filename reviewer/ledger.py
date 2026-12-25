@@ -109,7 +109,8 @@ def _items(values: Iterable[str]) -> tuple[str, ...]:
 @dataclass(frozen=True)
 class Report:
     """What the summary says about the last round, besides its findings. remark says why it is no
-    formal verdict. The lists are those of Checked and Meta.
+    formal verdict. The lists are those of Checked and Meta. is_exempt: nobody has reviewed this, because
+    the settings want no review of these files.
     """
 
     description: str = ""
@@ -135,6 +136,7 @@ class Report:
     unread_rules: tuple[str, ...] = ()
     problems: tuple[str, ...] = ()
     wrong_settings: tuple[str, ...] = ()
+    is_exempt: bool = False
 
     @classmethod
     def of(cls, answer: Answer, meta: Meta, *, remark: str, more_nits: int) -> Report:
@@ -159,6 +161,7 @@ class Report:
             unread_rules=_items(meta.unread_rules),
             problems=_items(meta.problems),
             wrong_settings=_items(meta.wrong_settings),
+            is_exempt=meta.is_exempt,
         )
 
     @classmethod
@@ -182,6 +185,7 @@ class Report:
             unread_rules=self.unread_rules[:MOST_BARE],
             problems=self.problems[:MOST_BARE],
             wrong_settings=self.wrong_settings[:MOST_BARE],
+            is_exempt=self.is_exempt,
         )
 
 
