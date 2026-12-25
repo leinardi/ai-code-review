@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "properties": {
     "approve": {
-      "description": "Approve or request changes, and report the check ai-code-review (branch). See the README first.",
+      "description": "Approve or request changes, and report the check ai-code-review (branch). First see https://github.com/leinardi/ai-code-review/blob/main/docs/recipes/approvals.md",
       "type": "boolean",
       "default": false
     },

@@ -7,7 +7,7 @@ A GitHub Action that reviews pull requests with Claude, built on
 private repositories. It reviews in rounds. The result is a comment, or an approval where a caller
 opts in. [docs/internal/](docs/internal/) holds the requirements and decisions
 ([brainstorm.md](docs/internal/brainstorm.md)), how the jobs work together
-([wiring.md](docs/internal/wiring.md)) and the GitHub App's setup
+([wiring.md](docs/internal/wiring.md)) and the owner's GitHub Apps
 ([github-app.md](docs/internal/github-app.md)). Experiments run in
 [ai-code-review-sandbox](https://github.com/leinardi/ai-code-review-sandbox), never here.
 
@@ -49,6 +49,7 @@ Makefile.
 | `.github/workflows/pre-commit-warmup.yaml` | refreshes the pre-commit cache on `main` (hook config change, weekly) and prunes the older entries; the only writer of that cache ([GitHub conventions](#github-conventions)) |
 | `.license-headers.conf` | which files carry the MIT header ([License headers](#license-headers)) |
 | `assets/` | the GitHub App's icon: `icon.svg` is the source, `icon.png` the upload |
+| `docs/setup.md`, `docs/recipes/` | the user's way to a first review, and the opt-in parts: approvals, resolving threads, related repositories |
 | `docs/internal/` | requirements, decisions and maintainer guides |
 | `.agents/skills/` | project skills; `.claude/skills` is a symlink to it |
 
@@ -74,7 +75,8 @@ Makefile.
 - A new gating CI job is added to `ci-result`'s `needs`. A hook that needs a system tool gets that
   tool installed in `pre-commit-all`; a hook that a dedicated job runs instead is listed in
   `pre-commit-all`'s `SKIP`, with the job named in a comment.
-- `README.md` is the user-facing contract: keep it in step with what the repository does.
+- `README.md` is the user-facing contract, with `docs/setup.md` and `docs/recipes/`: keep them in step
+  with what the repository does.
 
 ## GitHub conventions
 
