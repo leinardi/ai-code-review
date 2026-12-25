@@ -13,9 +13,9 @@ Everything about the pull request is in {{data}}:
 - `diff/`: the whole change, in numbered files. Read all of them.
 <!-- end full -->
 <!-- if incremental -->
-- `since/`: what changed after the last round, in numbered files. Read all of them. An empty one
-  means that nothing did. Code that only came in with a rebase or a merge is not in there. Its `L`
-  lines have the numbers of the version before, so place a finding on an `R` line.
+- `since/`: what changed after the last round, in numbered files. Read all of them. One with only
+  `(nothing)` means that nothing did. Code that only came in with a rebase or a merge is not in
+  there. Its `L` lines have the numbers of the version before, so place a finding on an `R` line.
 - `diff/`: the whole change, in numbered files. An earlier round has read it. Search it, or read a
   part of it, when a finding or a fix needs it.
 <!-- end incremental -->

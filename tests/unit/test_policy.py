@@ -34,8 +34,9 @@ import pytest
 from test_recovery import CLEAN, META, WRONG, A, B, Ended, Runs
 
 from fakes import APP, APPROVING, BASIS, FORK, OWNER, REPO, pull
-from reviewer import bundle, checks, cli, ledger, notes, publish, settings, start, verdict
+from reviewer import bundle, checks, cli, identity, ledger, notes, publish, settings, start, verdict
 from reviewer.bundle import Meta
+from reviewer.github import GitHubError
 from reviewer.identity import Identity
 from reviewer.settings import FILE
 
@@ -79,6 +80,18 @@ def test_broken_file_turns_a_green_check_red_until_it_is_repaired(runs: Runs) ->
     # Exactly this version was reviewed under exactly these settings.
     runs.publish(None)
     assert (runs.states, runs.check) == (["APPROVED"], checks.GREEN)
+
+
+def test_closed_with_its_target_branch(runs: Runs, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Deleting the target branch closes a pull request, and then GitHub cannot compare it any more."""
+    approved(runs)
+    runs.push(A, state="closed")
+
+    def fail(*_: Any) -> None:
+        raise GitHubError(404, "Not Found")
+
+    monkeypatch.setattr(identity, "of", fail)
+    assert gate(runs, "closed") == 0
 
 
 def test_file_that_cannot_be_fetched_turns_it_red_until_somebody_can(runs: Runs) -> None:

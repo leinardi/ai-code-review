@@ -160,8 +160,11 @@ def is_held_up(api: Api, repo: str, app: str, pr: int, basis: str) -> bool:
     those of now.
     """
     pull = api.get(f"pulls/{pr}")
+    if pull["state"] != "open":
+        # Its branches can be gone: deleting the target branch closes a pull request.
+        return False
     now = identity.of(api, pull)
-    run = _own(api, app, (now.head, now.base)) if pull["state"] == "open" else None
+    run = _own(api, app, (now.head, now.base))
     if run is None or run["output"]["title"] != UNUSABLE:
         return False
     current = ledger.read(notes.load(api, repo, pr, app))
