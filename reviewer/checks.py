@@ -39,8 +39,11 @@ from reviewer.settings import Settings
 GREEN = "success"
 # "neutral" and "skipped" would count as passed.
 RED = "failure"
+# No conclusion: the check is still running, which blocks a merge as well. For whatever is no error.
+PENDING = "in_progress"
 UNUSABLE = "The settings cannot be used"
-WAITING = (RED, "Not reviewed yet", "There is no finished review of this commit.")
+WAITING = (PENDING, "Not reviewed yet", "There is no finished review of this commit. If none is running, comment `/review`.")
+PUBLISHING = (PENDING, "Publishing the review", "If this does not change, publishing has failed. Comment `/review` then.")
 # Reads the settings as they are at that moment. A run can have started long before.
 Look = Callable[[], Settings]
 
@@ -56,18 +59,23 @@ def app_id(api: Api, app: str, code: tuple[str, str]) -> int:
     """The number of the App, which the rules of a branch use. Only its own check run tells it: GitHub
     shows a private App to nobody else.
     """
-    run = _own(api, app, code) or report(api, app, code, WAITING)
+    run = _own(api, app, code) or report(api, app, code, PUBLISHING)
     return int(run["app"]["id"])
 
 
 def report(api: Api, app: str, code: tuple[str, str], result: tuple[str, str, str]) -> dict[str, Any]:
-    """Sets the check for (head, target) to (conclusion, title, summary)."""
+    """Sets the check for (head, target) to (conclusion, title, summary). The conclusion can be PENDING."""
     head, base = code
     conclusion, title, summary = result
-    body: dict[str, Any] = {"name": approval.check_name(base), "status": "completed", "conclusion": conclusion}
-    body["output"] = {"title": title, "summary": summary}
+    state = {"status": PENDING} if conclusion == PENDING else {"status": "completed", "conclusion": conclusion}
+    body: dict[str, Any] = {"name": approval.check_name(base), **state, "output": {"title": title, "summary": summary}}
     own = _own(api, app, code)
-    run: dict[str, Any] = api.patch(f"check-runs/{own['id']}", body) if own else api.post("check-runs", {**body, "head_sha": head})
+    # GitHub keeps the conclusion of a finished run, whatever its new status: a green one would stay green.
+    # Only the newest run of a name counts.
+    if own is None or (conclusion == PENDING and own["status"] == "completed"):
+        run: dict[str, Any] = api.post("check-runs", {**body, "head_sha": head})
+    else:
+        run = api.patch(f"check-runs/{own['id']}", body)
     return run
 
 
@@ -128,11 +136,11 @@ def _turn_green(api: Api, app: str, pr: int, now: Identity, basis: str, look: Lo
         if rules.approve == settings.BLOCKED:
             block(api, app, code, rules)
         else:
-            report(api, app, code, (RED, "The settings have changed", "A new review is needed."))
+            report(api, app, code, (PENDING, "The settings have changed", "A new review is needed. Comment `/review` to get one."))
         # It was given under the same settings as the check.
         approval.dismiss_approvals(api, pr, app, approval.OTHER_SETTINGS)
     elif identity.of(api, api.get(f"pulls/{pr}")) != now:
-        report(api, app, code, (RED, "The pull request has changed", "A new review is needed."))
+        report(api, app, code, (PENDING, "The pull request has changed", "A new review is needed. If none is running, comment `/review`."))
 
 
 def block(api: Api, app: str, code: tuple[str, str], rules: Settings) -> None:
@@ -161,19 +169,18 @@ def is_held_up(api: Api, repo: str, app: str, pr: int, basis: str) -> bool:
 
 
 def _take_back(api: Api, app: str, code: tuple[str, str]) -> None:
-    """A green check stands for a review that counts."""
+    """A green check stands for a review that counts, and nothing is being published any more."""
     run = _own(api, app, code)
-    if run is not None and run["conclusion"] == GREEN:
+    if run is not None and (run["conclusion"] == GREEN or run["output"]["title"] == PUBLISHING[1]):
         report(api, app, code, WAITING)
 
 
-def unreviewed(api: Api, app: str, pr: int, why: tuple[str, str] | None = None) -> None:
-    """The newest code of the pull request has no valid review. why is a title and a text."""
-    title, reason = why or ("Not reviewed", f"See #{pr} for the reason.")
+def unreviewed(api: Api, app: str, pr: int, why: tuple[str, str, str] | None = None) -> None:
+    """The newest code of the pull request has no valid review. why is what the check says then."""
     pull = api.get(f"pulls/{pr}")
     code = (pull["head"]["sha"], pull["base"]["ref"])
     if pull["state"] == "open" and not is_shared(api, app, *code):
-        report(api, app, code, (RED, title, reason))
+        report(api, app, code, why or (RED, "Not reviewed", f"See #{pr} for the reason."))
 
 
 def _reset(api: Api, repo: str, app: str, pr: int, now: Identity, basis: str) -> None:  # noqa: PLR0913, PLR0917

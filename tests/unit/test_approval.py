@@ -83,10 +83,9 @@ def review(fake: FakeGitHub, answer: Answer = CLEAN, meta: Meta = META) -> None:
 
 
 def check(fake: FakeGitHub, head: str = A, name: str = NAME) -> str:
-    """The conclusion of the check, or nothing."""
-    found = [run["conclusion"] for run in fake.checks if run["head_sha"] == head and run["name"] == name]
-    assert len(found) < 2
-    return found[0] if found else ""
+    """The conclusion of the check, or that it has none yet, or nothing."""
+    found = [run["conclusion"] or run["status"] for run in fake.checks if run["head_sha"] == head and run["name"] == name]
+    return found[-1] if found else ""
 
 
 def states(fake: FakeGitHub) -> list[str]:
@@ -209,7 +208,7 @@ def test_change_while_the_check_turns_green_takes_it_back() -> None:
 
     fake.on_write = move
     review(fake)
-    assert check(fake) == checks.RED
+    assert check(fake) == checks.PENDING
 
 
 def test_check_turns_green_after_the_approval() -> None:
@@ -219,6 +218,27 @@ def test_check_turns_green_after_the_approval() -> None:
     review(fake)
     first = next(item for item in order if checks.GREEN in item)
     assert "APPROVED" in first
+
+
+def test_check_is_never_red_on_the_way_to_green() -> None:
+    fake = github()
+    seen: list[str] = []
+    fake.on_write = lambda path: seen.append(check(fake)) if path.startswith("check-runs") else None
+    review(fake)
+    assert seen == [checks.PENDING, checks.GREEN]
+
+
+def test_nothing_is_being_published_after_an_approval_that_was_withdrawn() -> None:
+    fake = github()
+
+    def move(path: str) -> None:
+        if path.endswith("/reviews"):
+            fake.merge_bases[("main", A)] = "n" * 40
+
+    fake.on_write = move
+    review(fake)
+    assert (states(fake), check(fake)) == (["DISMISSED"], checks.PENDING)
+    assert fake.checks[0]["output"]["title"] == "Not reviewed yet"
 
 
 def test_wrong_pin_blocks_whatever_claude_says() -> None:
@@ -283,7 +303,7 @@ def test_way_back_to_reviewed_code_does_not_find_a_green_check(way: str) -> None
     fake.pulls[7] = pull()
     event(fake, action, **back)
     # The bug can be there too, and the new review has not looked yet.
-    assert check(fake) == checks.RED
+    assert check(fake) == checks.PENDING
     assert begin(fake).status == start.RUN
 
 
@@ -293,7 +313,7 @@ def test_green_check_of_a_closed_pull_request_does_not_count_for_a_new_one() -> 
     fake.pulls = {7: pull(state="closed"), 8: pull(8)}
     fake.comments, fake.reviews = [], []
     event(fake, "opened", 8)
-    assert check(fake) == checks.RED
+    assert check(fake) == checks.PENDING
 
 
 def test_reopened_pull_request_keeps_its_green_check() -> None:

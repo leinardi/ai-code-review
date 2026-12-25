@@ -87,8 +87,8 @@ from the pull request. A caller has no other place for a setting, so nothing has
   cancelled the one of that command. Then a version that is reviewed needs nothing. Only then a label
   or a title skips it (`start.plan()`, status `skipped`).
 - **`publish` looks at the pull request again** before it sets the check of a skipped version. Another
-  review can have finished while it waited, and that result counts. Otherwise the check is red, with
-  the reason if it still holds. Nothing is posted.
+  review can have finished while it waited, and that result counts. Otherwise the check is red with
+  the reason, or yellow when that is gone and a review is still to come. Nothing is posted.
 - **The pause** (`review.pause-after`) is decided in `run_bundle`, after "unchanged", so a rebase without
   news still gets its approval back.
 - **A `/review` that the App has queued itself** is no wish of a person and overrides neither. Its
@@ -227,7 +227,13 @@ left, see [Settings](#settings).
   commit, merged into this branch, was reviewed without blocking findings. A new commit starts
   without it, and with the up-to-date rule the reviewed commit contains the target branch's newest
   code. The App finds its own number, which the rules use, in its own check run: a private App cannot
-  be looked up by name.
+  be looked up by name. So the check has to exist before the approval, and says "Publishing the
+  review" until the result is posted.
+- **Red is for a result,** such as blocking findings, a failed review, settings that cannot be
+  used, or a pull request that is skipped. What only lacks a review is `in_progress`: GitHub shows
+  it in yellow, and it does not satisfy a required check either. A run that crashes there leaves it
+  yellow until the next one. A finished check run keeps its conclusion when its status is set back,
+  so `checks.report()` makes a new one then, and GitHub counts only the newest.
 - **Order:** the summary, the review with its verdict, a second look at the identity and the
   settings, the summary with its links, and then the check. After it turned green, the duplicates, the
   identity and the settings are looked at once more.
@@ -552,6 +558,8 @@ Run on 2026-12-25 with Sonnet, with approvals on a branch of its own.
 | A title with `WIP`, then corrected | the check red with the reason, then reviewed without a command |
 | A label from `skip.labels` and a push, then `/review`, then without the label | red, reviewed and green, not reviewed again |
 | `pause-after: 2`, a push after two rounds, then `/review` | "Paused" in the summary and red, then reviewed and green |
+| The check while the first review of a commit is published | yellow and blocked, then green, never red |
+| A reviewed pull request retargeted to another branch and back, with no approval required | the green check is replaced by a yellow one, and the merge is blocked |
 
 Not tested there: a file that GitHub does not give, and an App without the permission for checks. The
 unit tests have both.

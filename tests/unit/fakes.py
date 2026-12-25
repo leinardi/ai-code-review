@@ -185,7 +185,7 @@ class FakeGitHub:
 
     def _post(self, path: str, body: dict[str, Any]) -> Any:
         if path == "check-runs":
-            self.checks.append({**body, "id": len(self.checks) + 1, "app": {"id": APP_ID, "slug": APP}})
+            self.checks.append({"conclusion": None, **body, "id": len(self.checks) + 1, "app": {"id": APP_ID, "slug": APP}})
             return self.checks[-1]
         if path.endswith("/reviews"):
             if self.refuse_review:
@@ -225,7 +225,8 @@ class FakeGitHub:
     def patch(self, path: str, body: dict[str, Any]) -> Any:
         if path.startswith("check-runs/"):
             [run] = [run for run in self.checks if path == f"check-runs/{run['id']}"]
-            run |= body
+            # As GitHub does it: a finished run stays finished.
+            run |= {**body, "status": "completed"} if run["conclusion"] else body
             self.on_write(path)
             return run
         note = next(note for note in self.comments if note["databaseId"] == int(path.rsplit("/", 1)[1]))

@@ -162,7 +162,7 @@ def test_label_that_is_gone_is_no_reason_any_more(runs: Runs) -> None:
     late = plan(runs)
     runs.push(A)
     finish(runs, late)
-    assert (runs.check, runs.github.checks[0]["output"]["title"]) == (checks.RED, "Not reviewed yet")
+    assert (runs.check, runs.github.checks[0]["output"]["title"]) == (checks.PENDING, "Not reviewed yet")
 
 
 def test_earlier_approval_does_not_count_when_it_is_gone(runs: Runs) -> None:
@@ -341,12 +341,12 @@ def test_late_paused_run_says_nothing(runs: Runs, is_pushed: bool) -> None:
     assert (runs.states, runs.check, "Paused" in runs.github.summary) == (["APPROVED"], checks.GREEN, False)
 
 
-def test_late_pause_with_a_lost_approval_is_red(runs: Runs) -> None:
+def test_late_pause_with_a_lost_approval_is_not_green(runs: Runs) -> None:
     runs.publish(CLEAN)
     runs.github.reviews[0]["state"] = "DISMISSED"
     runs.github.checks.clear()
     finish(runs, start.Plan(start.RUN, "", Identity(A, "main", "m" * 40)), PAUSE)
-    assert runs.check == checks.RED
+    assert runs.check == checks.PENDING
 
 
 def test_paused_version_with_findings_stays_red(runs: Runs) -> None:

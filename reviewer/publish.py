@@ -140,11 +140,11 @@ def _set_check(context: Context, *, is_unreviewed: bool, is_skipped: bool = Fals
     is_settled = checks.settle(context.api, context.repo, context.app, context.pr, context.look)
     if is_unreviewed and not is_settled:
         reason = context.policy.skip.reason(context.api.get(f"pulls/{context.pr}")) if is_skipped else ""
-        why = checks.WAITING[1:] if is_skipped else None
+        why = checks.WAITING if is_skipped else None
         if reason:
-            why = ("Skipped", f"No review, because {reason}. Comment `/review` to get one.")
+            why = (checks.RED, "Skipped", f"No review, because {reason}. Comment `/review` to get one.")
         elif is_paused:
-            why = ("Paused", render.paused(context.policy.pause_after))
+            why = (checks.RED, "Paused", render.paused(context.policy.pause_after))
         checks.unreviewed(context.api, context.app, context.pr, why)
     return is_settled
 

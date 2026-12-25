@@ -174,7 +174,9 @@ def test_reconcile_asks_for_the_settings_too(runs: Runs, when: str, text: str) -
         runs.github.on_write = lambda path: change(runs, text) if is_green(runs)(path) else None
     runs.reconcile()
     # An approval from before is taken back only when it has been relied on under other settings.
-    assert (runs.states, runs.check) == (["APPROVED" if when == "before" else "DISMISSED"], checks.RED)
+    is_waiting = (when, text) == ("after the check", STRICTER)
+    expected = checks.PENDING if is_waiting else checks.RED
+    assert (runs.states, runs.check) == (["APPROVED" if when == "before" else "DISMISSED"], expected)
 
 
 def test_reconcile_with_approvals_off_does_nothing(runs: Runs) -> None:
@@ -327,7 +329,7 @@ def test_event_takes_back_a_check_from_other_settings(runs: Runs, is_back: bool)
     runs.push(A, repo=FORK)
     change(runs, STRICTER)
     gate(runs, "synchronize" if is_back else "reopened", before=B)
-    assert runs.check == checks.RED
+    assert runs.check == checks.PENDING
 
 
 @pytest.mark.parametrize("why", ["broken", "outage"])
