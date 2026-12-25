@@ -58,7 +58,7 @@ This action holds a Claude token and a GitHub App key, and reads text anyone can
 - The model gets no GitHub write access. A script validates its findings and posts them, and code
   computes the verdict.
 - A failed, cut-off or unreadable review is never an approval. A bot-authored pull request never gets
-  a formal approval or a request for changes.
+  a formal approval. It can get a request for changes, which only stops a merge.
 - Secrets never reach a log, a comment, an artifact or the model. Each step's App token asks only for
   the permissions that step uses.
 

@@ -121,6 +121,11 @@ def _code(sketch: str | None, code: str | None) -> list[str]:
     return [text.block(code)] if code else []
 
 
+def is_undecided(remark: str) -> bool:
+    """Whether the reason against an approval speaks against a request for changes too."""
+    return remark in (OFF, BLOCKED, OTHER_SETTINGS)
+
+
 def approval_text(url: str, result: str, *, is_exempt: bool = False, is_partial: bool = False) -> str:
     """The one line of an approval. GitHub shows an empty row for a review without a text."""
     if is_exempt:
@@ -199,7 +204,10 @@ def _warnings(now: Ledger) -> list[str]:
     parts = [_alert("CAUTION", LOST)] if now.is_blind else []
     parts += [_alert("WARNING", SHORT)] if now.is_short else []
     if report.remark and report.remark != OFF:
-        parts.append(_alert("NOTE", f"This is neither an approval nor a request for changes: {text.line(report.remark)}."))
+        if is_undecided(report.remark):
+            parts.append(_alert("NOTE", f"This is neither an approval nor a request for changes: {text.line(report.remark)}."))
+        elif now.result != verdict.CHANGES:
+            parts.append(_alert("NOTE", f"This is no approval: {text.line(report.remark)}."))
     # As code, so that GitHub makes no link and tells nobody over there.
     if report.wrong_pins:
         parts.append(

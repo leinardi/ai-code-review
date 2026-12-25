@@ -91,7 +91,8 @@ Everything else is optional, and each part has its own recipe:
 
 With `approve: true` in the settings, the App approves a pull request or requests changes, and
 reports a check named after the target branch, such as `ai-code-review (main)`. It approves only while
-the rules of the target branch make that safe, and never a pull request of a bot or from a fork.
+the rules of the target branch make that safe, and never a pull request of a bot or from a fork. It
+requests changes on all of them.
 
 An approval that counts towards a ruleset needs an App that can write to the repository, so whoever
 gets hold of its key can do more than review. [The recipe](docs/recipes/approvals.md) has the rules,

@@ -109,7 +109,7 @@ def _items(values: Iterable[str]) -> tuple[str, ...]:
 @dataclass(frozen=True)
 class Report:
     """What the summary says about the last round, besides its findings. remark says why it is no
-    formal verdict. The lists are those of Checked and Meta. is_exempt: nobody has reviewed this, because
+    approval. The lists are those of Checked and Meta. is_exempt: nobody has reviewed this, because
     the settings want no review of these files.
     """
 

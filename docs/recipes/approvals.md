@@ -67,8 +67,8 @@ approval, or with a read-only App its check alone, is enough to merge them too.
 - It can be green without an approval, when the App may not give one. It then still says that the
   commit was reviewed, but without the up-to-date rule that commit may lack the newest code of the
   target branch. Never require the check without that rule.
-- Pull requests of bots and from forks get the check, but never an approval or a formal request for
-  changes.
+- Pull requests of bots and from forks get the check and, for blocking findings, a request for changes,
+  but never an approval. The next review without such findings takes the request back.
 - GitHub ties a check to a commit. While two open pull requests have the same head and target, it is
   red for both. When one of them is closed or changes, the other one gets its check back, or a new
   review. If the settings [skip or pause](../../README.md#skipping-and-pausing) it, the check stays

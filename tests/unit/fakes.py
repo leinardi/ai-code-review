@@ -197,6 +197,8 @@ class FakeGitHub:
                 self.threads.append(self.thread(f"thread-{len(self.threads) + 1}", comment["body"]))
             state = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "COMMENT": "COMMENTED"}[body["event"]]
             pr = int(path.split("/")[1])
+            if body["event"] != "COMMENT" and self.pulls[pr]["user"]["login"] == f"{APP}[bot]":
+                raise GitHubError(422, "Can not approve or request changes on your own pull request")
             note = self.write(self.reviews, body["body"], commit=body["commit_id"], event=body["event"], state=state, pr=pr)
             return {**self.rest(note), "html_url": note["html_url"]}
         if path.endswith("/comments"):
@@ -220,7 +222,7 @@ class FakeGitHub:
         [review] = [item for item in self.reviews if path == f"pulls/{item['pr']}/reviews/{item['databaseId']}/dismissals"]
         if review["state"] not in ("APPROVED", "CHANGES_REQUESTED"):
             raise GitHubError(422, "Can not dismiss a dismissed pull request review")
-        review["state"] = "DISMISSED"
+        review |= {"state": "DISMISSED", "reason": body["message"]}
 
     def patch(self, path: str, body: dict[str, Any]) -> Any:
         if path.startswith("check-runs/"):

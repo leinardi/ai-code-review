@@ -499,7 +499,7 @@ def test_round_that_loses_its_blockers_keeps_the_older_request(runs: Runs) -> No
     runs.protect(is_safe=False)
     runs.push(B)
     runs.publish(Answer("Many.", "request_changes", tuple(replace(BUG, title=LONG, is_inline=False) for _ in range(50))))
-    assert (runs.record.is_blind, runs.states) == (True, ["CHANGES_REQUESTED", "COMMENTED"])
+    assert (runs.record.is_blind, runs.states) == (True, ["CHANGES_REQUESTED", "CHANGES_REQUESTED"])
 
 
 def big(name: str, number: int = 8) -> tuple[Finding, ...]:

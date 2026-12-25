@@ -168,9 +168,9 @@ finding that was fixed then appeared in three places. The owner chose this form 
   finds where the repository uses the changed APIs, and reports what breaks.
 - A script checks that each GitHub Action pinned by commit SHA matches the version tag in its
   comment, and gives the reviewer the result.
-- On a pull request written by a bot, the review is always a plain comment, never an approval or a
-  request for changes. Release notes are written by the dependency's maintainers, so they must not
-  be able to trigger an approval.
+- On a pull request written by a bot, the review never approves. Release notes are written by the
+  dependency's maintainers, so they must not be able to trigger an approval. It does request changes,
+  because a red check alone is easy to overlook. Up to v1.0.0 it was always a plain comment.
 - With `pull_request_target`, a run started by a Dependabot pull request gets the normal Actions
   secrets, so nothing has to be stored twice. With `pull_request` it would get only the Dependabot
   secrets.
