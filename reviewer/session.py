@@ -34,8 +34,10 @@ from reviewer import fetcher
 
 # StructuredOutput is how Claude Code returns the answer to --json-schema.
 TOOLS = frozenset({"Glob", "Grep", "Read", "StructuredOutput"})
-# Built into Claude Code. They cannot run without the Agent tool, which is not offered.
-AGENTS = frozenset({"claude", "claude-code-guide", "Explore", "general-purpose", "Plan", "statusline-setup"})
+# Built into Claude Code. They cannot run without the Agent tool, which is not offered. Anthropic can switch
+# one on from outside, for the same version of Claude Code: web-fetch appeared like that. An agent that
+# is missing here costs every review, so add each one that is built in.
+AGENTS = frozenset({"claude", "claude-code-guide", "Explore", "general-purpose", "Plan", "statusline-setup", "web-fetch"})
 MODE = "dontAsk"
 EMPTY = ("skills", "slash_commands")
 
