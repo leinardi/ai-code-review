@@ -58,18 +58,21 @@ REVIEWED = "reviewed"
 _QUERY = """query($owner: String!, $name: String!, $pr: Int!, $size: Int!, $after: String) {
   repository(owner: $owner, name: $name) { pullRequest(number: $pr) { CONNECTION(first: $size, after: $after) {
     pageInfo { hasNextPage endCursor }
-    nodes { id databaseId url body isMinimized author { __typename login } editor { __typename login } } } } } }"""
+    nodes { id databaseId url body isMinimized updatedAt author { __typename login } editor { __typename login } } } } } }"""
 
 
 @dataclass(frozen=True)
 class Note:
-    """One trusted review or comment of the App, with its hidden data. node is its GraphQL ID."""
+    """One trusted review or comment of the App, with its hidden data. node is its GraphQL ID, and updated the time
+    of the last change, as GitHub writes it.
+    """
 
     id: int
     url: str
     data: dict[str, Any]
     node: str = ""
     is_hidden: bool = False
+    updated: str = ""
 
     @property
     def kind(self) -> str:
@@ -110,7 +113,7 @@ def load(api: Api, repo: str, pr: int, app: str) -> list[Note]:
                 continue
             data = {"kind": EDITED} if is_edited else reveal(node["body"])
             if data is not None:
-                found.append(Note(node["databaseId"], node["url"], data, node["id"], node["isMinimized"]))
+                found.append(Note(node["databaseId"], node["url"], data, node["id"], node["isMinimized"], node["updatedAt"]))
     return found
 
 

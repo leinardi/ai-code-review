@@ -276,6 +276,11 @@ class Ledger:
         return [entry for entry in self.entries if not entry.is_closed]
 
     @property
+    def is_requested(self) -> bool:
+        """Whether changes are requested without a finding, and nobody has accepted that."""
+        return self.asks and not any(receipt.asks and receipt.round == self.round for receipt in self.receipts)
+
+    @property
     def acceptances(self) -> list[Receipt]:
         """The receipts that still make a difference."""
         used = {entry.accepted for entry in self.standing if entry.accepted}

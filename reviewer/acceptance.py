@@ -35,6 +35,7 @@ from dataclasses import asdict, dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from reviewer import notes, text, verdict
+from reviewer.github import Api, get_all
 from reviewer.identity import Identity
 from reviewer.notes import Note
 
@@ -43,6 +44,9 @@ if TYPE_CHECKING:
 
 # GitHub takes 65536 characters.
 LONGEST = 64_000
+# On the comment with the command, from before its receipt is written. Nobody else can take it away, so a
+# command without a receipt is known to have had one, or to have ended in between.
+MARK = "rocket"
 TAKE_BACK = "To take it back, delete this comment and comment `/review`. Do not edit it, it is the reviewer's record"
 
 
@@ -116,6 +120,16 @@ def body(receipt: Receipt, links: Mapping[str, str]) -> str:
     bare = replace(receipt, items=tuple(replace(item, problem="") for item in receipt.items))
     texts = (f"{_visible(receipt, links)}\n\n{notes.hide({'kind': notes.ACCEPTED, **known.as_dict()})}" for known in (receipt, bare))
     return next((whole for whole in texts if len(whole) <= LONGEST), "")
+
+
+def is_marked(api: Api, app: str, command: int) -> bool:
+    """Whether a run has already served this command."""
+    found = get_all(api, f"issues/comments/{command}/reactions")
+    return any(item["content"] == MARK and item["user"] and item["user"]["login"] == f"{app}[bot]" for item in found)
+
+
+def mark(api: Api, command: int) -> None:
+    api.post(f"issues/comments/{command}/reactions", {"content": MARK})
 
 
 def digest(current: Ledger) -> str:

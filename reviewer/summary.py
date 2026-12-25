@@ -134,10 +134,22 @@ def page(known: Ledger, links: Mapping[str, str], notice: Notice | None = None) 
     return f"{text}\n\n{hidden if is_everything else notes.hide(data)}"
 
 
+def _newest(found: list[Note]) -> Note | None:
+    return max((note for note in found if note.kind == notes.LEDGER), key=lambda note: note.id, default=None)
+
+
 def _data(found: list[Note]) -> dict[str, Any]:
     """The hidden data of the summary."""
-    newest = max((note for note in found if note.kind == notes.LEDGER), key=lambda note: note.id, default=None)
+    newest = _newest(found)
     return newest.data if newest else {}
+
+
+def digest_before(found: list[Note], time: str) -> str:
+    """What somebody could read at this time, or nothing when that is not known. GitHub's times have only
+    seconds, so a summary of the same one does not count.
+    """
+    newest = _newest(found)
+    return digest(found) if newest and newest.updated and newest.updated < time else ""
 
 
 def digest(found: list[Note]) -> str:

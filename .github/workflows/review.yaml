@@ -51,6 +51,7 @@ jobs:
       cancel-in-progress: false
     outputs:
       run: ${{ steps.gate.outputs.run }}
+      accept: ${{ steps.gate.outputs.accept }}
       group: ${{ steps.gate.outputs.group }}
       fork: ${{ steps.gate.outputs.fork }}
       pr: ${{ steps.gate.outputs.pr }}
@@ -173,10 +174,11 @@ jobs:
         run: python3 -I .ai-code-review/run.py check-answer
 
   # Also runs after a review that failed or was cancelled, and one at a time per pull request. None is
-  # dropped while it waits (queue: max): each looks at the pull request when its turn comes.
+  # dropped while it waits (queue: max): each looks at the pull request when its turn comes. An acceptance
+  # has no review, only this.
   publish:
     needs: [gate, review]
-    if: always() && needs.gate.outputs.run == 'true'
+    if: always() && (needs.gate.outputs.run == 'true' || needs.gate.outputs.accept == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:

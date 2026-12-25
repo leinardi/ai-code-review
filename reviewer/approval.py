@@ -40,6 +40,7 @@ CHANGES_REQUESTED = "CHANGES_REQUESTED"
 DISMISSED = "DISMISSED"
 MAY_BE_LOST = "Findings that block the merge may be lost, so a person has to decide."
 ASKS = "The last review asks for changes, and that is not accepted, or not any more."
+ACCEPTED = "The owner has accepted what this review has found."
 REPLACED = "A newer review has replaced this one."
 OTHER_SETTINGS = "The settings changed while it was being approved."
 
@@ -133,6 +134,13 @@ def dismiss_approvals(api: Api, pr: int, app: str, reason: str = MAY_BE_LOST) ->
     """Every one, also for the newest version. A request for changes stays."""
     for review, state in _in_force(api, pr, app).items():
         if state == APPROVED:
+            dismiss(api, pr, app, review, reason)
+
+
+def dismiss_requests(api: Api, pr: int, app: str, reason: str) -> None:
+    """Every request for changes. An approval stays."""
+    for review, state in _in_force(api, pr, app).items():
+        if state == CHANGES_REQUESTED:
             dismiss(api, pr, app, review, reason)
 
 

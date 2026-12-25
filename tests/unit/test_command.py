@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import pytest
 
-from reviewer.command import InvalidCommand, Options, parse
+from reviewer.command import LONGEST_REASON, Accept, InvalidCommand, Options, parse
 
 
 @pytest.mark.parametrize(
@@ -35,6 +35,10 @@ from reviewer.command import InvalidCommand, Options, parse
         ("/review high", Options(effort="high")),
         ("/review weak full", Options("full", "weak")),
         ("/review incremental strong low", Options("incremental", "strong", "low")),
+        ("/review accept it is  meant so", Accept("it is meant so")),
+        (f"/review accept {'x' * LONGEST_REASON}", Accept("x" * LONGEST_REASON)),
+        ("/review accept accept", Accept("accept")),
+        ("/reviews accept x", None),
         ("", None),
         ("/reviews", None),
         ("/Review", None),
@@ -43,11 +47,23 @@ from reviewer.command import InvalidCommand, Options, parse
         ("text\n/review", None),
     ],
 )
-def test_parse(body: str, options: Options | None) -> None:
+def test_parse(body: str, options: Options | Accept | None) -> None:
     assert parse(body) == options
 
 
-@pytest.mark.parametrize("body", ["/review fast", "/review low high", "/review full full", "/review\nfull", "/review FULL"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "/review fast",
+        "/review low high",
+        "/review full full",
+        "/review\nfull",
+        "/review accept",
+        "/review accept a\nb",
+        "/review low accept x",
+        "/review FULL",
+    ],
+)
 def test_invalid(body: str) -> None:
     with pytest.raises(InvalidCommand):
         parse(body)

@@ -209,8 +209,8 @@ def run_gate() -> int:
         # No other job of this run would look at it.
         number = event["pull_request"]["number"]
         unshared = number if checks.is_held_up(api, who.repo, who.app, number, known.basis) else 0
-    request = {name: getattr(decision, name) for name in ("trigger", "action", "pr", "command", "target")}
-    _output(run=decision.run, group=decision.group, fork=bool(decision.target), pr=decision.pr, request=request)
+    _output(run=decision.run, group=decision.group, fork=bool(decision.target), pr=decision.pr, request=decision.request)
+    _output(accept=decision.accepting is not None)
     # claude-code-action has a check of its own, and the App may start only what it queued itself.
     _output(allowed_bots=",".join([*known.allowed_bots, *([who.app] if decision.is_own else [])]))
     _output(unshared=unshared or "", may_review=bool(unshared) and gate.may_start(api, who, event["sender"]))
@@ -698,6 +698,10 @@ def _is_read(context: publish.Context, look: settings.Reader) -> bool:
 def run_publish() -> int:
     look = settings.Reader(_api())
     context = _context(_request(), look)
+    if context.request.trigger == gate.ACCEPT:
+        publish.accept(context)
+        _output(threads=publish.finished_threads(context))
+        return 0 if _is_read(context, look) else 1
     plan, meta, answer = _optional("PLAN"), _optional("META"), _optional("ANSWER")
     resets = os.environ["LIMIT_RESETS"]
     job = publish.Job(
