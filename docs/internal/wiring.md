@@ -646,3 +646,20 @@ unit tests have both.
 
 Not tested in the sandbox: a `/review` from a person without write access, which needs a second GitHub
 account. The gate refuses it in the unit tests.
+
+### Acceptance results
+
+With the commit `4445132`, before v1.3.0. The reviews ran on Sonnet.
+
+| Case | Result |
+| --- | --- |
+| `/review accept` without a reason | the usage, and no publish job |
+| the first `accept` on a summary of v1.2.0 | refused, the summary written anew |
+| the same command again | 🚀, receipt, summary, approval, green check and both conversations resolved in under a minute; the review job was skipped |
+| a push elsewhere | still accepted, approved again |
+| `accept` while that push was being reviewed | refused, and the review went on |
+| "Re-run all jobs" of the accepted run | no second receipt, nothing changed |
+| "Re-run all jobs" of the refused run, when that version had its review | refused, because the run was started again |
+| a push that made the accepted bug worse | one new finding, approval dismissed, red check; the old one still accepted |
+| that one accepted too, its receipt deleted, then `/review` | the finding open again, approval dismissed, red check; its conversation stayed resolved |
+| a pull request of Dependabot with a bug | green check, request for changes dismissed, no approval |

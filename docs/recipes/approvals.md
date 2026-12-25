@@ -82,9 +82,9 @@ receipt lists them.
 - **What stays blocked:** a wrong pin of an action, a mistake in the settings, and a record in
   which findings are missing. All conditions of an approval stay as they are.
 - **Taking it back:** delete the receipt and comment `/review`. The findings are open again with
-  that run, and until then the approval and the green check stay. Editing the receipt has the same
-  effect. Your own comment no longer matters once there is a receipt. Starting its run again never
-  accepts anything: comment again.
+  that run, and until then the approval and the green check stay. Conversations that were resolved
+  stay so. Editing the receipt has the same effect. Your own comment no longer matters once there
+  is a receipt. Starting its run again never accepts anything: comment again.
 - **A review that is running** goes on. Its new findings block, and need an acceptance of their
   own.
 
