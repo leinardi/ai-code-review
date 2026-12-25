@@ -29,7 +29,10 @@ MK_COMMON_VERSION ?= v1
 MK_COMMON_DIR := $(REPO_ROOT)/.mk
 
 # Shared snippets coming from make-common
-MK_COMMON_FILES := help.mk pre-commit.mk password.mk
+MK_COMMON_FILES := help.mk pre-commit.mk password.mk zensical.mk
+
+# zensical.mk in uv mode: Zensical from tools/docs/uv.lock, run through uv
+DOCS_UV_PROJECT := tools/docs
 
 # Repo-local snippets that are NOT in make-common
 MK_LOCAL_FILES := test.mk
