@@ -45,8 +45,9 @@ session check fails does not count.
 These things differ:
 
 - `--setting-sources user` becomes `--setting-sources project,local`. On a runner, the user's
-  configuration is empty, but here it is yours. A case has no file that Claude Code could take for
-  configuration. The check of the session then proves that no plugin, skill or server was loaded.
+  configuration is empty, but here it is yours. The `history-` cases have files that
+  Claude Code knows, such as `AGENTS.md`. With `--restricted` it loads none of them, as on a runner,
+  and the check of the session proves that no plugin, skill or server was loaded.
 - `DISABLE_GROWTHBOOK=1`. Anthropic can switch parts of Claude Code on and off from outside, and
   Claude Code keeps these switches in your configuration. Without them, two measurements have the
   same conditions, also when a switch changes in between. A new runner starts without them too.

@@ -66,7 +66,7 @@ from reviewer import notes, session, staging, trace
 PR = 7
 BRANCH = "main"
 # Production says "user". On a runner there is nothing in that place, but here it is the developer's own
-# configuration. The case has nothing in the two places that this one names.
+# configuration. With --restricted, Claude Code loads nothing from the two places that this one names.
 SOURCES = ("--setting-sources", "user")
 NO_SOURCES = ("--setting-sources", "project,local")
 STEP = "Prepare the arguments"
