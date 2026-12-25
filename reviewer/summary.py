@@ -46,11 +46,11 @@ ROWS = (20, 5, 0)
 
 def _without_texts(whole: Ledger, linked: Collection[str]) -> Iterator[Ledger]:
     """The record with the texts of fewer and fewer findings. linked are the ones with a conversation,
-    which has the text too. The others have it only here, so theirs go last and one by one, the worst at the end.
+    which has the text too, as has the receipt of an accepted one. The others have it only here, so theirs go last and one by one, the worst at the end.
     """
-    current = replace(whole, entries=tuple(entry if entry.is_open else entry.short() for entry in whole.entries))
+    current = replace(whole, entries=tuple(entry.short() if entry.is_closed else entry for entry in whole.entries))
     yield current
-    current = replace(current, entries=tuple(entry.short() if entry.id in linked else entry for entry in current.entries))
+    current = replace(current, entries=tuple(entry.short() if entry.id in linked or entry.accepted else entry for entry in current.entries))
     yield current
     for least in reversed(render.worst_first([entry for entry in current.open if entry.body])):
         current = replace(current, entries=tuple(entry.short() if entry.id == least.id else entry for entry in current.entries))
@@ -65,7 +65,7 @@ def _smaller(whole: Ledger, linked: Collection[str]) -> Iterator[Ledger]:
         yield texts
     bare = replace(texts, report=whole.report.bare())
     yield bare
-    still_open = replace(bare, entries=tuple(bare.open))
+    still_open = replace(bare, entries=tuple(bare.standing))
     yield still_open
     # From here on, findings are missing.
     blocking = tuple(replace(entry, note="") for entry in still_open.entries if entry.is_blocking)

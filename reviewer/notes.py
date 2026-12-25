@@ -47,6 +47,8 @@ RESULT = "result"
 USAGE = "usage"
 LEDGER = "ledger"
 FINDING = "finding"
+# The receipt of an acceptance, see acceptance.py.
+ACCEPTED = "accepted"
 QUEUED = "queued"
 # A review of the App that somebody else has edited. Only that there is one counts, never its text.
 EDITED = "edited"

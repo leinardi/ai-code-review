@@ -216,10 +216,11 @@ def _recovered(context: Context) -> tuple[list[Note], bool]:
         approval.dismiss_approvals(context.api, context.pr, context.app)
     current = ledger.read(found)
     is_pending = current is not None and current.is_pending
+    if current and current.result == verdict.CHANGES:
+        # Can differ from what was posted, when the findings are lost, or the receipt that has accepted them.
+        reason = approval.MAY_BE_LOST if current.is_blind else approval.ASKS
+        approval.dismiss_approvals(context.api, context.pr, context.app, reason)
     if current and is_pending:
-        if current.result == verdict.CHANGES:
-            # Can differ from what was posted, when the findings are lost.
-            approval.dismiss_approvals(context.api, context.pr, context.app)
         _save(context, found, current)
         found = _notes(context)
     if current:
@@ -557,7 +558,7 @@ def _outdated(context: Context, result: Result, now: Ledger, found: list[Note]) 
 def _hide(context: Context, now: Ledger) -> None:
     """Folds older results away, so that the newest review stands out. An older one stays while one of its
     conversations is not resolved, because GitHub folds that away with it. Those of findings that the
-    ledger has as closed do not count: they are resolved only after this.
+    ledger has as closed, or that are accepted, do not count: they are resolved only after this.
     """
     closed = {entry.id for entry in now.entries if not entry.is_open}
     try:
@@ -579,7 +580,7 @@ def _threads(context: Context) -> list[threads.Thread]:
 
 
 def finished_threads(context: Context) -> list[str]:
-    """The open conversations about findings that are fixed or withdrawn, for resolve.yaml."""
+    """The open conversations about findings that are fixed, withdrawn or accepted, for resolve.yaml."""
     try:
         current = ledger.read(_notes(context))
         closed = {entry.id for entry in current.entries if not entry.is_open} if current else set()

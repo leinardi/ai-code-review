@@ -39,6 +39,7 @@ APPROVED = "APPROVED"
 CHANGES_REQUESTED = "CHANGES_REQUESTED"
 DISMISSED = "DISMISSED"
 MAY_BE_LOST = "Findings that block the merge may be lost, so a person has to decide."
+ASKS = "The last review asks for changes, and that is not accepted, or not any more."
 REPLACED = "A newer review has replaced this one."
 OTHER_SETTINGS = "The settings changed while it was being approved."
 

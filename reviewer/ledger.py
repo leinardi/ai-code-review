@@ -35,7 +35,8 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass, fields, replace
 from typing import TYPE_CHECKING, Any
 
-from reviewer import notes, verdict
+from reviewer import acceptance, notes, verdict
+from reviewer.acceptance import Receipt
 from reviewer.contract import OPEN, Account, Answer, Finding
 from reviewer.identity import Identity
 from reviewer.notes import Note
@@ -63,7 +64,8 @@ PROVISIONAL = "provisional"
 class Entry:
     """A published finding. line is where it was then. is_blocking: it asks for a change.
 
-    body is the problem, or everything in a record of v0.7.0. closed is the commit that closed it.
+    body is the problem, or everything in a record of v0.7.0. closed is the commit that closed it. accepted is
+    the address of the receipt when the owner has accepted it. The record does not say so: there it is open.
     """
 
     id: str
@@ -82,10 +84,16 @@ class Entry:
     code: str = ""
     closed: str = ""
     closed_round: int = 0
+    accepted: str = ""
 
     @property
     def is_open(self) -> bool:
-        return self.status == OPEN
+        return self.status == OPEN and not self.accepted
+
+    @property
+    def is_closed(self) -> bool:
+        """Fixed or withdrawn. An accepted finding is neither open nor closed."""
+        return self.status != OPEN
 
     @property
     def round(self) -> int:
@@ -217,6 +225,9 @@ class Ledger:
     has to be full. is_cut: the same, because Claude had more findings that block than an answer may have.
     is_blind: findings that block may be lost, so nothing is ever approved again.
     is_pending: the summary does not show this state yet.
+
+    asks: Claude has requested changes in this round, and no open finding explains it. result is what counts,
+    with what the owner has accepted. receipts are for this, and in no record.
     """
 
     round: int
@@ -232,6 +243,8 @@ class Ledger:
     is_pending: bool = False
     notice: Notice | None = None
     basis: str = ""
+    asks: bool = False
+    receipts: tuple[Receipt, ...] = ()
 
     def valid(self, basis: str) -> Identity | None:
         """The version that can carry an approval under these settings. Under others, something can have been
@@ -257,11 +270,22 @@ class Ledger:
     def open(self) -> list[Entry]:
         return [entry for entry in self.entries if entry.is_open]
 
+    @property
+    def standing(self) -> list[Entry]:
+        """What nobody has fixed or withdrawn, accepted or not."""
+        return [entry for entry in self.entries if not entry.is_closed]
+
+    @property
+    def recorded(self) -> str:
+        """The result without anything the owner has accepted."""
+        is_covered = self.asks or any(entry.accepted and entry.is_blocking for entry in self.standing)
+        return verdict.CHANGES if is_covered else self.result
+
     def as_dict(self) -> dict[str, Any]:
         """The record. Only what differs from the default, to save room."""
-        data = {"round": self.round, "result": self.result, **self.reviewed.as_dict()}
+        data = {"round": self.round, "result": self.recorded, "asks": self.asks, **self.reviewed.as_dict()}
         data["checked"] = self.checked.as_dict() if self.checked else None
-        data["entries"] = [_sparse(entry) for entry in self.entries]
+        data["entries"] = [_sparse(replace(entry, accepted="")) for entry in self.entries]
         data |= {"report": _sparse(self.report), "command": self.command or None, "short": self.is_short, "blind": self.is_blind}
         data |= {"cut": True} if self.is_cut else {}
         data["basis"] = self.basis
@@ -274,11 +298,30 @@ def _sparse(item: Entry | Report) -> dict[str, Any]:
 
 
 def read(found: list[Note]) -> Ledger | None:
-    """The newest record that is complete, or None."""
+    """The newest record that is complete, with what the owner has accepted, or None."""
     newest = _newest(found)
-    if newest is None or not _is_blind(found, newest):
-        return newest
-    return replace(newest, is_blind=True, result=verdict.CHANGES)
+    if newest is None:
+        return None
+    if _is_blind(found, newest):
+        newest = replace(newest, is_blind=True, result=verdict.CHANGES)
+    return _accepted(newest, acceptance.read(found))
+
+
+def _accepted(known: Ledger, receipts: tuple[Receipt, ...]) -> Ledger:
+    """The record with these receipts over it, and the result that this makes."""
+
+    def marked(entry: Entry) -> Entry:
+        url = next((receipt.url for receipt in receipts if receipt.covers(entry)), "")
+        return replace(entry, accepted=url) if url and not entry.is_closed else entry
+
+    now = replace(known, entries=tuple(marked(entry) for entry in known.entries), receipts=receipts)
+    is_covered = any(receipt.asks and receipt.round == known.round for receipt in receipts)
+    if not is_covered and not any(entry.accepted for entry in now.entries):
+        return now
+    # What a script has found is not for the owner to accept, and neither is what is missing.
+    is_refused = now.is_blind or now.is_cut or bool(now.report.wrong_pins or now.report.wrong_settings)
+    is_blocked = is_refused or (now.asks and not is_covered) or any(entry.is_blocking for entry in now.open)
+    return replace(now, result=verdict.CHANGES if is_blocked else verdict.NITS)
 
 
 def is_blind(found: list[Note]) -> bool:
@@ -344,9 +387,11 @@ def _plain(data: dict[str, Any]) -> Ledger | None:
     entries = tuple(Entry(**item) for item in data["entries"])
     checked = Identity.read(data.get("checked") or {})
     known = Ledger(int(data["round"]), reviewed, str(data["result"]), entries, checked, Report.read(data.get("report")))
+    # One from before v1.3.0 does not say who has requested the changes.
+    asks = bool(data.get("asks", known.result == verdict.CHANGES))
     is_short, is_cut, is_blind = (bool(data.get(mark)) for mark in ("short", "cut", "blind"))
     basis = str(data.get("basis", ""))
-    return replace(known, command=data.get("command") or 0, is_short=is_short, is_cut=is_cut, is_blind=is_blind, basis=basis)
+    return replace(known, command=data.get("command") or 0, is_short=is_short, is_cut=is_cut, is_blind=is_blind, basis=basis, asks=asks)
 
 
 def _is_posted(pending: Ledger, found: list[Note]) -> bool:
@@ -373,7 +418,8 @@ def pending(new: Ledger, old: Ledger | None) -> dict[str, Any]:
 
 def announced(new: Ledger, old: Ledger | None) -> dict[str, Any]:
     """The old record as it is, and a note of fixed size about the new round."""
-    small = {name: value for name, value in new.as_dict().items() if name not in ("entries", "report")}
+    # With what the owner has accepted: that is in the old record, so nothing is lost with this round.
+    small = {name: value for name, value in new.as_dict().items() if name not in ("entries", "report")} | {"result": new.result}
     return {"kind": notes.LEDGER, **(old.as_dict() if old else {}), NEXT: small}
 
 
@@ -382,9 +428,10 @@ def finished(ledger: Ledger) -> dict[str, Any]:
 
 
 def last_round(found: list[Note]) -> int:
-    """The highest round of any trusted result. A lost ledger must not make IDs come back."""
+    """The highest round of any trusted result or receipt. A lost ledger must not make IDs come back."""
     current = _newest(found)
-    return max([current.round if current else 0, *(int(note.data["round"]) for note in _reviews(found))])
+    others = [*(int(note.data["round"]) for note in _reviews(found)), *(receipt.round for receipt in acceptance.read(found))]
+    return max([current.round if current else 0, *others])
 
 
 def numbered(answer: Answer, number: int) -> Answer:
@@ -425,15 +472,17 @@ def after(current: Ledger | None, done: Round, answer: Answer, shown: list[Findi
     new = Ledger(done.number, done.reviewed, "", tuple(entries), checked, done.report, done.command, is_blind=done.is_blind, basis=done.basis)
     if current and not done.is_full:
         new = replace(new, is_short=current.is_short, is_cut=current.is_cut)
-    new = replace(new, is_cut=new.is_cut or answer.is_cut)
-    return replace(new, result=verdict.of(answer, new.open, is_refused=done.is_refused or done.is_blind or new.is_cut))
+    new = replace(new, is_cut=new.is_cut or answer.is_cut, asks=verdict.asks(answer, new.open), receipts=current.receipts if current else ())
+    result = verdict.of(answer, new.open, is_refused=done.is_refused or done.is_blind or new.is_cut)
+    is_accepted = any(entry.accepted for entry in new.standing)
+    return replace(new, result=verdict.NITS if is_accepted and result == verdict.CLEAN else result)
 
 
 def _accounted(entry: Entry, account: Account | None, done: Round) -> Entry:
-    if not entry.is_open or account is None:
+    if entry.is_closed or account is None:
         return entry
     known = replace(entry, status=account.status, note=account.note[:LONGEST_NOTE])
-    return known if known.is_open else replace(known, closed=done.reviewed.head, closed_round=done.number)
+    return known if not known.is_closed else replace(known, closed=done.reviewed.head, closed_round=done.number)
 
 
 def _entry(finding: Finding) -> Entry:

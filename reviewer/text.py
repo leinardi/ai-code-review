@@ -33,6 +33,7 @@ import re
 ZERO_WIDTH = "\N{ZERO WIDTH SPACE}"
 _FENCE = re.compile(r"^(`{3,})([\w+-]*)$")
 _SPAN = re.compile(r"`[^`\n]+`")
+_CODE = re.compile(r"(`[^`]*`)")
 _MENTION = re.compile(r"@(?=[A-Za-z0-9])")
 _REFERENCE = re.compile(r"#(?=\d)")
 
@@ -88,6 +89,21 @@ def clean(text: str) -> str:
 def line(text: str) -> str:
     """One line of text. Inline code in it stays code."""
     return _prose(" ".join(clean_controls(text).split()).replace("<!--", "< !--"))
+
+
+def cell(content: str, *, is_table: bool = True) -> str:
+    """One line as the text of a link, in a table or not. A bar would end the cell, and a bracket the link."""
+    names = {"\\": "&#92;", "|": "&#124;", "[": "&#91;", "]": "&#93;"}
+    pieces = []
+    for piece in _CODE.split(line(content)):
+        if piece.startswith("`") and not is_table:
+            pieces.append(piece)
+        elif piece.startswith("`"):
+            # In code, only the bar matters. A backslash in front of it would take its own one away.
+            pieces.append(piece.replace("\\|", f"\\{ZERO_WIDTH}|").replace("|", "\\|"))
+        else:
+            pieces.append("".join(names.get(char, char) for char in piece))
+    return "".join(pieces)
 
 
 def clean_controls(text: str) -> str:

@@ -58,7 +58,6 @@ SKETCH = "This shows the idea and cannot be applied with one click:"
 REMOVAL = "The fix removes this code."
 # What only works at the start of a line.
 _BLOCK = re.compile(r"[-*+#]\s|[>|]|\d+[.)]\s|```")
-_SPAN = re.compile(r"(`[^`]*`)")
 ICONS = {"critical": "🛑", "high": "🔴", "medium": "🟠", "low": "🟡", "nit": "⚪"}
 HEADS = {verdict.CHANGES: "Changes needed", verdict.NITS: "Ready to merge, with remarks", verdict.CLEAN: "Ready to merge"}
 LOST = (
@@ -69,7 +68,9 @@ CUT = (
     f"The review had more than {MOST_FINDINGS} findings that block the merge, and only that many are kept. "
     "The merge stays blocked until a full review has fewer. The next review looks at everything again."
 )
-SHORT = "There are too many findings for one comment, so only those that block the merge are listed. The next review looks at everything again."
+SHORT = (
+    "There were too many findings for one comment, so some that do not block the merge are missing here. The next review looks at everything again."
+)
 
 
 def shown(answer: Answer) -> list[Finding]:
@@ -235,21 +236,8 @@ def _codes(items: Sequence[str]) -> list[str]:
     return [text.code(item) for item in items]
 
 
-def _cell(content: str) -> str:
-    """One line as the text of a link in a table. A bar would end the cell, and a bracket the link."""
-    names = {"\\": "&#92;", "|": "&#124;", "[": "&#91;", "]": "&#93;"}
-    pieces = []
-    for piece in _SPAN.split(text.line(content)):
-        if piece.startswith("`"):
-            # In code, only the bar matters. A backslash in front of it would take its own one away.
-            pieces.append(piece.replace("\\|", f"\\{text.ZERO_WIDTH}|").replace("|", "\\|"))
-        else:
-            pieces.append("".join(names.get(char, char) for char in piece))
-    return "".join(pieces)
-
-
 def _linked(entry: Entry, links: Mapping[str, str]) -> str:
-    title = _cell(entry.title)
+    title = text.cell(entry.title)
     return f"[{title}]({links[entry.id]})" if entry.id in links else title
 
 
@@ -303,7 +291,7 @@ def _closed(now: Ledger, links: Mapping[str, str]) -> list[str]:
         return []
     lines = []
     for entry in now.entries:
-        if entry.is_open:
+        if not entry.is_closed:
             continue
         where = f" in {entry.closed[:7]}" if entry.closed else ""
         lines.append(f"- {_linked(entry, links)}, {entry.status}{where}{f'. {text.line(entry.note)}' if entry.note else ''}")
