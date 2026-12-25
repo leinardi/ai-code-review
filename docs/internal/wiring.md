@@ -146,10 +146,10 @@ from the pull request. A caller has no other place for a setting, so nothing has
   found, and which threads `resolve.yaml` gets. In later rounds, low findings and nits are only in
   the summary.
 - **Older reviews** are hidden as outdated after a round or a repeated approval, so that the newest
-  one stands out. An older one stays while one of its findings is open and nobody has resolved the
-  thread, because GitHub folds the threads away with their review. A review of v0.7.0 has its
-  findings in its text, so it also stays for one that asks for a change and has no thread. If hiding
-  fails, there is only a warning in the log.
+  one stands out. An older one stays while one of its threads is not resolved, because GitHub folds
+  the threads away with their review. The thread of a finding that the ledger has as closed does not
+  count, since `resolve.yaml` resolves it only afterwards. If hiding fails, there is only a warning
+  in the log.
 
 A push with an identical diff can still break the pull request, because something it uses changed.
 Skipping therefore says "no new review", never "approved". The ledger has both: `reviewed` is the

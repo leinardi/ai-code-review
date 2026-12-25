@@ -224,6 +224,23 @@ def test_only_the_newest_review_and_those_with_open_conversations_stay() -> None
     assert github.hidden == [second, first]
 
 
+def test_open_conversation_keeps_its_review_when_the_ledger_is_lost() -> None:
+    github = FakeGitHub(pull())
+    review(github, A, Answer("One.", "approve", (finding(),)))
+    github.comments[0]["editor"] = github.actor(OWNER, "User")
+    review(github, B, Answer("Another.", "approve", (finding("new"),)))
+    assert len(github.reviews) == 2
+    assert github.hidden == []
+
+
+def test_finding_without_a_conversation_keeps_no_review() -> None:
+    github = FakeGitHub(pull())
+    review(github, A, Answer("Two.", "approve", (finding("bug"), finding("elsewhere", is_inline=False))))
+    review(github, B, Answer("Another.", "approve", (finding("new"),), (Account("r1.1", "fixed", ""),)), later(A))
+    assert [entry.id for entry in known(github).open] == ["r1.2", "r2.1"]
+    assert github.hidden == [github.reviews[0]["id"]]
+
+
 def test_failure_to_hide_does_not_fail_the_round(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     github = FakeGitHub(pull())
     review(github, A, Answer("One.", "approve", (finding(),)))

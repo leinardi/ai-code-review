@@ -545,20 +545,20 @@ def _outdated(context: Context, result: Result, now: Ledger, found: list[Note]) 
 
 def _hide(context: Context, now: Ledger) -> None:
     """Folds older results away, so that the newest review stands out. An older one stays while one of its
-    findings is open and nobody has resolved the conversation, because GitHub folds that away with it.
-    The ledger decides what is open: the conversations of fixed findings are resolved only after this.
+    conversations is not resolved, because GitHub folds that away with it. Those of findings that the
+    ledger has as closed do not count: they are resolved only after this.
     """
+    closed = {entry.id for entry in now.entries if not entry.is_open}
     try:
-        found, resolved = _notes(context), {thread.finding: thread.is_resolved for thread in _threads(context)}
+        found = _notes(context)
+        waiting = [thread.finding for thread in _threads(context) if not thread.is_resolved and thread.finding not in closed]
     except GitHubError as error:
         print(f"::warning::Older reviews are not hidden: {error}")
         return
-    # A blocking finding counts without a conversation too: the reviews of v0.7.0 have it in their text.
-    waiting = {entry.round for entry in now.open if not resolved.get(entry.id, not entry.is_blocking)}
     # Only reviews name their summary, and those of v0.7.0 and the comments do not.
     newest = max((note.id for note in found if note.kind == notes.RESULT and "summary" in note.data), default=0)
     for note in found:
-        is_waiting = note.data.get("outcome") == start_job.REVIEWED and note.data.get("round") in waiting
+        is_waiting = any(finding.startswith(f"r{note.data.get('round')}.") for finding in waiting)
         if note.kind == notes.RESULT and not note.is_hidden and not is_waiting and note.id != newest:
             _fold(context, note.node)
 
