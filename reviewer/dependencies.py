@@ -75,6 +75,15 @@ LONGEST_TOTAL = 150_000
 SECONDS = 120
 CUT = "(cut here, the rest is missing)"
 UNREAD = "(there are too many releases to read them all, so older ones are missing)"
+# What cargo-dist adds to the notes: long tables that would take the place of older notes.
+DOWNLOADS = re.compile(r"^## Install [^\n]+\s+### Install prebuilt binaries.*", re.MULTILINE | re.DOTALL)
+# These only package another project, and have no release notes or nothing but a link: that project, and its
+# changelog where it has no releases either.
+PACKAGED: dict[str, tuple[str, tuple[str, str, str] | None]] = {
+    "astral-sh/ruff-pre-commit": ("astral-sh/ruff", None),
+    "pre-commit/mirrors-mypy": ("python/mypy", ("python/mypy", "master", "CHANGELOG.md")),
+    "shellcheck-py/shellcheck-py": ("koalaman/shellcheck", None),
+}
 # Whatever goes wrong with an answer of GitHub.
 ERRORS = (GitHubError, LookupError, TypeError, ValueError, AttributeError, http.client.HTTPException)
 
@@ -270,10 +279,27 @@ def _is_between(version: str, old: str, new: str) -> bool:
 
 def notes(api: Reader, update: Update) -> str:
     """The notes of every release after the old version, up to the new one. Empty when there are none."""
+    original = _original(update)
+    if original and (text := _notes(api, original)):
+        return f"These are the notes of {original.repo}, which {update.repo} packages.\n\n{text}"
+    return _notes(api, update)
+
+
+def _original(update: Update) -> Update | None:
+    """The update of the project that this one packages. A fourth number counts the packages of one version."""
+    if update.repo.lower() not in PACKAGED:
+        return None
+    repo, changelog = PACKAGED[update.repo.lower()]
+    old, new = (".".join(str(part) for part in _number(version)[:FULL]) for version in (update.old, update.new))
+    return Update(repo, old, new, repo, changelog)
+
+
+def _notes(api: Reader, update: Update) -> str:
     if not update.repo or not _number(update.old) or not _number(update.new):
         return ""
     found, is_complete = _releases(api, update)
-    texts = [f"## {item['tag_name']}\n\n{item['body'].strip()}" for item in found if (item["body"] or "").strip()]
+    bodies = [(item["tag_name"], DOWNLOADS.sub("", item["body"] or "").strip()) for item in found]
+    texts = [f"## {name}\n\n{body}" for name, body in bodies if body]
     if not texts:
         return _from_changelog(api, update) or ("" if is_complete else UNREAD)
     return "\n\n".join(texts if is_complete else [*texts, UNREAD])
@@ -328,17 +354,31 @@ def _from_changelog(api: Reader, update: Update) -> str:
     if not isinstance(answer, dict) or answer.get("encoding") != "base64":
         return ""
     lines = base64.b64decode(answer["content"]).decode("utf-8", errors="replace").splitlines()
-    start = _heading(lines, update.new)
+    start = _first(lines, update.new, update.old)
     if start is None:
         return ""
-    end = _heading(lines[start + 1 :], update.old)
+    end = _first(lines[start + 1 :], update.old, update.new)
     return "\n".join(lines[start:] if end is None else lines[start : start + 1 + end])
 
 
+def _first(lines: list[str], version: str, other: str) -> int | None:
+    """Where the notes of a version begin. Some have 2.4.1 below 2.4, as a part of it, and then they begin
+    there, unless the other version is of the same series.
+    """
+    series = _number(version)[:2]
+    names = [version] if series == _number(other)[:2] else [version, ".".join(str(part) for part in (*series, 0))]
+    return min((found for name in names if (found := _heading(lines, name)) is not None), default=None)
+
+
 def _heading(lines: list[str], version: str) -> int | None:
+    """The first line with this version. Some write 2.5.0 as 2.5."""
     number = ".".join(str(part) for part in _number(version))
-    wanted = re.compile(rf"^(?:#|\[|v?\d).*?(?<![\d.]){re.escape(number)}(?![\d.])|^v?{re.escape(number)}(?![\d.])")
-    return next((index for index, line in enumerate(lines) if wanted.match(line)), None)
+    for name in dict.fromkeys((number, number.removesuffix(".0"))):
+        wanted = re.compile(rf"^(?:#|\[|v?\d).*?(?<![\d.]){re.escape(name)}(?![\d.])|^v?{re.escape(name)}(?![\d.])")
+        found = next((index for index, line in enumerate(lines) if wanted.match(line)), None)
+        if found is not None:
+            return found
+    return None
 
 
 @dataclass(frozen=True)

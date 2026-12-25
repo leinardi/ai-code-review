@@ -245,6 +245,39 @@ def test_changelog_when_there_are_no_releases() -> None:
     assert dependencies.notes(fake, Update("b", "1.0.0", "1.1.0", "a/b", ("a/b", "main", "../../user"))) == ""
 
 
+def test_package_of_another_project_has_the_notes_of_that_project() -> None:
+    fake = FakeGitHub()
+    fake.others["/repos/koalaman/shellcheck/releases"] = [release("v0.12.0"), release("v0.11.0"), release("v0.10.0")]
+    fake.others["/repos/shellcheck-py/shellcheck-py/releases"] = []
+    text = dependencies.notes(fake, Update("shellcheck-py", "v0.11.0.1", "v0.12.0.1", "shellcheck-py/shellcheck-py"))
+    assert text == "These are the notes of koalaman/shellcheck, which shellcheck-py/shellcheck-py packages.\n\n## v0.12.0\n\nNotes. v0.12.0"
+    # Only packaged again: there is nothing new in the project itself.
+    assert dependencies.notes(fake, Update("shellcheck-py", "v0.12.0.1", "v0.12.0.2", "shellcheck-py/shellcheck-py")) == ""
+
+
+def test_package_of_a_project_that_has_only_a_changelog() -> None:
+    log = "# Notes\n\n## Next Release\n\n## Mypy 2.5\n\nNew.\n\n### Python 3.15 Support\n\n## Mypy 2.4\n\nOlder.\n\n### Mypy 2.4.1\n\nFixed.\n"
+    fake = FakeGitHub()
+    fake.others["/repos/python/mypy/releases"] = []
+    fake.others["/repos/python/mypy/contents/CHANGELOG.md"] = {"encoding": "base64", "content": base64.b64encode(log.encode()).decode()}
+    text = dependencies.notes(fake, Update("mirrors-mypy", "v2.4.1", "v2.5.0", "pre-commit/mirrors-mypy"))
+    assert text.partition("\n\n")[2] == "## Mypy 2.5\n\nNew.\n\n### Python 3.15 Support\n"
+    # 2.4.1 is a part of 2.4, which is new as well then, or old.
+    log += "\n## Mypy 2.3\n\nOld.\n"
+    fake.others["/repos/python/mypy/contents/CHANGELOG.md"]["content"] = base64.b64encode(log.encode()).decode()
+    text = dependencies.notes(fake, Update("mirrors-mypy", "v2.3.0", "v2.4.1", "pre-commit/mirrors-mypy"))
+    assert text.partition("\n\n")[2] == "## Mypy 2.4\n\nOlder.\n\n### Mypy 2.4.1\n\nFixed.\n"
+    text = dependencies.notes(fake, Update("mirrors-mypy", "v2.4.0", "v2.4.1", "pre-commit/mirrors-mypy"))
+    assert text.partition("\n\n")[2] == "### Mypy 2.4.1\n\nFixed.\n\n## Mypy 2.3\n\nOld."
+
+
+def test_download_tables_are_left_out() -> None:
+    fake = FakeGitHub()
+    body = "Fixed.\r\n\r\n## Install ruff 1.1.0\r\n\r\n### Install prebuilt binaries via shell script\r\n\r\n## Download ruff 1.1.0\r\n\r\n| File |"
+    fake.others["/repos/a/b/releases"] = [{**release("1.1.0"), "body": body}, release("1.0.0")]
+    assert dependencies.notes(fake, Update("b", "1.0.0", "1.1.0", "a/b")) == "## 1.1.0\n\nFixed."
+
+
 def test_nothing_that_goes_wrong_stops_the_review(tmp_path: Path) -> None:
     # GitHub knows none of these repositories.
     report = dependencies.look_up(FakeGitHub(), [GROUP], [Change("ci.yaml", "modified", lines=[f"R1 + uses: a/b@{NEW} # v1.0.0"])])

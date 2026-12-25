@@ -274,7 +274,8 @@ left, see [Settings](#settings).
 - **Release notes** are the GitHub releases after the old version, up to the new one. In a repository
   with several packages, the tags have to name this one. Without any, the changelog that Dependabot
   links to is cut to the same range. Only GitHub's API is asked, with the job's read-only token, which
-  sees public repositories and this one.
+  sees public repositories and this one. Some repositories only package another project, such as
+  `shellcheck-py`. Those in `PACKAGED` (`dependencies.py`) get the notes of that project.
 - **Pinned actions:** the commit is compared with the tag in the comment. A tag with three numbers
   that is another commit is shown above the findings and requests changes, whatever Claude says. A
   shorter tag can move, so that is only told to Claude. What could not be compared is listed in the
@@ -478,6 +479,7 @@ Run on 2026-12-23 with Sonnet, on branches with a ruleset as
 | A push while the review is being published | a comment for the old commit, which gets no check; the new one is reviewed and approved |
 | A workflow that reports a check of the same name, while the review fails | does not count: the App's own check is red, blocked |
 | A Dependabot pull request | a comment, the check green, still blocked until the code owner approves |
+| A bug on a Dependabot pull request, then its fix | changes requested and the check red, then the request dismissed, no approval and the check green |
 | The standard ruleset: one approval, code owners, the approval of the last push, and nobody may bypass it | the merge is refused before the review, and works after the App's approval |
 
 Not tried there: a fork, and a push in the moment between an approval and the look after it. The unit
