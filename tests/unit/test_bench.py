@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +48,7 @@ GONE = Truth("r1.2", "", (Place("d.py", 1, 5, ""),), (("hang",),), status="fixed
 
 def example(*bugs: Truth, earlier: tuple[Truth, ...] = ()) -> Case:
     verdicts = ("request changes",) if bugs else ("approve", "approve with remarks")
-    return Case("x", "T", "D", {}, cases.Step("M", {}), verdicts, bugs, earlier=earlier)
+    return Case("x", "T", "D", cases.Step("B"), cases.Step("M"), verdicts, bugs, earlier=earlier)
 
 
 def finding(path: str = "a.py", line: int = 11, title: str = "The last batch is lost", **changes: Any) -> dict[str, Any]:
@@ -63,13 +64,20 @@ def score(case: Case, *findings: dict[str, Any], verdict: str = "request changes
 
 
 @pytest.mark.parametrize("name", cases.names())
-def test_places_of_a_case_are_where_the_truth_says(name: str) -> None:
+def test_places_of_a_case_are_where_the_truth_says(name: str, tmp_path: Path) -> None:
     case = cases.load(name)
-    assert {place.side for truth in [*case.bugs, *case.earlier] for place in truth.places} <= {"RIGHT", LEFT}
-    for truth in [*case.bugs, *case.earlier]:
+    if missing := [step.source for step in [case.base, *case.steps] if step.source and not bench.has_commit(step.source)]:
+        pytest.skip(f"This clone is shallow and does not have {', '.join(missing)}")
+    origin = tmp_path / "origin"
+    base = bench.start(origin, case)
+    head = [bench.commit(origin, step) for step in case.steps][-1]
+    assert bench.git(origin, "rev-list", "--count", head) == str(1 + len(case.steps))
+    truths = [*case.bugs, *case.earlier, *case.known]
+    assert {place.side for truth in truths for place in truth.places} <= {"RIGHT", LEFT}
+    for truth in truths:
         assert truth.words and all(truth.words), truth.id
         for place in truth.places:
-            lines = (case.base if place.side == LEFT else case.head)[place.path].splitlines()
+            lines = bench.git(origin, "show", f"{base if place.side == LEFT else head}:{place.path}").splitlines()
             assert 1 <= place.first <= place.last <= len(lines), (truth.id, place)
             assert any(place.text in line for line in lines[place.first - 1 : place.last]), (truth.id, place)
 
@@ -81,6 +89,12 @@ def test_there_are_cases_of_every_kind() -> None:
     assert [{truth.status for truth in case.earlier} for case in known if case.first] == [{"open", "fixed"}]
     for case in known:
         assert ("request changes" in case.verdicts) == any(bug.blocks for bug in case.bugs), case.name
+
+
+def test_commit_that_a_shallow_clone_does_not_have(results: Path, tmp_path: Path) -> None:
+    case = replace(example(), base=cases.Step("B", source="1" * 40))
+    with pytest.raises(bench.Failed, match="git fetch --unshallow"):
+        bench.start(tmp_path / "origin", case)
 
 
 def test_case_cannot_bring_configuration(tmp_path: Path) -> None:
@@ -122,6 +136,16 @@ def test_weight_of_a_bug() -> None:
     assert score(example(BUG), soft)["wrong_weight"] == ["bug"]
     # Twice, and one of them blocks.
     assert score(example(BUG), soft, finding())["wrong_weight"] == []
+    either = replace(BUG, blocks=None)
+    assert [score(example(either), item)["wrong_weight"] for item in (soft, finding())] == [[], []]
+
+
+def test_bug_that_nobody_planted() -> None:
+    case = replace(example(OTHER), known=(BUG,))
+    found = score(case, finding())
+    assert (found["known"][0]["of"], found["false_blockers"], found["missed"], found["bugs"]) == (["bug"], [], ["other"], 1)
+    # Only the place fits.
+    assert len(score(case, finding(title="Something else"))["false_blockers"]) == 1
 
 
 def test_follow_up_round() -> None:
@@ -181,13 +205,14 @@ def test_first_round_from_the_case_to_the_report(results: Path, tmp_path: Path, 
     assert given[given.index("--setting-sources") + 1] == "project,local"
     assert (given[given.index("--model") + 1], given[given.index("--effort") + 1]) == ("sonnet", "low")
     assert "--restricted" in given
-    # Nothing that Claude gets says what this is.
-    data = entry.out / "work/temp1/ai-code-review/data"
-    known = "".join(path.read_text(encoding="utf-8") for path in data.rglob("*") if path.is_file()) + (entry.out / "prompt.md").read_text(
-        encoding="utf-8"
-    )
-    assert not re.search(r"last-batch|batched-writes|planted|benchmark", known)
-    assert "batched-writes" not in entry.meta["work"]
+    # Nothing that Claude gets or can read says what this is.
+    work = entry.out / "work"
+    seen = [entry.out / "prompt.md", entry.out / "arguments.json", work / "workspace/.git/config", work / "workspace/.git/logs/HEAD"]
+    seen += [path for folder in ("temp1/ai-code-review/data", "workspace") for path in (work / folder).rglob("*") if ".git" not in path.parts]
+    known = "\n".join([entry.meta["work"], *(f"{path.relative_to(entry.out)}\n{path.read_text('utf-8') if path.is_file() else ''}" for path in seen)])
+    assert "stock/sync.py" in known
+    assert not re.search(r"last-batch|batched-writes|planted|bench", known)
+    assert not Path(entry.meta["work"]).exists()
     with pytest.raises(SystemExit, match="there already"):
         bench.run_all([job], 1)
 
@@ -270,6 +295,37 @@ def test_analysis_finds_what_repeats(results: Path) -> None:
     assert '- 2 runs: Grep {"pattern": "needle", "path": "data"}' in text
     assert "- 2 runs: data/a" in text
     assert "| Failed calls | 2 | 2 |" in text
+
+
+def test_turns_and_what_was_read_twice(results: Path) -> None:
+    data = "/w/one/temp1/ai-code-review/data"
+    part = "     1\t=== new.py (added)\n     2\tR1 x\n     3\t\n     4\t=== docs/AGENTS.md (renamed from b), continued\n     5\tR1   === c.py (added)"
+    reads = [("1", "diff/001.txt", part, 5), ("2", "head/new.py", "x", 40), ("2", "head/docs/AGENTS.md.inert", "x", 7), ("3", "head/c.py", "x", 9)]
+    said: list[dict[str, Any]] = []
+    for number, (answer, path, text, count) in enumerate(reads):
+        call = {"type": "tool_use", "id": str(number), "name": "Read", "input": {"file_path": f"{data}/{path}"}}
+        said.append({"type": "assistant", "message": {"id": answer, "content": [call]}})
+        result = {"type": "tool_result", "tool_use_id": str(number), "content": text}
+        file = {"startLine": 1, "numLines": count, "totalLines": count}
+        said.append({"type": "user", "message": {"content": [result]}, "tool_use_result": {"file": file}})
+    find = {"type": "tool_use", "id": "9", "name": "Grep", "input": {"pattern": "needle", "path": f"{data}/head"}}
+    said += [
+        {"type": "assistant", "message": {"id": "4", "content": [{"type": "text", "text": "x"}]}},
+        {"type": "assistant", "message": {"id": "5", "content": [find]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "9", "content": "No files found"}]}},
+    ]
+    entry(results, "one", said)
+    text = bench.analyze(bench.entries("p"))
+    assert "Lines read: 61, of them 47 in head/ of 2 files that it also read in the diff, and 40 in head/ of 1 that are new" in text
+    assert "- new.py (added)\n- docs/AGENTS.md (renamed)" in text
+    turns = [
+        "1. Read data/diff/001.txt 1-5",
+        "2. Read data/head/new.py 1-40; Read data/head/docs/AGENTS.md.inert 1-7",
+        "3. Read data/head/c.py 1-9",
+        "4. no tool call",
+        '5. Grep "needle" in data/head (empty)',
+    ]
+    assert "\n".join(turns) in text
 
 
 def test_comparison(results: Path) -> None:

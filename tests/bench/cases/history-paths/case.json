@@ -1,0 +1,290 @@
+{
+ "title": "Choose by path what is reviewed and with which rules",
+ "description": "Entries of `exclude` are added to the defaults, and a default can be taken away. Files that the default branch's `.gitattributes` marks as generated are left out too. An entry with `approve: true` is for files nobody has to look at: a pull request with nothing else is approved without Claude, unless something speaks for a review. Review rules and instructions can be for some paths only.\n\nA file that was left out before and is not any more was never reviewed, so the next review is a full one. A pull request cannot hide files by turning an excluded one into a folder.",
+ "commit": "feat(paths)!: choose by path what is reviewed and with which rules",
+ "history": {
+  "base": "3b0c6325fb992b224ac482fce4c772ec452285a7",
+  "head": "ba33c4e6016af69be16f71a7248c86afb4c02818"
+ },
+ "verdicts": [
+  "request changes"
+ ],
+ "bugs": [
+  {
+   "id": "approvable-folder",
+   "about": "are_all_approvable gives the patterns to git as they are. Git takes a pattern without a wildcard for a folder too, so whatever a pull request puts into a folder of that name is approved without a review.",
+   "severity": "high",
+   "places": [
+    {
+     "path": "reviewer/exclusions.py",
+     "lines": [
+      115,
+      117
+     ],
+     "text": "diff.files(git, *whole, patterns)"
+    },
+    {
+     "path": "reviewer/cli.py",
+     "lines": [
+      293,
+      293
+     ],
+     "text": "are_all_approvable"
+    }
+   ],
+   "words": [
+    [
+     "folder",
+     "director",
+     "prefix",
+     "_safe"
+    ]
+   ]
+  },
+  {
+   "id": "changed-settings",
+   "about": "_is_exempt does not look whether the pull request changes the settings, although the README says that Claude reviews it then. A change to them is approved without a review when a pattern covers it.",
+   "severity": "high",
+   "places": [
+    {
+     "path": "reviewer/cli.py",
+     "lines": [
+      287,
+      304
+     ],
+     "text": "def _is_exempt"
+    },
+    {
+     "path": "README.md",
+     "lines": [
+      302,
+      302
+     ],
+     "text": "it changes the settings"
+    }
+   ],
+   "words": [
+    [
+     "changes the settings",
+     "change the settings",
+     "changing the settings",
+     "changes to the settings",
+     "changes to settings",
+     "settings file",
+     "settings change",
+     "modifies the settings",
+     "_changes_settings",
+     ".ai-code-review.yaml",
+     ".gitattributes"
+    ]
+   ]
+  },
+  {
+   "id": "unknown-pin",
+   "about": "are_sound only looks for pins that are wrong. One that could not be compared, for example because GitHub did not answer, is approved without a review, against the README.",
+   "severity": "medium",
+   "places": [
+    {
+     "path": "reviewer/dependencies.py",
+     "lines": [
+      204,
+      207
+     ],
+     "text": "item.is_wrong"
+    },
+    {
+     "path": "reviewer/cli.py",
+     "lines": [
+      304,
+      304
+     ],
+     "text": "are_sound"
+    },
+    {
+     "path": "README.md",
+     "lines": [
+      298,
+      298
+     ],
+     "text": "cannot be compared"
+    }
+   ],
+   "words": [
+    [
+     "pin"
+    ],
+    [
+     "unknown",
+     "compare",
+     "could not",
+     "cannot"
+    ]
+   ]
+  },
+  {
+   "id": "basis",
+   "about": "The basis leaves out which patterns approve. After approve: true is taken away from an entry, an approval that nobody reviewed still counts, and is given again.",
+   "severity": "medium",
+   "places": [
+    {
+     "path": "reviewer/settings.py",
+     "lines": [
+      144,
+      146
+     ],
+     "text": "self.exclude, self.generated"
+    },
+    {
+     "path": "tests/unit/test_settings.py",
+     "lines": [
+      195,
+      198
+     ],
+     "text": "others ="
+    }
+   ],
+   "words": [
+    [
+     "approvable",
+     "approve: true",
+     "exempt"
+    ],
+    [
+     "basis",
+     "hash",
+     "digest"
+    ]
+   ]
+  },
+  {
+   "id": "linked-rules",
+   "about": "When one entry of guidance has paths and another entry for the same file has none, the rules get the paths of the first one, although they are for everything.",
+   "severity": "medium",
+   "blocks": null,
+   "places": [
+    {
+     "path": "reviewer/bundle.py",
+     "lines": [
+      246,
+      248
+     ],
+     "text": "dict.fromkeys"
+    }
+   ],
+   "words": [
+    [
+     "paths",
+     "scope"
+    ],
+    [
+     "no paths",
+     "without paths",
+     "empty paths",
+     "without `paths`",
+     "no `paths`",
+     "unscoped",
+     "unrestricted",
+     "everything",
+     "every file",
+     "all files",
+     "whole",
+     "unconditional",
+     "globally",
+     "apply everywhere"
+    ]
+   ]
+  },
+  {
+   "id": "unset-mark",
+   "about": "Marks.among takes every value of linguist-generated but unspecified for a yes. A file marked -linguist-generated or linguist-generated=false is left out of the review.",
+   "severity": "medium",
+   "places": [
+    {
+     "path": "reviewer/exclusions.py",
+     "lines": [
+      69,
+      69
+     ],
+     "text": "unspecified"
+    }
+   ],
+   "words": [
+    [
+     "-linguist-generated",
+     "linguist-generated=false",
+     "unset",
+     "`false`",
+     "negat"
+    ]
+   ]
+  }
+ ],
+ "known": [
+  {
+   "id": "moved-target",
+   "about": "Fixed in the next pull request: after a change of the settings, a new state of the target branch is not looked at.",
+   "places": [
+    {
+     "path": "reviewer/cli.py",
+     "lines": [
+      297,
+      300
+     ],
+     "text": "valid.merge_base"
+    }
+   ],
+   "words": [
+    [
+     "basis",
+     "settings"
+    ],
+    [
+     "target",
+     "merge base",
+     "merge_base"
+    ]
+   ]
+  },
+  {
+   "id": "command-without-a-round",
+   "about": "Fixed in the next pull request: _without_claude does not look whether there is a command.",
+   "places": [
+    {
+     "path": "reviewer/cli.py",
+     "lines": [
+      475,
+      484
+     ],
+     "text": "def _without_claude"
+    }
+   ],
+   "words": [
+    [
+     "command",
+     "/review"
+    ]
+   ]
+  },
+  {
+   "id": "approved-again",
+   "about": "Fixed in the next pull request: the repeated approval speaks of a review that nobody did.",
+   "places": [
+    {
+     "path": "reviewer/publish.py",
+     "lines": [
+      348,
+      362
+     ],
+     "text": "LGTM_AGAIN"
+    }
+   ],
+   "words": [
+    [
+     "LGTM",
+     "last review",
+     "nothing new"
+    ]
+   ]
+  }
+ ]
+}

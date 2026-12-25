@@ -1,9 +1,9 @@
 # The benchmark
 
-`bench.py` runs the reviewer on fixed cases on your own computer, scores what it finds, and keeps the
-transcripts. Use it before a change of the prompt, the model or the `claude-code-action` pin, and to
-see what the turns of a review are spent on. It uses the Claude plan you are logged in with, so it is
-no part of `make test` or CI. It needs git, jq, npm and a login of Claude Code.
+`bench.py` runs the reviewer on fixed cases on your own computer, scores what it finds, and keeps
+the transcripts. Use it before a change of the prompt, the model or the `claude-code-action` pin,
+and to see what the turns of a review are spent on. It uses the Claude plan you are logged in with,
+so it is no part of `make test` or CI. It needs git, jq, npm and a login of Claude Code.
 
 ```bash
 tests/bench/bench.py list                              # the cases
@@ -18,20 +18,20 @@ tests/bench/bench.py score after                       # after a change of a tru
 
 - Without `--model` and `--effort`, a run takes what a repository without settings gets. Both can be
   repeated. `PREFIX/MODEL` selects the runs of one model: `compare all/opus all/sonnet`.
-- `--repo` is the checkout whose prompt, scripts and flags are measured. The cases and the scoring are
-  always those next to `bench.py`.
+- `--repo` is the checkout whose prompt, scripts and flags are measured. The cases and the scoring
+  are always those next to `bench.py`.
 - A run that fails, or that reaches the usage limit, has no score. It is in the column "Done" and in
   the list below the table, and never counts as a bug that was missed. After the limit, no other run
   starts.
 
 ## Results
 
-Everything is in `AI_REVIEW_BENCH_DIR`, by default `~/.local/share/ai-code-review-bench`, and nothing
-is removed from there. Each run has a folder in `runs/` with `transcript.jsonl`, `prompt.md`,
-`arguments.json`, `answer.json`, `summary.md` (what GitHub would show), `result.json`, `score.json`,
-`meta.json` (versions, model, status) and `work/` (the data folder and the logs of the steps). While
-Claude runs, it sees the path of `AI_REVIEW_BENCH_DIR`. Set it to a neutral name if "bench" in the path
-could matter to you.
+Everything is in `AI_REVIEW_BENCH_DIR`, by default `~/.local/share/ai-code-review-bench`, and
+nothing is removed from there. Each run has a folder in `runs/` with `transcript.jsonl`,
+`prompt.md`, `arguments.json`, `answer.json`, `summary.md` (what GitHub would show), `result.json`,
+`score.json`, `meta.json` (versions, model, status) and `work/` (the data folder and the logs of the
+steps). While Claude runs, `work/` is a folder such as `/tmp/runner-x3k9d2ab`, because Claude sees
+its path. Neither the paths nor the prompt name the benchmark or the case.
 
 ## What is the same as in a workflow, and what is not
 
@@ -47,11 +47,12 @@ These things differ:
 - `--setting-sources user` becomes `--setting-sources project,local`. On a runner, the user's
   configuration is empty, but here it is yours. A case has no file that Claude Code could take for
   configuration. The check of the session then proves that no plugin, skill or server was loaded.
-- `DISABLE_GROWTHBOOK=1`. Claude Code keeps switches that Anthropic sets from outside in your
-  configuration, and a new runner has none. With them, sessions here started with one more built-in
-  agent, `web-fetch`, and failed the check.
+- `DISABLE_GROWTHBOOK=1`. Anthropic can switch parts of Claude Code on and off from outside, and
+  Claude Code keeps these switches in your configuration. Without them, two measurements have the
+  same conditions, also when a switch changes in between. A new runner starts without them too.
 - Claude Code starts as `claude -p`, and not through the Agent SDK as in `claude-code-action`.
-- The default branch never moves, and there are no related repositories.
+- The default branch never moves, and there are no related repositories. Claude Code tells the model
+  the last commits of the workspace. Here that is one, "Initial version".
 
 ## Cases
 
@@ -60,20 +61,39 @@ branch, `change.txtar` the changed files in full, and `case.json` the text of th
 planted bugs and the right verdicts. `follow-up` is in its second round: `first.txtar` was the first
 push, and `first.answer` is what the reviewer is made to say about it.
 
+The two `history-` cases are large pull requests of this repository, with several planted bugs each.
+`history` in `case.json` names the commits that are the target branch and the pull request, and
+`bugs.patch` is applied on top. The files come from the clone that `bench.py` is in, so it cannot be
+a shallow one. In such a clone, `make test` skips the check of their places. These cases take
+several times as long as the others and use as much more of the plan: leave them out with `--case`.
+
 A bug has the `places` where a finding about it can be, and `words`: a finding has to have one word
 of every group. `text` is part of a line in that place, so that `make test` fails when the lines
 move. Nothing in the files or in the text of the pull request may hint at the bug, and it has to be
-one that nobody can call a matter of taste.
+one that nobody can call a matter of taste. `blocks` is `null` when it is right to ask for a change
+and right not to. `known` has the bugs of a pull request that nobody planted, and that were found
+later.
 
 ## Scores
 
 - **Bugs found**: the place (three lines more or less) and the words fit.
 - **Unsure**: only one of the two fits. Read the finding and decide. If it means the bug, widen the
   truth and run `score`.
-- **False blockers**: findings that ask for a change and fit no bug. On a clean case, each is a wrong
-  one. On another, look first: it can be a real bug that nobody planted.
+- **False blockers**: findings that ask for a change and fit no bug. On a clean case, each is a
+  wrong one. On another, look first: it can be a real bug that nobody planted.
+- **Known**: a real bug that nobody planted. It is in the list below the table, and counts for
+  nothing.
 - **Extra**: other findings, for a person to judge.
 - **Earlier right**: findings of the first round that got the right status.
 
-A turn is one request to the model. Tokens in include those read from the cache. Eight cases and three
+A turn is one request to the model. Tokens in include those read from the cache. Ten cases and three
 runs show a large difference and no small one: one bug more or less between two runs means nothing.
+
+## Detours
+
+`analyze` lists the turns of each run in order, with the tool and what it was for, so that a person
+can see where Claude went the long way. Below are the calls that failed, were refused, found nothing
+or gave less than was asked for, what was read more than once, and at the end what several runs have
+in common. A file in `head/` that the run has also read in the diff counts there. That can be right
+for a changed file, of which the diff has only parts. An added one is whole in the diff, so nothing
+new is in `head/`.

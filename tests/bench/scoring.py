@@ -42,7 +42,7 @@ def score(case: Case, findings: Sequence[dict[str, Any]], accounts: dict[str, st
     unsure: a person has to look, and until then it counts neither as found nor as a false alarm.
     """
     found: dict[str, bool] = {}
-    result: dict[str, Any] = {name: [] for name in ("repeated", "false_blockers", "extra", "unsure")}
+    result: dict[str, Any] = {name: [] for name in ("repeated", "known", "false_blockers", "extra", "unsure")}
     for finding in findings:
         fits = [truth for truth in case.bugs if _is_near(finding, truth) and _has_words(finding, truth)]
         # One finding can describe two bugs in the same line.
@@ -51,6 +51,9 @@ def score(case: Case, findings: Sequence[dict[str, Any]], accounts: dict[str, st
         if fits:
             continue
         shown = _shown(finding)
+        if not_planted := [truth.id for truth in case.known if _is_near(finding, truth) and _has_words(finding, truth)]:
+            result["known"].append({**shown, "of": not_planted})
+            continue
         half = [truth.id for truth in case.bugs if _is_near(finding, truth) or _has_words(finding, truth)]
         again = [truth.id for truth in case.earlier if truth.status == "open" and _is_near(finding, truth) and _has_words(finding, truth)]
         if again:
@@ -66,7 +69,7 @@ def score(case: Case, findings: Sequence[dict[str, Any]], accounts: dict[str, st
         "found": sorted(found),
         "missed": [truth.id for truth in case.bugs if truth.id not in found and truth.id not in maybe],
         "undecided": [truth.id for truth in case.bugs if truth.id not in found and truth.id in maybe],
-        "wrong_weight": [truth.id for truth in case.bugs if truth.id in found and found[truth.id] != truth.blocks],
+        "wrong_weight": [truth.id for truth in case.bugs if truth.id in found and truth.blocks not in (None, found[truth.id])],
         **result,
         "earlier": earlier,
         "wrong_status": sorted(name for name, item in earlier.items() if item["expected"] != item["got"]),

@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from reviewer import fetcher, session
@@ -50,7 +50,7 @@ class Call:
     """One tool call and what came of it. is_refused: it was not allowed, and so never ran. is_failed: it
     ran into an error. is_empty: a search without a result. is_cut: the tool gave less than was asked for.
 
-    first and last are the lines that a read covers.
+    first and last are the lines that a read covers, and turn is the number of the request that led to it.
     """
 
     name: str
@@ -62,6 +62,7 @@ class Call:
     is_cut: bool = False
     first: int = 0
     last: int = 0
+    turn: int = 0
 
     @property
     def path(self) -> str:
@@ -103,7 +104,7 @@ def numbers(messages: Any) -> Numbers:
     end = _end(messages)
     usage = _dict(end.get("usage"))
     return Numbers(
-        turns=len({str(_dict(message.get("message")).get("id")) for message in _dicts(messages) if message.get("type") == "assistant"}),
+        turns=len(_turns(messages)),
         tools=Counter(call.name if call.name in KNOWN else OTHER for call in done if call.name != ANSWER),
         failed=sum(call.is_failed for call in done),
         refused=sum(call.is_refused for call in done),
@@ -124,8 +125,20 @@ def calls(messages: Any) -> list[Call]:
             results[str(block.get("tool_use_id"))] = (block, _dict(message.get("tool_use_result")))
     denied = {str(item.get("tool_use_id")) for item in _dicts(_end(messages).get("permission_denials"))}
     denied |= {str(message.get("tool_use_id")) for message in _dicts(messages) if message.get("subtype") == "permission_denied"}
-    asked = {str(block.get("id")): block for message in _dicts(messages) for block in _blocks(message, "tool_use")}
-    return [_call(block, *results.get(name, ({}, {})), is_refused=name in denied) for name, block in asked.items()]
+    turns = _turns(messages)
+    asked = {str(block.get("id")): (block, turns.get(_answer(message), 0)) for message in _dicts(messages) for block in _blocks(message, "tool_use")}
+    return [replace(_call(block, *results.get(name, ({}, {})), is_refused=name in denied), turn=turn) for name, (block, turn) in asked.items()]
+
+
+def _answer(message: dict[str, Any]) -> str:
+    """The ID of the model's answer. One answer can come in several messages."""
+    return str(_dict(message.get("message")).get("id"))
+
+
+def _turns(messages: Any) -> dict[str, int]:
+    """The number of each answer."""
+    found = dict.fromkeys(_answer(message) for message in _dicts(messages) if message.get("type") == "assistant")
+    return {name: number for number, name in enumerate(found, 1)}
 
 
 def repeated(done: list[Call]) -> list[Call]:

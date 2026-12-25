@@ -1,0 +1,133 @@
+diff --git a/examples/ai-review.yaml b/examples/ai-review.yaml
+index 46304fa..e154ee6 100644
+--- a/examples/ai-review.yaml
++++ b/examples/ai-review.yaml
+@@ -18,7 +18,7 @@ jobs:
+   review:
+     if: >-
+       (github.event_name == 'pull_request_target'
+-      && (github.event.action != 'edited' || github.event.changes.base || github.event.changes.title))
++      && (github.event.action != 'edited' || github.event.changes.base))
+       || (github.event.issue.pull_request && startsWith(github.event.comment.body, '/review'))
+     permissions:
+       contents: read
+diff --git a/reviewer/records.py b/reviewer/records.py
+index 49f9160..3c4a4dc 100644
+--- a/reviewer/records.py
++++ b/reviewer/records.py
+@@ -95,11 +95,8 @@ def _body(text: str, command: Command, state: str) -> str:
+
+
+ def newest(found: list[Note], target: str | None) -> Record | None:
+-    """The newest command that waits for a review of this commit, or of the newest one for None. One of a
+-    person counts before the App's own.
+-    """
+-    waiting = [record for record in pending(found) if record.target == target]
+-    return max(waiting, key=lambda record: (not record.is_own, record.command), default=None)
++    """The newest command that waits for a review of this commit, or of the newest one for None."""
++    return next((record for record in reversed(pending(found)) if record.target == target), None)
+
+
+ def write(api: Api, pr: int, found: list[Note], command: Command) -> Command:
+@@ -110,7 +107,7 @@ def write(api: Api, pr: int, found: list[Note], command: Command) -> Command:
+     """
+     for record in of(found):
+         if record.command == command.id:
+-            return Command(record.command, record.options, record.target, record.is_own)
++            return Command(record.command, record.options, record.target)
+     commit = f" for commit `{command.target[:7]}`" if command.target else ""
+     text = f"Review queued: {command.options}{commit}."
+     api.post(f"issues/{pr}/comments", {"body": _body(text, command, "open")})
+diff --git a/reviewer/skipping.py b/reviewer/skipping.py
+index b0a1cfe..88f0eb4 100644
+--- a/reviewer/skipping.py
++++ b/reviewer/skipping.py
+@@ -33,9 +33,8 @@ from reviewer import text
+
+
+ def _has_word(title: str, word: str) -> bool:
+-    """WIP is in "[wip] x", and not in "swipe". A sign such as [WIP] or WIP: ends itself."""
+-    before, after = r"(?<!\w)" if re.match(r"\w", word) else "", r"(?!\w)" if re.search(r"\w$", word) else ""
+-    return re.search(f"{before}{re.escape(word)}{after}", title, re.IGNORECASE) is not None
++    """WIP is in "[wip] x", and not in "swipe"."""
++    return re.search(rf"(?<!\w){word}(?!\w)", title, re.IGNORECASE) is not None
+
+
+ @dataclass(frozen=True)
+diff --git a/reviewer/start.py b/reviewer/start.py
+index 55dcdcf..5d8b6ad 100644
+--- a/reviewer/start.py
++++ b/reviewer/start.py
+@@ -145,4 +145,4 @@ def _fork(api: Api, pull: dict[str, Any], waiting: records.Record | None, target
+         return Plan(SKIP, "every command for this commit is served")
+     if pull["head"]["sha"] != target:
+         return Plan(MOVED, "the fork has a newer commit", None, waiting.command, waiting.options)
+-    return Plan(RUN, "/review", identity.of(api, pull), waiting.command, waiting.options, is_asked=not waiting.is_own)
++    return Plan(RUN, "/review", identity.of(api, pull), waiting.command, waiting.options)
+diff --git a/tests/unit/test_skipping.py b/tests/unit/test_skipping.py
+index db9f501..d34a7bd 100644
+--- a/tests/unit/test_skipping.py
++++ b/tests/unit/test_skipping.py
+@@ -40,7 +40,7 @@ from reviewer.identity import Identity
+ from reviewer.settings import FILE
+ from reviewer.skipping import Skip
+
+-SKIP = Skip(("No-Review",), ("WIP", "[draft]"))
++SKIP = Skip(("No-Review",), ("WIP", "draft"))
+ LABEL = {"labels": [{"name": "no-review"}]}
+
+
+@@ -60,9 +60,8 @@ def runs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Runs:
+         ("swipe", False),
+         ("wip_x", False),
+         ("[Draft] x", True),
+-        ("draft", False),
++        ("drafts", False),
+         ("", False),
+-        ("[DRAFT]x", True),
+     ],
+ )
+ def test_title(title: str, is_skipped: bool) -> None:
+@@ -241,15 +240,14 @@ def test_command_of_the_app_overrides_no_label(runs: Runs) -> None:
+     assert any("Not reviewed: it has the label" in note["body"] for note in runs.github.comments)
+
+
+-@pytest.mark.parametrize("person", [50, 70])
+-def test_command_of_a_person_counts_before_it(runs: Runs, person: int) -> None:
++def test_command_of_a_person_overrides_the_label(runs: Runs) -> None:
+     queue(runs)
+-    runs.ask(person)
++    runs.ask(70)
+     runs.push(A, **LABEL)
+     found = plan(runs)
+-    assert (found.status, found.command, found.is_asked) == (start.RUN, person, True)
+-    runs.publish(CLEAN, command=person)
+-    assert is_open(runs) == {60: False, person: False}
++    assert (found.status, found.command, found.is_asked) == (start.RUN, 70, True)
++    runs.publish(CLEAN, command=70)
++    assert is_open(runs) == {60: False, 70: False}
+
+
+ def test_record_of_the_app_stays_its_own(runs: Runs) -> None:
+@@ -257,8 +255,7 @@ def test_record_of_the_app_stays_its_own(runs: Runs) -> None:
+     comment = {"id": 60, "body": f"/review\n\n{body}", "user": {"login": f"{APP}[bot]", "type": "Bot"}}
+     event = {"action": "created", "comment": comment, "issue": {"number": 7, "pull_request": {}}}
+     known = gate.Settings(REPO, APP, frozenset())
+-    # The gate can run twice for it.
+-    assert [gate.decide(runs.github, known, "issue_comment", event).is_own for _ in range(2)] == [True, True]
++    assert gate.decide(runs.github, known, "issue_comment", event).is_own
+     [record] = records.of(runs.notes)
+     assert record.is_own
+     records.close(runs.github, record, "x")
+@@ -305,10 +302,7 @@ def test_files_that_need_no_review_do_not_pause(rounds: Round) -> None:
+     known: dict[str, Any] = {"exclude": ("art/**",), "approvable": ("art/**",), "pause_after": 1}
+     rounds.change.repo.git("reset", "--quiet", "--hard", "main-line")
+     rounds.change.reviewed = rounds.change.repo.commit({"art/a": "x\n"})
+-    basis = settings.Settings(exclude=("art/**",), approvable=("art/**",)).basis
+-    rounds.reviewed(checked=rounds.first, basis=basis)
+-    # Something is new for the App's own command, whatever that is.
+-    assert rounds.run(rounds.change.base, approve=True, command=60, is_asked=False, **known)["meta"]["status"] == bundle.EXEMPT
++    assert rounds.run(rounds.change.base, approve=True, **known)["meta"]["status"] == bundle.EXEMPT
+     rounds.change.repo.commit({"art/b": "x\n"})
+     assert rounds.run(rounds.change.base, approve=True, **known)["meta"]["status"] == bundle.EXEMPT
+     assert SETTINGS.pause_after == 0

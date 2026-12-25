@@ -1,0 +1,199 @@
+{
+ "title": "Skip pull requests by label or title, and pause after some rounds",
+ "description": "A label or a word in the title keeps a pull request from automatic reviews. When it goes away, the review starts by itself. After a number of rounds, a push gets a notice instead of a review. A person's `/review` works in spite of all of this, and one that the App has queued itself does not.\n\nThe repeated approval of files that need no review does not claim a review any more, other settings do not hide a new state of the target branch, and a pattern that turns out to be a folder is named in the log.",
+ "commit": "feat(skip): skip pull requests by label or title, and pause after some rounds",
+ "history": {
+  "base": "ba33c4e6016af69be16f71a7248c86afb4c02818",
+  "head": "c6e98553bfbf9864d5e3fbea6f0cab38232d66b0"
+ },
+ "verdicts": [
+  "request changes"
+ ],
+ "bugs": [
+  {
+   "id": "own-lost-on-rerun",
+   "about": "When the gate runs again for a command that has a record, write returns it without is_own. The App's own command then counts as one of a person, and the App is not among the allowed bots, so its review does not start.",
+   "severity": "medium",
+   "places": [
+    {
+     "path": "reviewer/records.py",
+     "lines": [
+      102,
+      114
+     ],
+     "text": "Command(record.command, record.options, record.target)"
+    }
+   ],
+   "words": [
+    [
+     "is_own",
+     "own command",
+     "App's own"
+    ],
+    [
+     "again",
+     "rerun",
+     "re-run",
+     "rerun",
+     "second",
+     "twice",
+     "repeat",
+     "existing",
+     "redeliver",
+     "already"
+    ]
+   ]
+  },
+  {
+   "id": "person-behind-app",
+   "about": "newest takes the newest record, whoever it is from. When the App has queued a command after a person did, a label, a title or a pause keeps the person's /review from working.",
+   "severity": "medium",
+   "places": [
+    {
+     "path": "reviewer/records.py",
+     "lines": [
+      97,
+      99
+     ],
+     "text": "reversed(pending(found))"
+    },
+    {
+     "path": "reviewer/start.py",
+     "lines": [
+      112,
+      127
+     ],
+     "text": "waiting.is_own"
+    }
+   ],
+   "words": [
+    [
+     "person",
+     "human",
+     "user",
+     "someone"
+    ],
+    [
+     "App"
+    ],
+    [
+     "newer",
+     "newest",
+     "later",
+     "hides",
+     "hidden",
+     "shadow",
+     "mask",
+     "after"
+    ]
+   ]
+  },
+  {
+   "id": "fork-never-asked",
+   "about": "_fork does not say that a person asked. After pause-after rounds, each /review on a fork gets the notice instead of a review.",
+   "severity": "high",
+   "places": [
+    {
+     "path": "reviewer/start.py",
+     "lines": [
+      142,
+      148
+     ],
+     "text": "identity.of(api, pull), waiting.command"
+    }
+   ],
+   "words": [
+    [
+     "fork"
+    ],
+    [
+     "is_asked",
+     "pause"
+    ]
+   ]
+  },
+  {
+   "id": "unescaped-word",
+   "about": "The word goes into the regular expression as it is. [WIP] matches one letter, and a word such as [ or C++ ends the start job with an error.",
+   "severity": "medium",
+   "places": [
+    {
+     "path": "reviewer/skipping.py",
+     "lines": [
+      35,
+      37
+     ],
+     "text": "re.search"
+    }
+   ],
+   "words": [
+    [
+     "escape",
+     "regex",
+     "regular expression",
+     "character class",
+     "metacharacter"
+    ]
+   ]
+  },
+  {
+   "id": "test-without-a-round",
+   "about": "The test has no earlier round, so the pause is never reached and it passes whatever the code does.",
+   "severity": "low",
+   "blocks": null,
+   "places": [
+    {
+     "path": "tests/unit/test_skipping.py",
+     "lines": [
+      301,
+      308
+     ],
+     "text": "pause_after"
+    }
+   ],
+   "words": [
+    [
+     "round",
+     "ledger"
+    ],
+    [
+     "test"
+    ]
+   ]
+  },
+  {
+   "id": "example-condition",
+   "about": "The condition in the example lets edited through only for another base branch, although the README says it also has the title. After a word is taken out of the title, no review starts.",
+   "severity": "medium",
+   "blocks": null,
+   "places": [
+    {
+     "path": "examples/ai-review.yaml",
+     "lines": [
+      19,
+      21
+     ],
+     "text": "changes.base"
+    },
+    {
+     "path": "README.md",
+     "lines": [
+      312,
+      316
+     ],
+     "text": "github.event.changes.title"
+    }
+   ],
+   "words": [
+    [
+     "title"
+    ],
+    [
+     "example",
+     "condition",
+     "edited"
+    ]
+   ]
+  }
+ ]
+}
