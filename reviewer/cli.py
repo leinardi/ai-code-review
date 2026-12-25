@@ -156,6 +156,15 @@ def run_settings() -> int:
 def run_check_settings(name: str) -> int:
     """For CI: a file with a mistake switches the approvals off once it is on the default branch."""
     try:
+        has_yq = settings.from_yaml(b'{"a": 1}') == {"a": 1}
+    except (OSError, ValueError):
+        has_yq = False
+    if not has_yq:
+        print(
+            "::error::Nothing was checked: this needs the yq of GitHub's runners, https://github.com/mikefarah/yq. Another program has the same name."
+        )
+        return 1
+    try:
         problems = settings.parse(Path(name).read_bytes()).problems
     except OSError as error:
         problems = (type(error).__name__,)

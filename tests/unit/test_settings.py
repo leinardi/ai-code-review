@@ -280,6 +280,15 @@ def test_check_for_ci(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Non
     assert cli.main(["check-settings", str(tmp_path / "none")]) == 1
 
 
+def test_check_with_another_yq_blames_no_file(yq: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    file = tmp_path / "x.yaml"
+    file.write_text('{"approve": true}', encoding="utf-8")
+    yq.write_text("#!/bin/sh\necho 'usage: yq [options] <jq filter>' >&2\nexit 1\n", encoding="utf-8")
+    assert cli.main(["check-settings", str(file)]) == 1
+    [line] = capsys.readouterr().out.splitlines()
+    assert line.startswith("::error::Nothing was checked: this needs the yq of GitHub's runners")
+
+
 def schema() -> dict[str, Any]:
     found: dict[str, Any] = json.loads((ROOT / "schema/settings.schema.json").read_text(encoding="utf-8"))
     return found
