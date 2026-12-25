@@ -29,9 +29,12 @@ jobs:
         with:
           persist-credentials: false
 
-      # uv itself is the latest release (the action's default); every package comes from uv.lock.
+      # uv itself is the latest release (the action's default); every package comes from uv.lock. No
+      # cache: the few packages install in seconds, and only the default branch may save one.
       - name: Set up uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
 
       # Strict: a broken link, a missing anchor or a lock that does not match pyproject.toml fails it.
       - name: Build the site
