@@ -136,6 +136,8 @@ finding that was fixed then appeared in three places. The owner chose this form 
   changes when none is in force. A push that only fixes things is silent. Its text is
   one line, such as "LGTM ✅".
 - An approval of older code is dismissed when new code arrives.
+- Older reviews are hidden as outdated, except those with an open conversation, so that the newest one
+  stands out.
 - "Not reviewed" and similar notices are part of the summary, above what the last review said.
 - The answer to a `/review` is folded away once it is served.
 - Every finding is checked against the code before it is reported. One that cannot be confirmed is

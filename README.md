@@ -58,6 +58,9 @@ A push that only fixes things changes the summary and posts nothing. A new revie
 new findings on the diff, for an approval, and for a request for changes when none is in force. When
 a version was not reviewed, because the change is too large, for example, the summary says so.
 
+After each round, older reviews are hidden as outdated, so that the newest one stands out. An older
+one stays visible while one of its findings is open and its conversation is not resolved.
+
 Nothing of the change is left out silently. A very long line is reviewed in pieces. When a changed file
 has content that cannot be read here, such as an archive, the summary names it, and a result without
 findings says that it is only about the rest. What else was not there in full, such as a large lock

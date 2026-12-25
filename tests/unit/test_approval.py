@@ -360,6 +360,7 @@ def test_amended_message_keeps_the_verdict_without_a_review() -> None:
     assert check(fake, B) == checks.GREEN
     assert begin(fake).status == start.SKIP
     assert fake.reviews[-1]["body"].startswith("LGTM ✅ Nothing new since the last review.\n")
+    assert [review["isMinimized"] for review in fake.reviews] == [True, False]
 
 
 def test_amended_message_does_not_approve_what_has_open_findings() -> None:

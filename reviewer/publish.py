@@ -403,6 +403,7 @@ def _approve_again(context: Context, current: Ledger, found: list[Note]) -> None
     body = f"{visible}\n\n{notes.hide(_data(REUSED, 0, now) | {'summary': place})}"
     posted = context.api.post(f"pulls/{context.pr}/reviews", {"commit_id": now.head, "event": APPROVE, "body": body, "comments": []})
     _withdraw_if_changed(context, posted["id"], now, current.basis)
+    _hide(context, current)
 
 
 def _remark(context: Context, pull: dict[str, Any], basis: str, *, is_sound: bool = True) -> str:
@@ -481,7 +482,7 @@ def _reviewed(context: Context, result: Result, found: list[Note]) -> str:
     url = _save(context, found, known)
     _confirm(context, found, known)
     _finish(context, found, command, url)
-    _hide(context, found, known)
+    _hide(context, known)
     return verdict.REACTIONS[known.result]
 
 
@@ -542,19 +543,23 @@ def _outdated(context: Context, result: Result, now: Ledger, found: list[Note]) 
     return reactions.KEEP
 
 
-def _hide(context: Context, found: list[Note], now: Ledger) -> None:
-    """Folds older results away. The reviews of v0.7.0 still have a text of their own: one of them stays
-    while it waits for a change it asked for. Newer reviews have none, and stay.
+def _hide(context: Context, now: Ledger) -> None:
+    """Folds older results away, so that the newest review stands out. An older one stays while one of its
+    findings is open and nobody has resolved the conversation, because GitHub folds that away with it.
+    The ledger decides what is open: the conversations of fixed findings are resolved only after this.
     """
     try:
-        resolved = {thread.finding for thread in _threads(context) if thread.is_resolved}
+        found, resolved = _notes(context), {thread.finding: thread.is_resolved for thread in _threads(context)}
     except GitHubError as error:
         print(f"::warning::Older reviews are not hidden: {error}")
         return
-    waiting = {entry.round for entry in now.open if entry.is_blocking and entry.id not in resolved}
+    # A blocking finding counts without a conversation too: the reviews of v0.7.0 have it in their text.
+    waiting = {entry.round for entry in now.open if not resolved.get(entry.id, not entry.is_blocking)}
+    # Only reviews name their summary, and those of v0.7.0 and the comments do not.
+    newest = max((note.id for note in found if note.kind == notes.RESULT and "summary" in note.data), default=0)
     for note in found:
         is_waiting = note.data.get("outcome") == start_job.REVIEWED and note.data.get("round") in waiting
-        if note.kind == notes.RESULT and not note.is_hidden and not is_waiting and "summary" not in note.data:
+        if note.kind == notes.RESULT and not note.is_hidden and not is_waiting and note.id != newest:
             _fold(context, note.node)
 
 
