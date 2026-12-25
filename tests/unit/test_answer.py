@@ -364,7 +364,7 @@ PLACE = Identity("a" * 40, "main", "m" * 40)
 def fitted(made: Answer, meta: Meta, most: int = summary.RECORD) -> tuple[str, ledger.Ledger]:
     answered = ledger.numbered(made, 1)
     report = ledger.Report.of(answered, meta, remark="", more_nits=0)
-    done = ledger.Round(1, PLACE, is_refused=bool(meta.wrong_pins), report=report)
+    done = ledger.Round(1, PLACE, is_full=True, is_refused=bool(meta.wrong_pins), report=report)
     known = summary.kept(ledger.after(None, done, answered, list(answered.findings)), most=most)
     return summary.page(known, {}), known
 
@@ -384,7 +384,7 @@ def test_findings_without_a_conversation_keep_their_text_longest() -> None:
     long = dict.fromkeys(PARTS, "x" * 750)
     severities = ["low"] * 10 + ["medium"] * 10
     answered = ledger.numbered(answer(*(item(line=None, severity=severity, title=f"T{severity}", **long) for severity in severities)), 1)
-    done = ledger.Round(1, PLACE, is_refused=False, report=ledger.Report.of(answered, META, remark="", more_nits=0))
+    done = ledger.Round(1, PLACE, is_full=True, is_refused=False, report=ledger.Report.of(answered, META, remark="", more_nits=0))
     whole = ledger.after(None, done, answered, list(answered.findings))
     # The worst one has a conversation, which has its text too.
     linked = {"r1.1": "https://github.test/1"}

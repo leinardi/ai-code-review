@@ -67,7 +67,7 @@ def summary_of(answer: Answer, meta: Meta, *, inline: bool = True, remark: str =
     known = ledger.numbered(answer, 1)
     found = render.shown(known)
     report = ledger.Report.of(known, meta, remark=remark, more_nits=len(known.findings) - len(found))
-    done = ledger.Round(1, Identity("a" * 40, "main", "m" * 40), is_refused=bool(meta.wrong_pins or meta.wrong_settings), report=report)
+    done = ledger.Round(1, Identity("a" * 40, "main", "m" * 40), is_full=True, is_refused=bool(meta.wrong_pins or meta.wrong_settings), report=report)
     links = {finding.id: f"https://github.test/{finding.id}" for finding in found if finding.is_inline and inline}
     return render.summary(ledger.after(None, done, known, found), links)
 

@@ -511,7 +511,9 @@ def _round(result: Result, current: Ledger | None, remark: str, *, number: int, 
     shown = render.shown(answer)
     report = Report.of(answer, meta, remark=remark, more_nits=len(answer.findings) - len(shown))
     is_refused = bool(meta.wrong_pins or meta.wrong_settings)
-    done = ledger.Round(number, result.reviewed, meta.is_basis, is_refused, is_blind, result.command, report, meta.basis)
+    # In an exempt change, nobody has looked at anything.
+    is_full = not meta.since and not meta.is_exempt
+    done = ledger.Round(number, result.reviewed, is_full, meta.is_basis, is_refused, is_blind, result.command, report, meta.basis)
     return ledger.after(current, done, answer, shown), answer
 
 

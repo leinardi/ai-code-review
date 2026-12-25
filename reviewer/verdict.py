@@ -27,12 +27,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Protocol
 
-from reviewer.contract import REQUEST_CHANGES, Answer, Finding
+from reviewer.contract import BLOCKING, REQUEST_CHANGES, Answer
 
-BLOCKING = ("critical", "high", "medium")
-# For a new finding in code that an earlier round has already seen. Without this, a pull request
-# could go on for ever.
-LATE_BLOCKING = ("critical", "high")
 CLEAN = "approve"
 NITS = "approve with remarks"
 CHANGES = "request changes"
@@ -48,18 +44,15 @@ class Open(Protocol):
     def is_blocking(self) -> bool: ...
 
 
-def is_blocking(finding: Finding) -> bool:
-    return finding.severity in (LATE_BLOCKING if finding.is_late else BLOCKING)
-
-
 def of(answer: Answer, still_open: Sequence[Open] = (), *, is_refused: bool = False) -> str:
     """The stricter of the findings and Claude's own verdict, which alone cannot approve anything.
 
-    is_refused: a script has found something that must change, whatever Claude thinks of it.
+    is_refused: a script has found something that must change, or findings that block are missing, whatever
+    Claude thinks of it.
 
     Its request for changes does not count when a late finding explains it that must not block.
     """
-    severities = [(finding.severity, is_blocking(finding)) for finding in answer.findings]
+    severities = [(finding.severity, finding.is_blocking) for finding in answer.findings]
     severities += [(entry.severity, entry.is_blocking) for entry in still_open]
     is_explained = any(severity in BLOCKING and not blocks for severity, blocks in severities)
     if is_refused or any(blocks for _, blocks in severities) or (answer.verdict == REQUEST_CHANGES and not is_explained):

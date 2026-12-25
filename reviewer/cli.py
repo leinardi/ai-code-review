@@ -322,7 +322,7 @@ def _is_exempt(git: Git, plan: Plan, current: Ledger | None, unmerged: Sequence[
     whole = (reviewed.merge_base, reviewed.head)
     if plan.is_asked or known.problems or unmerged or not exclusions.are_all_approvable(git, whole, known.approvable):
         return False
-    if current and (current.open or current.is_short or current.is_blind or current.result == verdict.CHANGES):
+    if current and (current.open or current.is_incomplete or current.is_blind or current.result == verdict.CHANGES):
         return False
     # What the target branch gained can break the change. Without approvals, that is never looked at.
     checked = current.checked if current and _basis() else None

@@ -231,7 +231,7 @@ def test_pins_are_compared_all_the_same(rounds: Round, tag: str, status: str) ->
     assert (len(done["meta"]["wrong_pins"]), len(done["meta"]["unknown_pins"])) == {"c": (0, 0), "d": (1, 0), "": (0, 1)}[tag[:1]]
 
 
-@pytest.mark.parametrize("why", ["finding", "short", "blind", "changes", "mistake", "command", "settings", "attributes", "depends", "yaml"])
+@pytest.mark.parametrize("why", ["finding", "short", "cut", "blind", "changes", "mistake", "command", "settings", "attributes", "depends", "yaml"])
 def test_something_that_speaks_for_a_review(rounds: Round, why: str) -> None:
     free = dict(FREE)
     more: dict[str, str | bytes | None] = {}
@@ -244,11 +244,11 @@ def test_something_that_speaks_for_a_review(rounds: Round, why: str) -> None:
     if why == "yaml":
         more = {"art/x.yaml": numbered(11)}
     start_with(rounds, {"art/a.html": "x\n", **more})
-    if why in ("finding", "short", "blind", "changes"):
+    if why in ("finding", "short", "cut", "blind", "changes"):
         entries = (Entry("r1.1", "a", 1, "nit", "tests", "T", "B", False, OPEN),) if why == "finding" else ()
         result = verdict.CHANGES if why == "changes" else verdict.CLEAN
         now = ledger.Ledger(1, rounds.first, result, entries, checked=rounds.first, basis=basis(free))
-        record(rounds.github, replace(now, is_short=why == "short", is_blind=why == "blind"))
+        record(rounds.github, replace(now, is_short=why == "short", is_cut=why == "cut", is_blind=why == "blind"))
         rounds.change.repo.commit({"art/b.html": "x\n"})
     if why == "mistake":
         free["problems"] = ("x",)

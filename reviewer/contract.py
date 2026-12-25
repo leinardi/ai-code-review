@@ -47,6 +47,10 @@ OPEN = "open"
 FIXED = "fixed"
 WITHDRAWN = "withdrawn"
 STATUSES = (OPEN, FIXED, WITHDRAWN)
+BLOCKING = ("critical", "high", "medium")
+# For a new finding in code that an earlier round has already seen. Without this, a pull request
+# could go on for ever.
+LATE_BLOCKING = ("critical", "high")
 MOST_FINDINGS = 50
 LONGEST_TITLE = 200
 LONGEST_TEXT = 4000
@@ -89,6 +93,10 @@ class Finding:
     is_late: bool = False
     id: str = ""
 
+    @property
+    def is_blocking(self) -> bool:
+        return self.severity in (LATE_BLOCKING if self.is_late else BLOCKING)
+
 
 @dataclass(frozen=True)
 class Account:
@@ -129,7 +137,7 @@ def _texts(value: Any) -> tuple[str, ...]:
 @dataclass(frozen=True)
 class Answer:
     """description is what the whole pull request does, and differs where its own text says something else.
-    summary is about the result.
+    summary is about the result. is_cut: some findings that block are missing, because there were too many.
     """
 
     summary: str
@@ -139,6 +147,7 @@ class Answer:
     checked: Checked = Checked()
     description: str = ""
     differs: str = ""
+    is_cut: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -150,7 +159,7 @@ class Answer:
             findings = tuple(Finding(**item) for item in data["findings"])
             earlier = tuple(Account(**item) for item in data["earlier"])
             texts = (data["description"], data["differs"])
-            return cls(data["summary"], data["verdict"], findings, earlier, Checked.read(data.get("checked")), *texts)
+            return cls(data["summary"], data["verdict"], findings, earlier, Checked.read(data.get("checked")), *texts, bool(data.get("is_cut")))
         except (KeyError, TypeError) as error:
             raise InvalidAnswer(f"unexpected form: {error}") from None
 
@@ -329,13 +338,16 @@ def parse(  # noqa: PLR0913, PLR0917
     news = None if since is None else {change.path: change for change in since}
     placed = [_located(item, by_path, look) for item in data["findings"]]
     judged = (replace(item, is_late=(item.path, item.side, item.line) not in locked and _is_late(item, news)) for item in placed)
-    findings = sorted(judged, key=lambda item: SEVERITIES.index(item.severity))
+    # Those that block come first, whatever their severity: a late medium does not, and must not push out one that does.
+    ranked = sorted(judged, key=lambda item: (not item.is_blocking, SEVERITIES.index(item.severity)))
+    findings = sorted(ranked[:MOST_FINDINGS], key=lambda item: SEVERITIES.index(item.severity))
     return Answer(
         summary=_string(data, "summary", LONGEST_TEXT),
         verdict=_choice(data, "verdict", (APPROVE, REQUEST_CHANGES)),
-        findings=tuple(findings[:MOST_FINDINGS]),
+        findings=tuple(findings),
         earlier=_accounts(data.get("earlier"), known),
         checked=Checked.read(data.get("checked")),
         description=_string(data, "description", LONGEST_DESCRIPTION),
         differs=data["differs"].strip()[:LONGEST_DESCRIPTION],
+        is_cut=any(item.is_blocking for item in ranked[MOST_FINDINGS:]),
     )

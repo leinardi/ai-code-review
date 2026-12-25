@@ -30,7 +30,7 @@ from typing import Any
 
 from reviewer import bundle, notes, text, verdict
 from reviewer.bundle import Meta
-from reviewer.contract import APPROVE, FIXED, WITHDRAWN, Answer, Finding
+from reviewer.contract import APPROVE, FIXED, LATE_BLOCKING, MOST_FINDINGS, WITHDRAWN, Answer, Finding
 from reviewer.identity import Identity
 from reviewer.ledger import Entry, Ledger, Notice, Report
 from reviewer.settings import FILE
@@ -65,6 +65,10 @@ LOST = (
     "The record of findings that block the merge is lost, so nothing is approved here any more. A person has to decide, or open a new pull request."
 )
 TEXT_LEFT_OUT = "The summary is too long for the details of every finding. Findings that have only their title here, and no conversation:"
+CUT = (
+    f"The review had more than {MOST_FINDINGS} findings that block the merge, and only that many are kept. "
+    "The merge stays blocked until a full review has fewer. The next review looks at everything again."
+)
 SHORT = "There are too many findings for one comment, so only those that block the merge are listed. The next review looks at everything again."
 
 
@@ -185,7 +189,7 @@ def summary(  # noqa: PLR0913
 def _icon(now: Ledger) -> str:
     if now.result != verdict.CHANGES:
         return "✅"
-    return "🔴" if any(entry.is_blocking and entry.severity in verdict.LATE_BLOCKING for entry in now.open) else "🟠"
+    return "🔴" if any(entry.is_blocking and entry.severity in LATE_BLOCKING for entry in now.open) else "🟠"
 
 
 def _alert(kind: str, title: str, items: Sequence[str] = ()) -> str:
@@ -202,6 +206,7 @@ def _warnings(now: Ledger) -> list[str]:
     """What needs a person. Mostly found by a script, so it is here whatever Claude says about it."""
     report = now.report
     parts = [_alert("CAUTION", LOST)] if now.is_blind else []
+    parts += [_alert("WARNING", CUT)] if now.is_cut else []
     parts += [_alert("WARNING", SHORT)] if now.is_short else []
     if report.remark and report.remark != OFF:
         if is_undecided(report.remark):

@@ -214,7 +214,8 @@ class Ledger:
     stands for the settings that decided what this round left out, see valid().
 
     command is the last one this record has served. is_short: findings did not fit, so the next review
-    has to be full. is_blind: findings that block may be lost, so nothing is ever approved again.
+    has to be full. is_cut: the same, because Claude had more findings that block than an answer may have.
+    is_blind: findings that block may be lost, so nothing is ever approved again.
     is_pending: the summary does not show this state yet.
     """
 
@@ -226,6 +227,7 @@ class Ledger:
     report: Report = Report()
     command: int = 0
     is_short: bool = False
+    is_cut: bool = False
     is_blind: bool = False
     is_pending: bool = False
     notice: Notice | None = None
@@ -244,7 +246,12 @@ class Ledger:
     def last(self, now: Identity, basis: str | None) -> Identity | None:
         """The version to compare this one with. When findings are missing, that is only the same one."""
         newest = self.newest(basis)
-        return newest if newest == now or not self.is_short else None
+        return newest if newest == now or not self.is_incomplete else None
+
+    @property
+    def is_incomplete(self) -> bool:
+        """Whether findings are missing that only a full review can find again."""
+        return self.is_short or self.is_cut
 
     @property
     def open(self) -> list[Entry]:
@@ -256,6 +263,7 @@ class Ledger:
         data["checked"] = self.checked.as_dict() if self.checked else None
         data["entries"] = [_sparse(entry) for entry in self.entries]
         data |= {"report": _sparse(self.report), "command": self.command or None, "short": self.is_short, "blind": self.is_blind}
+        data |= {"cut": True} if self.is_cut else {}
         data["basis"] = self.basis
         return data
 
@@ -336,9 +344,9 @@ def _plain(data: dict[str, Any]) -> Ledger | None:
     entries = tuple(Entry(**item) for item in data["entries"])
     checked = Identity.read(data.get("checked") or {})
     known = Ledger(int(data["round"]), reviewed, str(data["result"]), entries, checked, Report.read(data.get("report")))
-    return replace(
-        known, command=data.get("command") or 0, is_short=bool(data.get("short")), is_blind=bool(data.get("blind")), basis=str(data.get("basis", ""))
-    )
+    is_short, is_cut, is_blind = (bool(data.get(mark)) for mark in ("short", "cut", "blind"))
+    basis = str(data.get("basis", ""))
+    return replace(known, command=data.get("command") or 0, is_short=is_short, is_cut=is_cut, is_blind=is_blind, basis=basis)
 
 
 def _is_posted(pending: Ledger, found: list[Note]) -> bool:
@@ -386,13 +394,15 @@ def numbered(answer: Answer, number: int) -> Answer:
 
 @dataclass(frozen=True)
 class Round:
-    """A review that goes into the ledger. is_complete: it knew everything the target branch gained.
+    """A review that goes into the ledger. is_full: it looked at the whole pull request, and not only at what
+    was new. is_complete: it knew everything the target branch gained.
     is_refused: a script has found something that must change. command is the one it serves. basis is that
     of the settings it had.
     """
 
     number: int
     reviewed: Identity
+    is_full: bool
     is_complete: bool = True
     is_refused: bool = False
     is_blind: bool = False
@@ -402,14 +412,21 @@ class Round:
 
 
 def after(current: Ledger | None, done: Round, answer: Answer, shown: list[Finding]) -> Ledger:
-    """The ledger after a review. An open finding the answer does not account for stays open."""
+    """The ledger after a review. An open finding the answer does not account for stays open.
+
+    What was missing before is still missing after a review of only the news. That one can have started before
+    anybody knew.
+    """
     accounts = {account.id: account for account in answer.earlier}
     entries = [_accounted(entry, accounts.get(entry.id), done) for entry in current.entries] if current else []
     entries += [_entry(finding) for finding in shown]
     # Never the older version: the result is not about that one any more.
     checked = done.reviewed if done.is_complete else None
     new = Ledger(done.number, done.reviewed, "", tuple(entries), checked, done.report, done.command, is_blind=done.is_blind, basis=done.basis)
-    return replace(new, result=verdict.of(answer, new.open, is_refused=done.is_refused or done.is_blind))
+    if current and not done.is_full:
+        new = replace(new, is_short=current.is_short, is_cut=current.is_cut)
+    new = replace(new, is_cut=new.is_cut or answer.is_cut)
+    return replace(new, result=verdict.of(answer, new.open, is_refused=done.is_refused or done.is_blind or new.is_cut))
 
 
 def _accounted(entry: Entry, account: Account | None, done: Round) -> Entry:
@@ -424,4 +441,4 @@ def _entry(finding: Finding) -> Entry:
     problem, impact, fix = (part[:LONGEST_PART] for part in (finding.problem, finding.impact, finding.fix))
     codes = (finding.sketch, finding.code if finding.suggestion is None else finding.suggestion)
     sketch, code = (code if code and len(code) <= LONGEST_CODE else "" for code in codes)
-    return Entry(*where, finding.title, problem, verdict.is_blocking(finding), impact=impact, fix=fix, sketch=sketch, code=code)
+    return Entry(*where, finding.title, problem, finding.is_blocking, impact=impact, fix=fix, sketch=sketch, code=code)

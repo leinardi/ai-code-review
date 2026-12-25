@@ -58,7 +58,7 @@ def scope(plan: Plan, current: Ledger | None, *, is_comparable: bool, has_news: 
         return FULL
     if not plan.command and not has_news:
         return UNCHANGED
-    if current and current.is_short:
+    if current and current.is_incomplete:
         # Findings are missing, so the same version is looked at again as a whole.
         return FULL
     if plan.options.scope:
