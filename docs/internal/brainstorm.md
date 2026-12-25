@@ -289,7 +289,7 @@ Checked on 2026-12-23 against the official documentation and the action's source
 ## Test results
 
 Tested on 2026-12-23 in `leinardi/ai-code-review-sandbox`, a public repository made for this.
-[github-app.md](github-app.md) has the App's setup.
+[github-app.md](github-app.md) has what is particular to the App.
 
 | Question | Result |
 | --- | --- |
@@ -323,7 +323,7 @@ list every event that starts the workflow, because any other event is then block
 }
 ```
 
-[wiring.md](wiring.md#sandbox-results) has the results for the reusable workflow.
+[wiring.md](wiring.md#sandbox-tests) has the results for the reusable workflow.
 
 ## Sources
 
