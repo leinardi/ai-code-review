@@ -73,8 +73,9 @@ LOCKS_PART = "locks"
 CHUNK = 40_000
 # Claude's Read tool shows these.
 IMAGES = (".gif", ".jpeg", ".jpg", ".png", ".webp")
-# For all files with review rules together.
-LONGEST_GUIDANCE = 40_000
+# For all files with review rules together, in bytes. The whole prompt gets to claude-code-action in one
+# environment variable, twice, once as JSON, and Linux allows 128 KiB for each.
+LONGEST_GUIDANCE = 64_000
 MOST_PROBLEMS = 5
 LONGEST_NAME = 200
 MOST_LISTED = 200
@@ -286,15 +287,16 @@ def guidance(workspace: Path, wanted: Sequence[Scoped]) -> tuple[str, tuple[str,
     for path, item in found.items():
         name = item.content
         whole = path.read_text(encoding="utf-8", errors="replace").strip()
-        kept = whole if len(whole) <= left else _whole_lines(whole[:left])
-        if len(kept) < len(whole):
-            what = f"only the first {len(kept)} of {len(whole)} characters are used" if kept else "left out"
+        size = len(whole.encode())
+        kept = whole if size <= left else _whole_lines(whole.encode()[:left].decode(errors="ignore"))
+        if kept != whole:
+            what = f"only the first {len(kept.encode())} of {size} bytes are used" if kept else "left out"
             problems.append(f"{name[:LONGEST_NAME]}: {what}, because all review rules together are limited to {LONGEST_GUIDANCE}")
         if kept:
             only = f' for="{", ".join(item.paths)}"' if item.paths else ""
             parts.append(f'<rules file="{name}"{only}>\n{kept}\n</rules>')
         # Nothing after a cut, so that the order is what decides.
-        left = left - len(kept) if kept == whole else 0
+        left = left - size if kept == whole else 0
     more = [f"and {len(problems) - MOST_PROBLEMS} more"] if len(problems) > MOST_PROBLEMS else []
     return "\n\n".join(parts), (*problems[:MOST_PROBLEMS], *more)
 
