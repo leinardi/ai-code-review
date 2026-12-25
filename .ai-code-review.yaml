@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/leinardi/ai-code-review/c6e98553bfbf9864d5e3fbea6f0cab38232d66b0/schema/settings.schema.json
+#
+# How this repository's own pull requests are reviewed. CI checks it with run.py check-settings.
+
+# gh-leinardi-iac requires the check this reports, so switching it off here blocks every merge.
+approve: true
+
+guidance:
+  - .agents/skills/adversarial-review/SKILL.md
+  - AGENTS.md
+
+skip:
+  titles: [WIP]
