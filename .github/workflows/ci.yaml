@@ -100,6 +100,25 @@ jobs:
             python3 -I run.py check-settings "${file}"
           done
 
+  # The documentation site, built strict: a broken link or anchor fails it. docs.yaml deploys the same
+  # site from main.
+  docs-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # uv itself is the latest release (the action's default); every package comes from uv.lock.
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      - name: Build the site
+        run: make docs-build
+
   # Runs review/action.yaml as it ships, against a fake Claude API that asks for forbidden things. A
   # new claude-code-action pin, and with it a new Claude Code, has to pass this before it can merge.
   # claude-code-action does not run on a push, nor for someone without write access: a pull request
@@ -359,6 +378,7 @@ jobs:
       - pre-commit-all
       - conventional-commits
       - unit-tests
+      - docs-build
       - isolation-test
     runs-on: ubuntu-latest
     timeout-minutes: 5
