@@ -1,7 +1,8 @@
 # Resolving threads
 
-By default, the conversations about findings that are fixed or withdrawn stay open until somebody
-resolves them. With this recipe, a second job does that after each review. It needs a repository where
+By default, the conversations about findings that are fixed, withdrawn or
+[accepted](approvals.md#accepting-findings) stay open until somebody resolves them. With this recipe,
+a second job does that after each review and acceptance. It needs a repository where
 [the setup](../setup.md) already works.
 
 ## What it adds
@@ -24,7 +25,7 @@ Add this job under `jobs:` in the workflow, next to `review`, with the same comm
 `<commit>`:
 
 ```yaml
-  # Resolves the threads whose finding was fixed or withdrawn. Holds no secret and runs no model.
+  # Resolves the threads whose finding was fixed, withdrawn or accepted. Holds no secret and runs no model.
   resolve:
     needs: review
     if: needs.review.outputs.resolve-threads != '[]' && needs.review.outputs.resolve-threads != ''

@@ -8,6 +8,9 @@ has cancelled nothing.
   with write access or a bot in `allowed-bots`. The App itself never starts one.
 - **`/review`** needs write access, also on drafts and forks. The gate answers with a comment that
   records the command, and only that record counts afterwards.
+- **`/review accept <reason>`** starts no review. It is for the owner of a repository of a
+  personal account, and everybody else with write access gets a reply. The gate passes it on to
+  `publish`, with the digest of the summary that the owner could read.
 
 The settings come first, because the App token depends on them. The review job gets them from here,
 so that a review does not change its rules halfway. When GitHub does not give the file, the job starts
