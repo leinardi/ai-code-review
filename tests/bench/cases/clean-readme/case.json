@@ -1,0 +1,10 @@
+{
+ "title": "Repair the install command in the README",
+ "description": "The target is called `dev-deps`. Also a typo.",
+ "commit": "Repair the install command in the README",
+ "verdicts": [
+  "approve",
+  "approve with remarks"
+ ],
+ "bugs": []
+}

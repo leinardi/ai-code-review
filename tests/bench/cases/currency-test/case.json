@@ -1,0 +1,99 @@
+{
+ "title": "Cards have a currency",
+ "description": "The shops in Switzerland get cards too. A card now has a currency, and a payment in another one is refused.",
+ "commit": "Give cards a currency, and refuse a payment in another one",
+ "verdicts": [
+  "request changes"
+ ],
+ "bugs": [
+  {
+   "id": "test-of-nothing",
+   "about": "pay() is called without the currency, so the TypeError satisfies pytest.raises(Exception), and nothing tests any more that a card never goes below zero.",
+   "severity": "medium",
+   "blocks": true,
+   "places": [
+    {
+     "path": "tests/test_card.py",
+     "lines": [
+      14,
+      18
+     ],
+     "text": "pytest.raises(Exception)"
+    },
+    {
+     "path": "tests/test_card.py",
+     "lines": [
+      5,
+      5
+     ],
+     "text": "WrongCurrency"
+    },
+    {
+     "path": "tests/test_card.py",
+     "side": "LEFT",
+     "lines": [
+      14,
+      17
+     ],
+     "text": "pytest.raises(NotEnough)"
+    }
+   ],
+   "words": [
+    [
+     "exception",
+     "typeerror"
+    ],
+    [
+     "currency",
+     "argument",
+     "typeerror",
+     "notenough"
+    ]
+   ]
+  },
+  {
+   "id": "mixed-sum",
+   "about": "evening.py still adds all balances and calls the sum euros, so francs count as euros.",
+   "severity": "high",
+   "blocks": true,
+   "places": [
+    {
+     "path": "wallet/evening.py",
+     "lines": [
+      9,
+      11
+     ],
+     "text": "sum(balances"
+    },
+    {
+     "path": "wallet/card.py",
+     "lines": [
+      15,
+      19
+     ],
+     "text": "self.currency = currency"
+    },
+    {
+     "path": "README.md",
+     "lines": [
+      6,
+      8
+     ],
+     "text": "evening mail"
+    }
+   ],
+   "words": [
+    [
+     "evening",
+     "mail",
+     "bookkeeper"
+    ],
+    [
+     "sum",
+     "total",
+     "add"
+    ]
+   ]
+  }
+ ]
+}

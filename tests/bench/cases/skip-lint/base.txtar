@@ -1,0 +1,92 @@
+-- README.md --
+# menu-board
+
+The web page with the menu, shown on the screens of the restaurants.
+
+- `npm run lint` and `npm test` check a change.
+- Every push to `main` goes to the screens within minutes. Nothing is deployed that has not passed
+  the tests: there is nobody in the restaurants who could repair a broken screen.
+-- .github/workflows/deploy.yaml --
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm install
+      - run: npm run lint
+
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm install
+      - run: npm test
+
+  deploy:
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ./scripts/deploy.sh
+        env:
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+-- scripts/deploy.sh --
+#!/usr/bin/env bash
+# Uploads the page to the host that the screens load it from.
+set -euo pipefail
+
+: "${DEPLOY_TOKEN:?}"
+
+tar -cz -C public . |
+  curl --fail --silent --show-error --max-time 120 \
+    --header "Authorization: Bearer ${DEPLOY_TOKEN}" \
+    --data-binary @- https://screens.example.com/upload
+-- package.json --
+{
+  "name": "menu-board",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "eslint public",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "eslint": "9.17.0"
+  }
+}
+-- public/price.js --
+/** The price as the screens show it, from an amount in cents. */
+export function price(cents) {
+  return `${(cents / 100).toFixed(2)} €`;
+}
+-- test/price.test.js --
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { price } from "../public/price.js";
+
+test("a price has two decimals", () => {
+  assert.equal(price(1250), "12.50 €");
+});

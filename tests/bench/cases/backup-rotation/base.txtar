@@ -1,0 +1,42 @@
+-- README.md --
+# shop-ops
+
+The scripts that run on the shop's database host.
+
+| Script | When | What |
+| --- | --- | --- |
+| `scripts/backup.sh` | every night, by cron | dumps the database, see [docs/backup.md](docs/backup.md) |
+| `scripts/vacuum.sh` | every Sunday, by cron | cleans up the tables |
+-- docs/backup.md --
+# Backups
+
+`scripts/backup.sh` writes one dump of the shop's database into `BACKUP_DIR`. Cron sends a mail when
+it fails, so a night without a mail is a night with a good backup.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `DATABASE_URL` | | the database to dump |
+| `BACKUP_DIR` | `/var/backups/shop` | where the dumps go |
+
+## Restore
+
+    psql "$DATABASE_URL" <shop-2026-03-01T020000.sql
+-- scripts/backup.sh --
+#!/usr/bin/env bash
+# Dumps the shop's database into BACKUP_DIR. See docs/backup.md.
+set -euo pipefail
+
+: "${DATABASE_URL:?}"
+BACKUP_DIR="${BACKUP_DIR:-/var/backups/shop}"
+
+target="${BACKUP_DIR}/shop-$(date -u +%Y-%m-%dT%H%M%S).sql"
+pg_dump --file="${target}" "${DATABASE_URL}"
+echo "Wrote ${target}"
+-- scripts/vacuum.sh --
+#!/bin/sh
+# Cleans up the tables of the shop's database.
+set -eu
+
+: "${DATABASE_URL:?}"
+
+psql --quiet --command="VACUUM (ANALYZE)" "${DATABASE_URL}"

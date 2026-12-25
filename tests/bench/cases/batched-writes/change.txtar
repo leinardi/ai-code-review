@@ -1,0 +1,114 @@
+-- stock/client.py --
+"""The shop's API."""
+
+import json
+import urllib.parse
+import urllib.request
+from collections.abc import Iterator
+
+PER_PAGE = 100
+
+
+class Client:
+    """Calls the API. A request that takes longer than timeout seconds fails."""
+
+    def __init__(self, url: str, token: str, timeout: float = 5) -> None:
+        self._url = url.rstrip("/")
+        self._token = token
+        self._timeout = timeout
+
+    def items(self) -> Iterator[dict]:
+        """Every item, over all pages."""
+        page = 1
+        while True:
+            answer = self._get("items", {"page": page, "per_page": PER_PAGE})
+            yield from answer["items"]
+            if not answer["has_more"]:
+                return
+            page += 1
+
+    def _get(self, path: str, query: dict) -> dict:
+        request = urllib.request.Request(f"{self._url}/{path}?{urllib.parse.urlencode(query)}")
+        request.add_header("Authorization", f"Bearer {self._token}")
+        with urllib.request.urlopen(request, timeout=self._timeout) as response:
+            return json.load(response)
+-- stock/store.py --
+"""The local file."""
+
+import sqlite3
+from collections.abc import Sequence
+
+TABLE = "CREATE TABLE IF NOT EXISTS items (sku TEXT PRIMARY KEY, name TEXT NOT NULL, quantity INTEGER NOT NULL)"
+UPSERT = """INSERT INTO items (sku, name, quantity) VALUES (:sku, :name, :quantity)
+ON CONFLICT (sku) DO UPDATE SET name = excluded.name, quantity = excluded.quantity"""
+
+
+class Store:
+    def __init__(self, path: str) -> None:
+        self._db = sqlite3.connect(path)
+        self._db.execute(TABLE)
+
+    def upsert_many(self, items: Sequence[dict]) -> None:
+        """Writes all of them in one transaction."""
+        with self._db:
+            self._db.executemany(UPSERT, items)
+
+    def remove_missing(self, seen: set[str]) -> None:
+        """Removes what the API does not list any more."""
+        with self._db:
+            known = {sku for (sku,) in self._db.execute("SELECT sku FROM items")}
+            self._db.executemany("DELETE FROM items WHERE sku = ?", [(sku,) for sku in known - seen])
+
+    def quantities(self) -> dict[str, int]:
+        return dict(self._db.execute("SELECT sku, quantity FROM items"))
+-- stock/sync.py --
+"""One run."""
+
+from stock.client import Client
+from stock.store import Store
+
+# One transaction for each item took most of the time of a run.
+BATCH = 500
+
+
+def sync(client: Client, store: Store, batch: int = BATCH) -> int:
+    """Makes the store the same as the API. Returns the number of items."""
+    seen = set()
+    waiting = []
+    for item in client.items():
+        waiting.append(item)
+        seen.add(item["sku"])
+        if len(waiting) == batch:
+            store.upsert_many(waiting)
+            waiting = []
+    store.remove_missing(seen)
+    return len(seen)
+-- tests/test_sync.py --
+from stock.store import Store
+from stock.sync import sync
+
+
+class FakeClient:
+    def __init__(self, *items):
+        self._items = items
+
+    def items(self):
+        return iter(self._items)
+
+
+def item(sku, quantity=1):
+    return {"sku": sku, "name": sku.upper(), "quantity": quantity}
+
+
+def test_store_is_the_same_as_the_api():
+    store = Store(":memory:")
+    assert sync(FakeClient(item("a"), item("b")), store, batch=1) == 2
+    sync(FakeClient(item("b", 5), item("c")), store, batch=1)
+    assert store.quantities() == {"b": 5, "c": 1}
+
+
+def test_items_are_written_in_batches():
+    store = Store(":memory:")
+    items = [item(name) for name in "abcd"]
+    assert sync(FakeClient(*items), store, batch=2) == 4
+    assert set(store.quantities()) == set("abcd")

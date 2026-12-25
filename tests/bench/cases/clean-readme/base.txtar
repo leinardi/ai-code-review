@@ -1,0 +1,59 @@
+-- README.md --
+# tidy-names
+
+Renames the photos in a folder after the time they were taken.
+
+## Install
+
+    make deps
+
+## Use
+
+    python3 tidy.py ~/Pictures/inbox
+
+A photo without a time in it keeps its name. Nothing is ever overwriten: when the new name is
+taken, the photo gets a number at the end.
+-- Makefile --
+.PHONY: dev-deps test
+
+dev-deps:
+	python3 -m pip install -r requirements.txt
+
+test:
+	python3 -m pytest
+-- requirements.txt --
+exifread==3.0.0
+pytest==8.3.4
+-- tidy.py --
+"""Renames photos after the time they were taken: python3 tidy.py FOLDER"""
+
+import sys
+from pathlib import Path
+
+import exifread
+
+TAKEN = "EXIF DateTimeOriginal"
+
+
+def taken(photo: Path) -> str | None:
+    with photo.open("rb") as file:
+        found = exifread.process_file(file, stop_tag="DateTimeOriginal", details=False).get(TAKEN)
+    return str(found).replace(":", "-").replace(" ", "_") if found else None
+
+
+def free(folder: Path, name: str, suffix: str) -> Path:
+    path, number = folder / f"{name}{suffix}", 2
+    while path.exists():
+        path, number = folder / f"{name}_{number}{suffix}", number + 1
+    return path
+
+
+def main(folder: Path) -> None:
+    for photo in sorted(folder.glob("*.jpg")):
+        name = taken(photo)
+        if name and photo.stem != name:
+            photo.rename(free(folder, name, photo.suffix))
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]))

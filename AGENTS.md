@@ -43,6 +43,7 @@ Makefile.
 | `schema/settings.schema.json` | the settings file for editors; a test compares it with `reviewer/settings.py` |
 | `tests/unit/` | pytest, with a fake GitHub in `fakes.py` |
 | `tests/isolation/` | the fake Claude API and the check behind `isolation-test` |
+| `tests/bench/` | the benchmark: `bench.py` reviews the pull requests in `cases/` on your own computer; it uses your Claude plan and is no part of `make test` or CI |
 | `.github/workflows/ci.yaml` | `pre-commit-all`, `conventional-commits`, `unit-tests`, `isolation-test` and the `ci-result` aggregator; the reviewdog jobs on pull requests |
 | `.github/workflows/ai-review.yaml` | reviews this repository's own pull requests with the released version it pins; the settings are in `.ai-code-review.yaml` |
 | `.github/workflows/release.yaml` | the **Release** workflow, on gh-reusable-workflows' `simple-tag-and-release` |
@@ -164,6 +165,8 @@ Run before considering an edit done. `make check` applies to every row.
 | `.github/workflows/**`, `.github/dependabot.yml` | `pre-commit run actionlint --all-files`; reason through each trigger the workflow has (pull request, push, dispatch, schedule) |
 | `reviewer/**`, `run.py`, `tests/unit/**` | `make test`; a security rule gets a test that fails without it |
 | `review/action.yaml`, `tests/isolation/**` | the `isolation-test` CI job; it needs a pull request or a dispatch |
+| `prompts/**`, the model, the pin of `claude-code-action` | `tests/bench/bench.py matrix` with the old and the new version, then `compare` ([README](tests/bench/README.md)); it uses your Claude plan |
+| `tests/bench/**` | `make test`; for a new case also one `bench.py run` |
 | `review.yaml`, `resolve.yaml`, the actions | the sandbox cases in [wiring.md](docs/internal/wiring.md) that the change can affect |
 | `requirements-dev.txt` | `make test`; the mypy hook in `.pre-commit-config.yaml` repeats the pytest version |
 | `.pre-commit-config.yaml` | `make check`; a hook that needs a system tool also gets it in `ci.yaml`'s `pre-commit-all` |

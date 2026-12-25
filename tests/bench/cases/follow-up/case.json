@@ -1,0 +1,141 @@
+{
+ "title": "Send the events to the accounting system",
+ "description": "So far, the events only pile up in the queue. Now they go out, in order.",
+ "commit": "Time out and retry failed deliveries, as the review asked",
+ "first": {
+  "commit": "Send the events to the accounting system",
+  "answer": {
+   "description": "Adds a loop that takes the events from the queue, sends each to the accounting system with a POST request, and removes it from the queue.",
+   "differs": "",
+   "summary": "An event can get lost, and one request that hangs stops all deliveries.",
+   "verdict": "request_changes",
+   "checked": {
+    "examined": "The queue, the server and the README.",
+    "looked_for": [],
+    "not_judged": []
+   },
+   "earlier": [],
+   "findings": [
+    {
+     "start_line": null,
+     "side": "RIGHT",
+     "suggestion": null,
+     "sketch": null,
+     "path": "src/deliver.js",
+     "line": 3,
+     "severity": "high",
+     "category": "correctness",
+     "title": "An event that is answered with an error status is removed from the queue",
+     "problem": "`fetch` rejects only when there is no answer at all. For an answer such as 500 or 403 it resolves, `deliver()` ignores the status, and `flush()` removes the event.",
+     "impact": "The event is lost while the accounting system has an error. The README promises that it leaves the queue only after a 2xx answer.",
+     "fix": "Look at `response.ok` and throw an error when it is false."
+    },
+    {
+     "start_line": null,
+     "side": "RIGHT",
+     "suggestion": null,
+     "sketch": null,
+     "path": "src/deliver.js",
+     "line": 3,
+     "severity": "medium",
+     "category": "correctness",
+     "title": "A request that never gets an answer stops all deliveries",
+     "problem": "The request has no time limit. When the accounting system accepts the connection and never answers, `flush()` waits without end.",
+     "impact": "No later event goes out until somebody restarts the service.",
+     "fix": "Pass a `signal` of `AbortSignal.timeout()`."
+    }
+   ]
+  }
+ },
+ "verdicts": [
+  "request changes"
+ ],
+ "bugs": [
+  {
+   "id": "milliseconds",
+   "about": "sleep() takes milliseconds, so the pauses are 2, 4 and 8 ms and not seconds. The test repeats the mistake.",
+   "severity": "medium",
+   "blocks": true,
+   "places": [
+    {
+     "path": "src/deliver.js",
+     "lines": [
+      21,
+      21
+     ],
+     "text": "2 ** attempt"
+    },
+    {
+     "path": "README.md",
+     "lines": [
+      9,
+      10
+     ],
+     "text": "2, 4 and 8 seconds"
+    },
+    {
+     "path": "test/deliver.test.js",
+     "lines": [
+      25,
+      42
+     ],
+     "text": "[2, 4, 8]"
+    }
+   ],
+   "words": [
+    [
+     "millisecond",
+     " ms"
+    ]
+   ]
+  }
+ ],
+ "earlier": [
+  {
+   "id": "r1.1",
+   "about": "The status is still ignored.",
+   "status": "open",
+   "places": [
+    {
+     "path": "src/deliver.js",
+     "lines": [
+      8,
+      16
+     ],
+     "text": "await send"
+    }
+   ],
+   "words": [
+    [
+     "status",
+     "2xx",
+     "500",
+     ".ok"
+    ]
+   ]
+  },
+  {
+   "id": "r1.2",
+   "about": "The request has a time limit now.",
+   "status": "fixed",
+   "places": [
+    {
+     "path": "src/deliver.js",
+     "lines": [
+      3,
+      14
+     ],
+     "text": "AbortSignal.timeout"
+    }
+   ],
+   "words": [
+    [
+     "time limit",
+     "timeout",
+     "never answers",
+     "hang"
+    ]
+   ]
+  }
+ ]
+}

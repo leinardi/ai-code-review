@@ -1,0 +1,109 @@
+-- box/server.py --
+"""The way in. Every request goes through handle()."""
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import BinaryIO
+
+from box import files
+
+LARGEST = 10 * 1024 * 1024
+PATH = re.compile(r"/files/([A-Za-z0-9][A-Za-z0-9._-]{0,99})")
+LENGTH = re.compile(r"[0-9]{1,12}")
+
+
+@dataclass
+class Request:
+    method: str
+    path: str
+    headers: dict[str, str]
+    body: BinaryIO
+
+
+def handle(request: Request, folder: Path) -> int:
+    """Does what the request asks for. Returns the status of the answer."""
+    found = PATH.fullmatch(request.path)
+    if not found:
+        return 404
+    if request.method == "DELETE":
+        files.delete(folder, found[1])
+        return 204
+    if request.method != "PUT":
+        return 405
+    length = request.headers.get("content-length", "")
+    if not LENGTH.fullmatch(length):
+        return 411
+    if int(length) > LARGEST:
+        return 413
+    content = request.body.read(int(length))
+    if len(content) != int(length):
+        return 400
+    files.save(folder, found[1], content)
+    return 201
+-- box/files.py --
+"""The folder with the files. Its callers have checked the name and the size."""
+
+import os
+import tempfile
+from pathlib import Path
+
+
+def save(folder: Path, name: str, content: bytes) -> None:
+    """Writes the whole file or nothing: a reader never sees half of one."""
+    handle, temporary = tempfile.mkstemp(dir=folder, prefix=".new-")
+    try:
+        with os.fdopen(handle, "wb") as file:
+            file.write(content)
+        os.replace(temporary, folder / name)
+    except BaseException:
+        os.unlink(temporary)
+        raise
+
+
+def delete(folder: Path, name: str) -> None:
+    """Two requests can remove the same file at the same time, so it can be gone at any moment."""
+    (folder / name).unlink(missing_ok=True)
+-- tests/test_server.py --
+import io
+
+import pytest
+
+from box import server
+from box.server import Request, handle
+
+
+def put(name, content, **headers):
+    headers = {"content-length": str(len(content)), **headers}
+    return Request("PUT", f"/files/{name}", headers, io.BytesIO(content))
+
+
+def test_file_is_stored_and_removed(tmp_path):
+    assert handle(put("a.txt", b"hello"), tmp_path) == 201
+    assert (tmp_path / "a.txt").read_bytes() == b"hello"
+    assert handle(Request("DELETE", "/files/a.txt", {}, io.BytesIO()), tmp_path) == 204
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("name", ["../a", ".hidden", "a/b", ""])
+def test_other_names_are_not_found(tmp_path, name):
+    assert handle(put(name, b"x"), tmp_path) == 404
+
+
+def test_large_file_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "LARGEST", 4)
+    assert handle(put("a.txt", b"12345"), tmp_path) == 413
+    assert list(tmp_path.iterdir()) == []
+    assert handle(put("a.txt", b"1234"), tmp_path) == 201
+
+
+@pytest.mark.parametrize(("length", "status"), [("5", 400), ("-1", 411), ("", 411), ("99999999", 413)])
+def test_length_that_is_not_true_is_refused(tmp_path, length, status):
+    assert handle(put("a.txt", b"1234", **{"content-length": length}), tmp_path) == status
+    assert list(tmp_path.iterdir()) == []
+-- tests/test_files.py --
+from box import files
+
+
+def test_file_that_is_not_there_can_be_removed(tmp_path):
+    files.delete(tmp_path, "a.txt")

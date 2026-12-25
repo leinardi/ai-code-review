@@ -1,0 +1,77 @@
+-- src/main.js --
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { json } from "node:stream/consumers";
+import { flush } from "./deliver.js";
+import { Queue } from "./queue.js";
+import { sleep } from "./sleep.js";
+
+const PAUSE_MS = 1000;
+const queue = new Queue(process.env.QUEUE_FILE);
+
+createServer(async (request, response) => {
+  if (request.method !== "POST" || request.url !== "/events") {
+    response.writeHead(404).end();
+    return;
+  }
+  try {
+    queue.add({ ...(await json(request)), id: randomUUID() });
+    response.writeHead(202).end();
+  } catch {
+    response.writeHead(400).end();
+  }
+}).listen(8080);
+
+for (;;) {
+  try {
+    await flush(queue, process.env.ACCOUNTING_URL);
+  } catch (error) {
+    console.error(`Not delivered, will try again: ${error.message}`);
+  }
+  await sleep(PAUSE_MS);
+}
+-- src/deliver.js --
+/** Sends one event to the accounting system. */
+async function deliver(event, url, send) {
+  await send(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-event-id": event.id },
+    body: JSON.stringify(event),
+  });
+}
+
+/** Sends everything in the queue, in order. Stops at the first event that cannot be delivered. */
+export async function flush(queue, url, send = fetch) {
+  while (queue.first) {
+    const event = queue.first;
+    await deliver(event, url, send);
+    queue.remove(event.id);
+  }
+}
+-- test/deliver.test.js --
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { flush } from "../src/deliver.js";
+import { Queue } from "../src/queue.js";
+
+function queueOf(...ids) {
+  const queue = new Queue(join(mkdtempSync(join(tmpdir(), "queue-")), "events.json"));
+  for (const id of ids) {
+    queue.add({ id, kind: "order.paid" });
+  }
+  return queue;
+}
+
+test("events go out in order and leave the queue", async () => {
+  const queue = queueOf("a", "b");
+  const sent = [];
+  await flush(queue, "https://example.com", async (url, { headers }) => {
+    sent.push(headers["x-event-id"]);
+    return { ok: true, status: 200 };
+  });
+  assert.deepEqual(sent, ["a", "b"]);
+  assert.equal(queue.first, undefined);
+});

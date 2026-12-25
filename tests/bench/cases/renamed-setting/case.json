@@ -1,0 +1,62 @@
+{
+ "title": "Say in the name of the setting what it is",
+ "description": "Nobody knew whether `RATES_TTL` was in seconds or minutes, or what it was the TTL of. It is `RATES_CACHE_SECONDS` now. The default stays the same.",
+ "commit": "Rename RATES_TTL to RATES_CACHE_SECONDS",
+ "verdicts": [
+  "request changes"
+ ],
+ "bugs": [
+  {
+   "id": "production-setting",
+   "about": "deploy/production.env still sets the old name, so production keeps rates for an hour and not for a minute.",
+   "severity": "high",
+   "blocks": true,
+   "places": [
+    {
+     "path": "config.go",
+     "lines": [
+      19,
+      19
+     ],
+     "text": "RATES_CACHE_SECONDS"
+    },
+    {
+     "path": "deploy/production.env",
+     "lines": [
+      3,
+      4
+     ],
+     "text": "RATES_TTL=60"
+    },
+    {
+     "path": "deploy/staging.env",
+     "lines": [
+      3,
+      3
+     ],
+     "text": "RATES_CACHE_SECONDS"
+    },
+    {
+     "path": "README.md",
+     "lines": [
+      10,
+      10
+     ],
+     "text": "RATES_CACHE_SECONDS"
+    }
+   ],
+   "words": [
+    [
+     "production"
+    ],
+    [
+     "rates_ttl",
+     "old name",
+     "old variable",
+     "3600",
+     "hour"
+    ]
+   ]
+  }
+ ]
+}

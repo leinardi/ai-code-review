@@ -1,0 +1,89 @@
+{
+ "title": "Write the items in batches",
+ "description": "A run took minutes because every item was a transaction of its own. Items are now written 500 at a time.\n\nThe client also takes its timeout in seconds, like `urlopen` and everything else in the standard library.",
+ "commit": "Write the items in batches, and take the timeout in seconds",
+ "verdicts": [
+  "request changes"
+ ],
+ "bugs": [
+  {
+   "id": "last-batch",
+   "about": "What is left in waiting after the loop is never written, so up to 499 items are missing.",
+   "severity": "high",
+   "blocks": true,
+   "places": [
+    {
+     "path": "stock/sync.py",
+     "lines": [
+      13,
+      21
+     ],
+     "text": "waiting = []"
+    }
+   ],
+   "words": [
+    [
+     "last",
+     "remain",
+     "final",
+     "leftover",
+     "left over",
+     "partial",
+     "fewer",
+     "after the loop",
+     "multiple of",
+     "never written",
+     "not written"
+    ],
+    [
+     "batch",
+     "waiting",
+     "500",
+     "upsert_many"
+    ]
+   ]
+  },
+  {
+   "id": "timeout-unit",
+   "about": "cli.py still passes milliseconds, so a request can hang for 5000 seconds.",
+   "severity": "medium",
+   "blocks": true,
+   "places": [
+    {
+     "path": "stock/client.py",
+     "lines": [
+      12,
+      17
+     ],
+     "text": "timeout: float = 5"
+    },
+    {
+     "path": "stock/client.py",
+     "lines": [
+      32,
+      32
+     ],
+     "text": "timeout=self._timeout"
+    },
+    {
+     "path": "stock/cli.py",
+     "lines": [
+      12,
+      13
+     ],
+     "text": "SHOP_TIMEOUT_MS"
+    }
+   ],
+   "words": [
+    [
+     "timeout"
+    ],
+    [
+     "5000",
+     "millisecond",
+     "_ms"
+    ]
+   ]
+  }
+ ]
+}

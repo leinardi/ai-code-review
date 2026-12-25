@@ -1,0 +1,88 @@
+-- README.md --
+# wallet
+
+The balance of a customer's prepaid card. A card never goes below zero: the shop would have to pay
+for it.
+
+- `wallet/till.py` is what the till calls.
+- `wallet/evening.py` writes the evening mail. The bookkeeper moves the sum in it to the account in
+  euros that is kept for the cards.
+-- wallet/__init__.py --
+"""Prepaid cards."""
+-- wallet/card.py --
+"""A prepaid card."""
+
+from decimal import Decimal
+
+
+class NotEnough(Exception):
+    """The card has less than what was asked for."""
+
+
+class Card:
+    def __init__(self, balance: Decimal) -> None:
+        self.balance = balance
+
+    def pay(self, amount: Decimal) -> None:
+        if amount <= 0:
+            raise ValueError("an amount has to be positive")
+        if amount > self.balance:
+            raise NotEnough(f"{self.balance} is less than {amount}")
+        self.balance -= amount
+-- wallet/till.py --
+"""What the till in the shop calls."""
+
+from decimal import Decimal
+
+from wallet.card import Card, NotEnough
+
+
+def charge(card: Card, prices: list[Decimal]) -> bool:
+    """Pays for everything at once. Returns whether the card had enough."""
+    try:
+        card.pay(sum(prices, Decimal(0)))
+    except NotEnough:
+        return False
+    return True
+-- wallet/evening.py --
+"""The evening mail to the bookkeeper."""
+
+from collections.abc import Iterable
+from decimal import Decimal
+
+from wallet.card import Card
+
+
+def mail(cards: Iterable[Card]) -> str:
+    balances = [card.balance for card in cards]
+    return f"{len(balances)} cards, {sum(balances, Decimal(0)):.2f} EUR to keep for them"
+-- tests/test_evening.py --
+from wallet.evening import mail
+
+
+def test_mail_without_cards():
+    assert mail([]) == "0 cards, 0.00 EUR to keep for them"
+-- tests/test_card.py --
+from decimal import Decimal
+
+import pytest
+
+from wallet.card import Card, NotEnough
+
+
+def test_paying_lowers_the_balance():
+    card = Card(Decimal("10.00"))
+    card.pay(Decimal("2.50"))
+    assert card.balance == Decimal("7.50")
+
+
+def test_card_never_goes_below_zero():
+    card = Card(Decimal("10.00"))
+    with pytest.raises(NotEnough):
+        card.pay(Decimal("10.01"))
+    assert card.balance == Decimal("10.00")
+
+
+def test_amount_is_positive():
+    with pytest.raises(ValueError):
+        Card(Decimal("10.00")).pay(Decimal("-1.00"))

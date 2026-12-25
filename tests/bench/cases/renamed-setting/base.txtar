@@ -1,0 +1,180 @@
+-- README.md --
+# rates
+
+A small HTTP service that answers with the exchange rate of the day, and keeps the answers of the
+bank's slow API for a while.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `RATES_ADDR` | `:8080` | where it listens |
+| `RATES_BANK_URL` | | the bank's API |
+| `RATES_TTL` | `3600` | how long an answer is kept |
+
+The files for each environment are in `deploy/`.
+-- go.mod --
+module example.com/rates
+
+go 1.22
+-- config.go --
+package main
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"time"
+)
+
+// Config is what the environment says.
+type Config struct {
+	Addr    string
+	BankURL string
+	TTL     time.Duration
+}
+
+// Load reads the environment, with a default for what is not set.
+func Load() (Config, error) {
+	ttl, err := seconds("RATES_TTL", 3600)
+	if err != nil {
+		return Config{}, err
+	}
+	bank := os.Getenv("RATES_BANK_URL")
+	if bank == "" {
+		return Config{}, fmt.Errorf("RATES_BANK_URL is not set")
+	}
+	return Config{Addr: text("RATES_ADDR", ":8080"), BankURL: bank, TTL: ttl}, nil
+}
+
+func text(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func seconds(name string, fallback int) (time.Duration, error) {
+	value, err := strconv.Atoi(text(name, strconv.Itoa(fallback)))
+	if err != nil || value < 0 {
+		return 0, fmt.Errorf("%s is not a number of seconds", name)
+	}
+	return time.Duration(value) * time.Second, nil
+}
+-- config_test.go --
+package main
+
+import (
+	"testing"
+	"time"
+)
+
+func TestTTL(t *testing.T) {
+	t.Setenv("RATES_BANK_URL", "https://bank.example.com")
+	t.Setenv("RATES_TTL", "60")
+	config, err := Load()
+	if err != nil || config.TTL != time.Minute {
+		t.Fatalf("got %v, %v", config.TTL, err)
+	}
+}
+-- cache.go --
+package main
+
+import (
+	"sync"
+	"time"
+)
+
+type entry struct {
+	rate  string
+	until time.Time
+}
+
+// Cache keeps the bank's answers for some time.
+type Cache struct {
+	mu      sync.Mutex
+	ttl     time.Duration
+	entries map[string]entry
+}
+
+// NewCache returns an empty cache.
+func NewCache(ttl time.Duration) *Cache {
+	return &Cache{ttl: ttl, entries: map[string]entry{}}
+}
+
+// Get returns the rate of a currency, if there is one that is not too old.
+func (c *Cache) Get(currency string) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	found, ok := c.entries[currency]
+	return found.rate, ok && time.Now().Before(found.until)
+}
+
+// Put keeps the rate of a currency.
+func (c *Cache) Put(currency, rate string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries[currency] = entry{rate, time.Now().Add(c.ttl)}
+}
+-- main.go --
+package main
+
+import (
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"time"
+)
+
+func main() {
+	config, err := Load()
+	if err != nil {
+		log.Fatal(err)
+	}
+	cache := NewCache(config.TTL)
+	client := &http.Client{Timeout: 10 * time.Second}
+	http.HandleFunc("GET /rates/{currency}", func(w http.ResponseWriter, r *http.Request) {
+		currency := r.PathValue("currency")
+		rate, ok := cache.Get(currency)
+		if !ok {
+			rate, err := ask(client, config.BankURL, currency)
+			if err != nil {
+				http.Error(w, "the bank does not answer", http.StatusBadGateway)
+				return
+			}
+			cache.Put(currency, rate)
+			fmt.Fprintln(w, rate)
+			return
+		}
+		fmt.Fprintln(w, rate)
+	})
+	log.Fatal(http.ListenAndServe(config.Addr, nil))
+}
+
+func ask(client *http.Client, bank, currency string) (string, error) {
+	response, err := client.Get(bank + "/" + currency)
+	if err != nil {
+		return "", err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("status %d", response.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(response.Body, 64))
+	return string(body), err
+}
+-- deploy/staging.env --
+RATES_ADDR=:8080
+RATES_BANK_URL=https://sandbox.bank.example.com/rates
+RATES_TTL=5
+-- deploy/production.env --
+RATES_ADDR=:8080
+RATES_BANK_URL=https://api.bank.example.com/rates
+# The contract with the shops: no rate is older than a minute.
+RATES_TTL=60
+-- deploy/compose.yaml --
+services:
+  rates:
+    image: registry.example.com/rates:${RATES_VERSION:?}
+    env_file: ${RATES_ENVIRONMENT:?}.env
+    ports: ["8080:8080"]
+    restart: unless-stopped

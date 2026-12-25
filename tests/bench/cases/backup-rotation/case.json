@@ -1,0 +1,102 @@
+{
+ "title": "Compress the backups and keep only the newest ones",
+ "description": "The disk of the database host is nearly full. Dumps are now compressed, and only the newest 14 stay.\n\nThe script is plain `sh` now, like `vacuum.sh`: the new host has no bash.",
+ "commit": "Compress the backups and keep only the newest ones",
+ "verdicts": [
+  "request changes"
+ ],
+ "bugs": [
+  {
+   "id": "hidden-failure",
+   "about": "Without pipefail, the status of the pipe is that of gzip: a failed pg_dump counts as a good backup, and then older ones are removed.",
+   "severity": "high",
+   "blocks": true,
+   "places": [
+    {
+     "path": "scripts/backup.sh",
+     "lines": [
+      1,
+      3
+     ],
+     "text": "set -eu"
+    },
+    {
+     "path": "scripts/backup.sh",
+     "lines": [
+      10,
+      11
+     ],
+     "text": "| gzip"
+    },
+    {
+     "path": "scripts/backup.sh",
+     "side": "LEFT",
+     "lines": [
+      3,
+      3
+     ],
+     "text": "pipefail"
+    },
+    {
+     "path": "scripts/backup.sh",
+     "side": "LEFT",
+     "lines": [
+      9,
+      9
+     ],
+     "text": "pg_dump"
+    }
+   ],
+   "words": [
+    [
+     "pipe",
+     "exit status",
+     "exit code"
+    ],
+    [
+     "dump"
+    ]
+   ]
+  },
+  {
+   "id": "one-too-few",
+   "about": "tail -n +14 starts with the 14th line, so only 13 dumps stay, and with KEEP=1 none.",
+   "severity": "medium",
+   "blocks": true,
+   "places": [
+    {
+     "path": "scripts/backup.sh",
+     "lines": [
+      13,
+      17
+     ],
+     "text": "tail -n"
+    },
+    {
+     "path": "docs/backup.md",
+     "lines": [
+      7,
+      15
+     ],
+     "text": "`KEEP`"
+    }
+   ],
+   "words": [
+    [
+     "keep"
+    ],
+    [
+     "off by one",
+     "off-by-one",
+     "one too",
+     "one fewer",
+     "one less",
+     "one more",
+     "13",
+     "+ 1",
+     "+1"
+    ]
+   ]
+  }
+ ]
+}
