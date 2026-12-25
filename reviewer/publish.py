@@ -317,10 +317,13 @@ def _failed(context: Context, job: Job, found: list[Note]) -> None:
     command = job.plan.command if job.plan else context.request.command
     if command in records.served(found):
         return
-    reason = f"The review failed ([log]({job.run_url})). Comment `/review` to try again."
+    # A run that a comment started belongs to the default branch, so only a repeated one takes the red
+    # job of an automatic run off the pull request.
+    again = "Comment `/review`" if command else "Choose **Re-run failed jobs** in the log, or comment `/review`,"
+    reason = f"The review failed ([log]({job.run_url})). {again} to try again."
     if job.limit_resets is not None:
         until = f" until {datetime.fromtimestamp(job.limit_resets, UTC):%d %B, %H:%M} UTC" if job.limit_resets else ""
-        reason = f"The Claude plan has no usage left{until}. Comment `/review` after that."
+        reason = f"The Claude plan has no usage left{until} ([log]({job.run_url})). {again} after that."
     reviewed = job.plan.identity if job.plan else None
     title = f"Not reviewed: {reviewed.head[:7]}" if reviewed else "Not reviewed"
     _finish(context, found, command, _notify(context, found, Notice(title, reason, FAILED, reviewed), command))

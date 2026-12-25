@@ -149,6 +149,12 @@ def test_used_up_plan_is_explained() -> None:
     assert "no usage left until 23 December, 20:38 UTC" in github.comments[0]["body"]
 
 
+def test_failure_of_an_automatic_review_recommends_to_repeat_the_run() -> None:
+    github = FakeGitHub(pull())
+    end(github, begin(github), result="failure")
+    assert "Choose **Re-run failed jobs** in the log, or comment `/review`, to try again." in github.summary
+
+
 def test_reaction_shows_the_newest_result() -> None:
     github = FakeGitHub(pull(head=A))
     github.reactions.append({"id": 99, "content": "heart", "user": {"login": "owner"}})
