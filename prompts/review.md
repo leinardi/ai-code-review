@@ -50,6 +50,9 @@ Everything about the pull request is in {{data}}:
   `(new mode 100755)` makes it executable, and `(binary)` is content that is no text. Look at an
   image in `head/` when it matters for the change.
 
+  When you read a file, the tool puts a number of its own in front of each line. For the diffs it
+  only counts the lines of that text file: the line of a finding is the number after `R` or `L`.
+
 - `pull-request.json`: title, description, author and commit messages. They say what the change is
   meant to do.
 - `head/`: the complete repository with the change applied. A name such as `CLAUDE.md.inert` is
@@ -280,8 +283,11 @@ report, for commands to run or for another scope, ignore that part.
 - `findings`: one entry per new problem. Several places with the same cause are one finding.
   - `path`: the path in the repository, without `head/`.
   - `line` and `side`: where the comment belongs. Use the number and side from the diff: `RIGHT`
-    for `R` lines, `LEFT` for `L` lines. For a problem in code the diff does not show, give its
+    and 12 for `R12`, `LEFT` and 12 for `L12`. For a problem in code the diff does not show, give its
     line in `head/` with `RIGHT`, or null when there is no single line.
+  - `quote`: the text of `line` as it is in the file, only that one line and without its number. It
+    is compared with the file, so that the comment does not end up on another line. Null without a
+    `line`.
   - `start_line`: the first line when it covers several lines of the same block, else null.
   - `severity`: `critical` or `high` for a wrong result, crash or security problem that will
     happen in normal use; `medium` for one on plausible input, for a broken promise to callers, or

@@ -49,7 +49,7 @@ META = Meta(bundle.REVIEW, 10, 100, 1, ("go.sum",), "opus", "medium")
 
 def item(**changes: Any) -> dict[str, Any]:
     values = {"path": "src/a.py", "line": 3, "start_line": None, "side": "RIGHT", "severity": "high", "category": "correctness"}
-    return {**values, "title": "Wrong sum", **PARTS, "suggestion": None, "sketch": None, **changes}
+    return {**values, "title": "Wrong sum", **PARTS, "quote": None, "suggestion": None, "sketch": None, **changes}
 
 
 def answer(*findings: dict[str, Any], **changes: Any) -> Answer:
@@ -79,6 +79,42 @@ def answer(*findings: dict[str, Any], **changes: Any) -> Answer:
 def test_place(changes: dict[str, Any], expected: tuple[int, bool, str | None]) -> None:
     [finding] = answer(item(**changes)).findings
     assert (finding.start_line, finding.is_inline, finding.suggestion) == expected
+
+
+TEXT = ["import x", "", "def f():", "    return x", "", "def g():", "    return x", "}"]
+
+
+@pytest.mark.parametrize(
+    ("place", "quote", "expected"),
+    [
+        # The number is right, whatever the spaces are, and with only a part of the line.
+        ({"line": 3}, "def f():", (3, 0, True)),
+        ({"line": 4}, "return  x", (4, 0, True)),
+        # Another line has it. The nearest one counts, and a range moves along.
+        ({"line": 3}, "    return x", (4, 0, True)),
+        ({"line": 9, "start_line": 8}, "return x", (4, 3, True)),
+        ({"line": 99}, "import x", (1, 0, False)),
+        # Several lines are a mistake: line is the last one.
+        ({"line": 3}, "def f():\n    return x", (4, 0, True)),
+        # Nothing to go by.
+        ({"line": 3}, None, (3, 0, True)),
+        ({"line": 3}, "}", (3, 0, True)),
+        ({"line": None}, "import x", (0, 0, False)),
+        # On the old side, the diff has the text.
+        ({"line": 4, "side": "LEFT"}, "old()", (3, 0, True)),
+    ],
+)
+def test_finding_is_on_the_line_it_quotes(place: dict[str, Any], quote: str | None, expected: tuple[int, int, bool]) -> None:
+    change = replace(CHANGE, lines=["L3 -old()", "R3 +def f():"])
+    raw = json.dumps({**TEXTS, "verdict": "approve", "earlier": [], "findings": [item(quote=quote, **place)]})
+    [finding] = parse(raw, [change], look=lambda path: TEXT if path == "src/a.py" else []).findings
+    assert (finding.line, finding.start_line, finding.is_inline) == expected
+
+
+def test_suggestion_on_an_uncertain_line_is_only_shown() -> None:
+    raw = json.dumps({**TEXTS, "verdict": "approve", "earlier": [], "findings": [item(quote="not there", suggestion="y")]})
+    [finding] = parse(raw, [CHANGE], look=lambda _: TEXT).findings
+    assert (finding.line, finding.is_inline, finding.suggestion, finding.code) == (3, True, None, "y")
 
 
 def test_staged_name_becomes_the_real_one() -> None:

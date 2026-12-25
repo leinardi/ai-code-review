@@ -307,6 +307,15 @@ def result(rounds: Round, *findings: tuple[str, int | None]) -> str:
     return verdict.of(answer)
 
 
+def test_quoted_line_is_looked_up_in_the_file(rounds: Round) -> None:
+    rounds.change.repo.commit({"a.py": "one = 1\ntwo = 2\nthree = 3\n"})
+    plan = Plan(RUN, "", Identity(rounds.change.repo.git("rev-parse", "HEAD"), "main", rounds.change.base))
+    git = rounds.change.repo.bare
+    assert cli._lines(git, plan, "a.py") == ["one = 1", "two = 2", "three = 3", ""]
+    # Claude can name anything.
+    assert [cli._lines(git, plan, path) for path in ("none.py", "a\0b", "../a.py", "")] == [[], [], [], []]
+
+
 def test_lock_file_alone_is_a_new_round(rounds: Round) -> None:
     """By a person, with nothing else in the push and without approvals."""
     rounds.change.repo.commit({"Cargo.lock": LOCK.format("1.0.0"), "old.py": "parser.read()\n"})

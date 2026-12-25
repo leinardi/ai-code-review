@@ -26,9 +26,11 @@ pull request is ever part of a command line.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import secrets
+import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -222,6 +224,16 @@ def _measured(git: Git, plan: Plan, since: str, excluded: Sequence[str]) -> tupl
     return bundle.measure(git, _identity(plan), excluded, limit, since)
 
 
+def _measured_now(git: Git, plan: Plan, since: str, excluded: Sequence[str], current: Ledger | None) -> tuple[Meta, list[Change]]:
+    """Like _measured. But when the whole pull request has nothing to review, a later round has nothing either:
+    Claude would get an empty diff, and approve files that nobody has looked at. Only an open finding still
+    needs its answer.
+    """
+    reviewed, is_open = _identity(plan), current is not None and bool(current.open)
+    is_empty = not is_open and not diff.files(git, reviewed.merge_base, reviewed.head, excluded)
+    return _measured(git, plan, "" if is_empty else since, excluded)
+
+
 def _identity(plan: Plan) -> Identity:
     if plan.identity is None:
         raise ValueError("a review without an identity")
@@ -399,10 +411,10 @@ def _changes_settings(git: Git, reviewed: Identity) -> bool:
     return any(diff.blob(git, reviewed.merge_base, name) != diff.blob(git, reviewed.head, name) for name in settings.FILES)
 
 
-def _plain_file(git: Git, commit: str, name: str) -> bytes:
+def _plain_file(git: Git, commit: str, name: str, largest: int = settings.LARGEST) -> bytes:
     """Its content, or nothing if it is none that counts."""
     mode, blob = diff.blob(git, commit, name)
-    is_usable = mode in diff.REGULAR and int(git.run("cat-file", "-s", blob)) <= settings.LARGEST
+    is_usable = mode in diff.REGULAR and int(git.run("cat-file", "-s", blob)) <= largest
     return git.run("cat-file", "blob", blob) if is_usable else b""
 
 
@@ -535,7 +547,7 @@ def run_bundle() -> int:
     locked = locks.read(git, since or reviewed.merge_base, reviewed.head, excluded)
     is_all_new = bool(gained) or is_update or _has_new_pin(git, plan, since, excluded)
     _write_state(work, since, current, locked, excluded, is_all_new=is_all_new)
-    meta, changes = _measured(git, plan, since, excluded)
+    meta, changes = _measured_now(git, plan, since, excluded, current)
     if meta.status == bundle.NOTHING and is_update:
         # The release notes are worth a look, also when only lock files change.
         meta = replace(meta, status=bundle.REVIEW)
@@ -570,6 +582,16 @@ def run_bundle() -> int:
     return 0
 
 
+def _lines(git: Git, plan: Plan, path: str) -> list[str]:
+    """The lines of a file that Claude names, with the change applied."""
+    try:
+        content = _plain_file(git, _identity(plan).head, path, staging.LARGEST_FILE)
+    except (ValueError, subprocess.CalledProcessError):
+        # Such as ../a or a name with a null byte. It is only text from an answer.
+        return []
+    return content.decode("utf-8", errors="replace").split("\n") if content else []
+
+
 def run_check_answer() -> int:
     """The last step that knows the tokens: nothing leaves the job with one of them in it."""
     raw = Path(os.environ["ANSWER_FILE"]).read_text(encoding="utf-8")
@@ -581,7 +603,7 @@ def run_check_answer() -> int:
         # With a new state of the target branch or a new dependency, a problem in old code can be new.
         news = None if state["is_all_new"] else _news(git, plan, state["since"], excluded)
         locked = {(path, side, line) for path, side, line in state["locked"]}
-        answer = contract.parse(raw, changes, news, state["known"], locked)
+        answer = contract.parse(raw, changes, news, state["known"], locked, functools.partial(_lines, git, plan))
     except InvalidAnswer as error:
         print(f"::error::Claude's answer cannot be used: {error}")
         return 1
