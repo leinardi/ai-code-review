@@ -74,6 +74,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Two cases of the benchmark are commits of this repository.
+          fetch-depth: 0
           persist-credentials: false
 
       # The oldest Python the actions support: they run on the runner's own python3.
