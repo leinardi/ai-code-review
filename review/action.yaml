@@ -134,7 +134,7 @@ runs:
     # Claude can read. Go back to releases with the first one that has these commits.
     - name: Run Claude
       id: claude
-      uses: anthropics/claude-code-action@d5bb3f4e60fb9de377ffdd760488cd5aaa44232a # 23 commits after v1.0.298
+      uses: anthropics/claude-code-action@a1c1ca95b1c7d4bc259239f197fef687e3c00ebf # 23 commits after v1.0.298
       env:
         ACTIONS_STEP_DEBUG: "false"
       with:
