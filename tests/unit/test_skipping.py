@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -329,6 +330,18 @@ def test_paused_version_gets_a_notice(runs: Runs) -> None:
     # That is what /review is for.
     runs.publish(CLEAN, command=runs.ask(70))
     assert (runs.states[-1], runs.check, "Paused" in runs.github.summary) == ("APPROVED", checks.GREEN, False)
+
+
+def test_check_of_a_paused_version_says_so_whoever_sets_it(runs: Runs) -> None:
+    runs.github.files[FILE] = '{"approve": true, "review": {"pause-after": 1}}'
+    runs.publish(CLEAN)
+    runs.push(B)
+    finish(runs, plan(runs), replace(PAUSE, limit=1))
+    published = runs.github.checks[-1]["output"]
+    assert (runs.check, published["title"]) == (checks.RED, "Paused")
+    assert "pause after 1 round. Comment `/review` for one more." in published["summary"]
+    runs.reconcile()
+    assert (runs.check, runs.github.checks[-1]["output"]) == (checks.RED, published)
 
 
 @pytest.mark.parametrize("is_pushed", [True, False])

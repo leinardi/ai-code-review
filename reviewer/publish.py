@@ -113,13 +113,15 @@ class Outcome:
     """What one publish job came to. is_done is false when the review failed.
 
     The rest is for the reaction and the check. is_unreviewed: this version has no review. is_waiting: that is
-    no failure. is_late: the pull request has a newer version, and only a run of that one may speak for it.
+    no failure. paused_after: this version waits because there were so many rounds. is_late: the pull request
+    has a newer version, and only a run of that one may speak for it.
     """
 
     is_done: bool
     reaction: str
     is_unreviewed: bool = False
     is_waiting: bool = False
+    paused_after: int = 0
     is_late: bool = False
 
 
@@ -173,7 +175,7 @@ def publish(context: Context, job: Job) -> bool:
     # Without a result of its own, this run shows the last one.
     shown = _last_result(context) if done.reaction in (reactions.KEEP, reactions.NOTHING) else ""
     reactions.finish(context.api, context.pr, context.app, shown or done.reaction)
-    _set_check(context, is_unreviewed=done.is_unreviewed, is_waiting=done.is_waiting, is_late=done.is_late)
+    _set_check(context, is_unreviewed=done.is_unreviewed, is_waiting=done.is_waiting, paused_after=done.paused_after, is_late=done.is_late)
     return done.is_done
 
 
@@ -193,10 +195,10 @@ def _last_result(context: Context) -> str:
     return verdict.REACTIONS[current.result]
 
 
-def _set_check(context: Context, *, is_unreviewed: bool, is_waiting: bool = False, is_paused: bool = False, is_late: bool = False) -> bool:
+def _set_check(context: Context, *, is_unreviewed: bool, is_waiting: bool = False, paused_after: int = 0, is_late: bool = False) -> bool:
     """Whether the check says all there is to say. is_unreviewed: without a round to go by, it is red.
     is_waiting: no review has failed, so it is red only for a reason to skip, which can be gone by now, or
-    with is_paused. is_late: this run is about an older version, so it only starts a check that is not there.
+    with paused_after, the number of rounds. is_late: this run is about an older version, so it only starts a check that is not there.
     """
     if not (context.is_guarding and context.has_checks):
         return True
@@ -208,8 +210,8 @@ def _set_check(context: Context, *, is_unreviewed: bool, is_waiting: bool = Fals
         why = checks.WAITING if is_waiting else None
         if reason:
             why = (checks.RED, "Skipped", f"No review, because {reason}. Comment `/review` to get one.")
-        elif is_paused:
-            why = (checks.RED, "Paused", render.paused(context.policy.pause_after))
+        elif paused_after:
+            why = (checks.RED, "Paused", render.paused(paused_after))
         checks.unreviewed(context.api, context.app, context.pr, why)
     return is_settled
 
@@ -223,7 +225,8 @@ def reconcile(context: Context, *, may_review: bool) -> None:
     pull, current = context.api.get(f"pulls/{context.pr}"), ledger.read(found)
     is_skipped = bool(context.policy.skip.reason(pull))
     is_paused = current is not None and 0 < context.policy.pause_after <= current.round
-    if _set_check(context, is_unreviewed=True, is_waiting=True, is_paused=is_paused) or records.pending(found):
+    paused_after = context.policy.pause_after if is_paused else 0
+    if _set_check(context, is_unreviewed=True, is_waiting=True, paused_after=paused_after) or records.pending(found):
         return
     if pull["draft"] or is_skipped or is_paused:
         return
@@ -407,6 +410,8 @@ def _planned(context: Context, job: Job, plan: Plan, found: list[Note]) -> Outco
         return Outcome(True, _unchanged(context, meta, plan.identity, found))
     if meta.status not in (bundle.REVIEW, bundle.EXEMPT):
         _not_reviewable(context, plan, meta, found)
+        if meta.status == bundle.PAUSED:
+            return Outcome(True, reactions.NOTHING, is_unreviewed=True, is_waiting=True, paused_after=meta.limit)
         return Outcome(True, reactions.NOTHING, is_unreviewed=True)
     answer = render.EXEMPT if meta.is_exempt else answer
     return Outcome(True, _reviewed(context, Result(answer, meta, plan.identity, plan.command), found)) if answer else None
