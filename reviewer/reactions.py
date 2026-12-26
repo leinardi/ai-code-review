@@ -48,6 +48,17 @@ def start(api: Api, pr: int) -> None:
         print(f"::warning::No reaction: {error}")
 
 
+def stop(api: Api, pr: int, app: str) -> None:
+    """Takes the eyes away, and leaves a result. The log says what it did."""
+    try:
+        working = _own(api, pr, app).get(WORKING)
+        if working is not None:
+            api.delete(f"issues/{pr}/reactions/{working}")
+        print("The App has no 👀 there." if working is None else "The App's 👀 is removed.")
+    except GitHubError as error:
+        print(f"::warning::The App's 👀 may still be there: {error}")
+
+
 def finish(api: Api, pr: int, app: str, result: str, *, has_worked: bool = True) -> None:
     """Shows the result, or one of KEEP and NOTHING. Without has_worked, the eyes are those of another run."""
     try:

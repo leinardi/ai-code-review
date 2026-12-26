@@ -29,10 +29,11 @@ from typing import Any
 import pytest
 
 from fakes import APP, FORK, REPO, FakeGitHub, pull
-from reviewer import bundle, notes, publish, reactions, records, start
+from reviewer import bundle, cli, notes, publish, reactions, records, start
 from reviewer.bundle import Meta
 from reviewer.command import Options
 from reviewer.contract import Account, Answer, Finding
+from reviewer.github import GitHubError
 from reviewer.settings import Settings
 from reviewer.start import Plan, Request
 
@@ -181,6 +182,28 @@ def test_reaction_shows_the_newest_result() -> None:
     end(github, begin(github), answer=Answer("Fine.", "approve", (), (Account("r1.1", "fixed", "Gone."),)))
     assert own() == ["+1"]
     assert len(github.reactions) == 2
+
+
+def test_cancelled_run_takes_only_the_eyes_of_the_app(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    github = FakeGitHub(pull())
+    for name, value in {"PR": "7", "APP_SLUG": APP}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(cli, "_api", lambda: github)
+    github.reactions.append({"id": 99, "content": "eyes", "user": {"login": "owner"}})
+    end(github, begin(github))
+    reactions.start(github, 7)
+    for text in ("The App's 👀 is removed.", "The App has no 👀 there."):
+        assert cli.main(["cancelled"]) == 0
+        assert [item["content"] for item in github.reactions] == ["eyes", "-1"]
+        assert capsys.readouterr().out == f"{text}\n"
+
+    def fail(_: str) -> None:
+        raise GitHubError(403, "x")
+
+    # Only decoration, so the job does not fail. It says that it did nothing.
+    github.on_read = fail
+    assert cli.main(["cancelled"]) == 0
+    assert capsys.readouterr().out.startswith("::warning::The App's 👀 may still be there: ")
 
 
 def test_no_reaction_for_older_code() -> None:

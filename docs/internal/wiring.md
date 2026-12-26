@@ -1,6 +1,6 @@
 # How the jobs work together
 
-The reusable workflow `review.yaml` has four jobs, and `resolve.yaml` is an optional extra. No job
+The reusable workflow `review.yaml` has five jobs, and `resolve.yaml` is an optional extra. No job
 holds both secrets.
 
 | Job | Holds | Does |
@@ -8,6 +8,7 @@ holds both secrets.
 | `gate` | the App's key | reads the settings, authorises, and records a `/review` command; passes a `/review accept` on to `publish` |
 | `review` | the Claude token, a read-only `GITHUB_TOKEN` and, if set, the read-only `related-token` | runs Claude on inert files |
 | `publish` | the App's key | posts the result, once, on the commit that was reviewed; accepts findings, see [Acceptances](#acceptances) |
+| `cancelled` | the App's key | takes 👀 away when somebody cancels the run |
 | `reconcile` | the App's key | looks at the check of a pull request again, see [Approvals](#approvals) |
 | `resolve` | a `GITHUB_TOKEN` with `contents: write` | resolves the App's own review threads |
 
@@ -415,11 +416,18 @@ rules keep the result right anyway:
   when that says nothing about the newer one yet.
 - **A closed pull request without its target branch** has nothing left to compare: deleting the
   branch closes it. `identity.of()` raises `Gone` for that and for nothing else, and the jobs end
-  quietly. One that is closed while its review runs, and still has the branch, gets that review as
-  usual, and its approval.
+  quietly. Only `claude-code-action` still fails when the branch goes in the seconds before Claude
+  starts, because it fetches it. One that is closed while its review runs, and still has the branch,
+  gets that review as usual, and its approval.
 - **Publishing is one at a time per pull request**, with `queue: max` so that no waiting job is
   dropped. An acceptance waits there too. It cancels no running review, whose new findings then
   block.
+- **A cancellation by hand** is one of the whole run, and starts the job `cancelled` when `publish`
+  has ended. A newer review cancels only the job `review`, through its concurrency group, and 👀 is
+  then that one's. The order of the gates would not tell whose it is. `publish` has `always()`, so a
+  review that was finished before the cancellation, or an acceptance, is still published. That way
+  it always gets to the look after a check turned green. A cancelled `/review` stays open, and the
+  next run serves it.
 - **A fork's `/review` is bound to the commit the gate saw**, and has a concurrency group of its
   own.
 
@@ -624,7 +632,14 @@ Run on 2026-12-23, with a fake Claude API in place of the real one.
 | Three reviews that end while the first is still being published | one result each, none lost: the older two as comments that name their commit |
 | The gate run again for the same command | the same single record, nothing posted twice |
 | A review that fails, and one that times out | "Not reviewed", and the run fails |
-| A review cancelled by hand | nothing is posted |
+| A review cancelled by hand | nothing is posted; on 2026-12-26 with the job `cancelled`: it starts after `publish` has ended and 👀 is gone |
+| A push during a review, on 2026-12-26 | in the older run, `cancelled` is skipped; 👀 stays until the newer result |
+| A slow gate for push A, finishing while B is reviewed, on 2026-12-26 | the same: B's `cancelled` is skipped, and 👀 stays until A's run has its result |
+| A run cancelled by hand after its review, before `publish` starts and while it works, on 2026-12-26 | the review is published, and its reaction stays |
+| A run that ended after posting, then an amended message, on 2026-12-26 | the reaction, the check and the summary show the result, without Claude |
+| A push after as many rounds as `pause-after`, on 2026-12-26 | the check says "Paused" |
+| The target branch deleted while Claude works, and before `publish`, on 2026-12-26 | every job ends green, nothing is posted, 👀 is gone |
+| The target branch deleted before Claude has started, on 2026-12-26 | the review fails, because `claude-code-action` fetches that branch; 👀 is gone |
 | The same head, retargeted to another branch | reviewed again |
 | A draft: opened, pushed to, marked ready | reviewed, skipped, reviewed |
 | A Dependabot pull request | reviewed, also by `claude-code-action`'s own access check |

@@ -42,6 +42,7 @@ def test_no_job_holds_both_secrets() -> None:
         "gate": {"app-private-key"},
         "review": {"claude-code-oauth-token", "related-token"},
         "publish": {"app-private-key"},
+        "cancelled": {"app-private-key"},
         "reconcile": {"app-private-key"},
     }
 
@@ -70,6 +71,14 @@ def test_an_acceptance_is_published_without_a_review() -> None:
     assert "value: ${{ steps.gate.outputs.accept }}" in (ROOT / "gate/action.yaml").read_text(encoding="utf-8")
 
 
+def test_eyes_go_only_when_somebody_cancels_the_run() -> None:
+    """A newer review cancels the review job alone. After publish, so that nothing is left to come."""
+    found = jobs("review.yaml")["cancelled"]
+    assert "    if: cancelled() && needs.gate.outputs.run == 'true'\n" in found
+    assert "    needs: [gate, review, publish]\n" in found
+    assert "concurrency" not in found
+
+
 def test_review_can_write_nothing() -> None:
     assert ": write" not in jobs("review.yaml")["review"]
     assert "secrets." not in jobs("resolve.yaml")["resolve"]
@@ -78,10 +87,19 @@ def test_review_can_write_nothing() -> None:
 def test_app_tokens_cannot_write_code() -> None:
     """The App may have contents: write, so that GitHub counts its approvals. No job uses it."""
     holders = [path for path in ROOT.glob("*/action.yaml") if "create-github-app-token" in path.read_text(encoding="utf-8")]
-    assert {path.parent.name for path in holders} == {"gate", "publish", "reconcile"}
+    assert {path.parent.name for path in holders} == {"gate", "publish", "reconcile", "cancelled"}
     for path in holders:
+        if path.parent.name == "cancelled":
+            assert re.findall(r"permission-(.*)", path.read_text(encoding="utf-8")) == ["pull-requests: write"]
+            continue
         # Without any permission, a token gets everything the App has.
         assert re.findall(r"permission-contents: (.*)", path.read_text(encoding="utf-8")) == ["read", "read"], path
+
+
+def test_every_action_gets_updates() -> None:
+    text = (ROOT / ".github/dependabot.yml").read_text(encoding="utf-8")
+    listed = re.findall(r'^      - "/([a-z]+)"$', text, flags=re.MULTILINE)
+    assert listed == sorted(path.parent.name for path in ROOT.glob("*/action.yaml"))
 
 
 def test_the_unchecked_answer_is_never_a_variable() -> None:

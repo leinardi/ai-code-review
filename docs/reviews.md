@@ -47,8 +47,8 @@ The App reacts to the pull request itself:
 
 When a run ends without a review of the newest version, because that is skipped or too large, for
 example, or the review failed, a reaction to an older one goes. After a push that starts no run,
-such as one to a draft or from a fork, it stays until the next review. When a repeated review fails,
-the last result of the same version stays.
+such as one to a draft or from a fork, it stays until the next review. When somebody cancels the
+run, only 👀 goes. When a repeated review fails, the last result of the same version stays.
 
 ## The summary
 

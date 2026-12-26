@@ -25,6 +25,6 @@ the pull request that no longer shares its commit, for `reconcile`.
 A `/review` from the App itself counts only when `reconcile` queued it.
 
 Used by `review.yaml`; the inputs and outputs are described in [action.yaml](action.yaml). Only
-`gate`, `publish` and `reconcile` get the App's key. The token asks for contents read, issues write
-and pull-requests write, and with `approve` on for checks write. While the settings cannot be used,
-an App without that permission gets a token without it.
+`gate`, `publish`, `reconcile` and `cancelled` get the App's key. The token of the first three asks
+for contents read, issues write and pull-requests write, and with `approve` on for checks write.
+While the settings cannot be used, an App without that permission gets a token without it.

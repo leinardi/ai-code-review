@@ -725,6 +725,12 @@ def run_publish() -> int:
     return 0 if _is_read(context, look) and is_done else 1
 
 
+def run_cancelled() -> int:
+    """After somebody has cancelled the run. Whatever publish still had to say is there by now."""
+    reactions.stop(_api(), int(os.environ["PR"]), os.environ["APP_SLUG"])
+    return 0
+
+
 def run_reconcile() -> int:
     """For a pull request that shared its check with another one, which is gone."""
     request = Request(gate.AUTO, "", int(os.environ["PR"]), 0, "")
@@ -753,6 +759,7 @@ COMMANDS: dict[str, Callable[[], int]] = {
     "check-session": run_check_session,
     "serve-related": run_serve_related,
     "publish": run_publish,
+    "cancelled": run_cancelled,
     "reconcile": run_reconcile,
     "resolve": run_resolve,
 }

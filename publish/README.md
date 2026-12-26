@@ -22,7 +22,8 @@ whether another run already posted this result and whether the pull request has 
   accepted. Summary, approval, check and threads follow from the receipt. See
   [Acceptances](../docs/internal/wiring.md#acceptances).
 - After a failed or timed-out review the summary says "Not reviewed", and the run fails.
-- After a cancellation nothing new is posted, and a `/review` stays open for the next run.
+- After a cancelled review nothing new is posted, and a `/review` stays open for the next run. The
+  job [cancelled](../cancelled/README.md) takes 👀 away when it was the whole run.
 
 The inputs and outputs are described in [action.yaml](action.yaml). Its App token is that of
 [gate](../gate/README.md).
