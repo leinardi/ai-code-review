@@ -138,6 +138,15 @@ class Runs:
         assert known is None or summary.digest(self.notes) in ("", acceptance.digest(known))
         return code
 
+    def finish(
+        self, plan: start.Plan | None, meta: Meta | None = None, answer: Answer | None = None, *, result: str = "success", target: str = ""
+    ) -> bool:
+        """A publish job with what its review job has left, however long ago that was."""
+        look = settings.Reader(self.github)
+        request = replace(self.request(plan.command if plan else 0), target=target)
+        context = publish.Context(self.github, REPO, APP, request, look(), look)
+        return publish.publish(context, publish.Job(result, plan, meta, answer, "https://run.test"))
+
     def reconcile(self) -> None:
         for name, value in {
             "PR": "7",
@@ -285,22 +294,18 @@ def test_failed_command_keeps_the_result_of_the_same_version(runs: Runs) -> None
 
 
 def test_repeated_run_finds_the_reaction_of_the_summary_it_writes_again(runs: Runs) -> None:
-    plan, look = runs.plan(), settings.Reader(runs.github)
-    context = publish.Context(runs.github, REPO, APP, runs.request(0), look(), look)
-    job = publish.Job("success", plan, META, WRONG, "https://run.test")
-    publish.publish(context, job)
+    plan = runs.plan()
+    runs.finish(plan, META, WRONG)
     runs.delete_summary()
     runs.github.reactions.clear()
-    publish.publish(context, job)
+    runs.finish(plan, META, WRONG)
     assert (len(runs.github.reviews), runs.record.result, runs.reactions) == (1, verdict.CHANGES, ["-1"])
 
 
 def test_skipped_run_on_a_closed_pull_request_leaves_the_reaction(runs: Runs) -> None:
     runs.publish(CLEAN)
     runs.push(A, state="closed")
-    look = settings.Reader(runs.github)
-    context = publish.Context(runs.github, REPO, APP, runs.request(0), look(), look)
-    publish.publish(context, publish.Job("success", start.Plan(start.SKIPPED, "x", Identity(A, "main", "m" * 40)), None, None, ""))
+    runs.finish(start.Plan(start.SKIPPED, "x", Identity(A, "main", "m" * 40)))
     assert runs.reactions == ["+1"]
 
 

@@ -192,6 +192,13 @@ def unreviewed(api: Api, app: str, pr: int, why: tuple[str, str, str] | None = N
         report(api, app, code, why or (RED, "Not reviewed", f"See #{pr} for the reason."))
 
 
+def start(api: Api, app: str, pr: int) -> None:
+    """Sets the check of code that has none yet. Whoever comes from an older version knows no more than that."""
+    pull = api.get(f"pulls/{pr}")
+    if _own(api, app, (pull["head"]["sha"], pull["base"]["ref"])) is None:
+        unreviewed(api, app, pr, WAITING)
+
+
 def _reset(api: Api, repo: str, app: str, pr: int, now: Identity, basis: str) -> None:  # noqa: PLR0913, PLR0917
     """Takes back a green check from before, when a pull request returns to an older commit or target, or when
     its review had other settings.

@@ -65,6 +65,13 @@ COMMENT = "COMMENT"
 APPROVE = "APPROVE"
 REQUEST_CHANGES = "REQUEST_CHANGES"
 FAILED = "not-reviewed"
+# Why a run has no review, by what it has found.
+_NO_REVIEW = {
+    bundle.TOO_LARGE: "the change is too large",
+    bundle.NOTHING: "there is nothing to review",
+    bundle.PAUSED: "the automatic reviews pause",
+    bundle.UNCHANGED: "nothing is new since the last review",
+}
 _HIDE = "mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: OUTDATED}) { minimizedComment { isMinimized } } }"
 
 
@@ -99,6 +106,21 @@ class Result:
     meta: Meta
     reviewed: Identity
     command: int
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What one publish job came to. is_done is false when the review failed.
+
+    The rest is for the reaction and the check. is_unreviewed: this version has no review. is_waiting: that is
+    no failure. is_late: the pull request has a newer version, and only a run of that one may speak for it.
+    """
+
+    is_done: bool
+    reaction: str
+    is_unreviewed: bool = False
+    is_waiting: bool = False
+    is_late: bool = False
 
 
 @dataclass(frozen=True)
@@ -147,37 +169,41 @@ def publish(context: Context, job: Job) -> bool:
             # The eyes can be those of the run that has cancelled this one.
             reactions.finish(context.api, context.pr, context.app, result, has_worked=False)
         return True
-    is_done, reaction = _post(context, job, found)
+    done = _post(context, job, found)
     # Without a result of its own, this run shows the last one.
-    shown = _last_result(context) if reaction in (reactions.KEEP, reactions.NOTHING) else ""
-    reactions.finish(context.api, context.pr, context.app, shown or reaction)
-    is_skipped = job.result == "success" and job.plan is not None and job.plan.status == start_job.SKIPPED
-    # A pause that is not in the summary, because another run had more to say.
-    is_skipped = is_skipped or (job.result == "success" and job.meta is not None and job.meta.status == bundle.PAUSED and reaction == reactions.KEEP)
-    _set_check(context, is_unreviewed=is_skipped or reaction == reactions.NOTHING, is_waiting=is_skipped)
-    return is_done
+    shown = _last_result(context) if done.reaction in (reactions.KEEP, reactions.NOTHING) else ""
+    reactions.finish(context.api, context.pr, context.app, shown or done.reaction)
+    _set_check(context, is_unreviewed=done.is_unreviewed, is_waiting=done.is_waiting, is_late=done.is_late)
+    return done.is_done
 
 
 def _last_result(context: Context) -> str:
     """The reaction to the last round, or nothing when that is not about the pull request as it is now.
 
-    The notes are read again: this run can have written the summary only now.
+    The notes are read again: this run can have written the summary only now. It is about a reaction, so a call
+    that fails changes nothing else.
     """
-    pull, current = context.api.get(f"pulls/{context.pr}"), ledger.read(_notes(context))
-    if pull["state"] != "open" or current is None or current.newest(context.basis) != identity.of(context.api, pull):
+    try:
+        pull, current = context.api.get(f"pulls/{context.pr}"), ledger.read(_notes(context))
+        if pull["state"] != "open" or current is None or current.newest(context.basis) != identity.of(context.api, pull):
+            return ""
+    except GitHubError as error:
+        print(f"::warning::The last result is not known: {error}")
         return ""
     return verdict.REACTIONS[current.result]
 
 
-def _set_check(context: Context, *, is_unreviewed: bool, is_waiting: bool = False, is_paused: bool = False) -> bool:
+def _set_check(context: Context, *, is_unreviewed: bool, is_waiting: bool = False, is_paused: bool = False, is_late: bool = False) -> bool:
     """Whether the check says all there is to say. is_unreviewed: without a round to go by, it is red.
     is_waiting: no review has failed, so it is red only for a reason to skip, which can be gone by now, or
-    with is_paused.
+    with is_paused. is_late: this run is about an older version, so it only starts a check that is not there.
     """
     if not (context.is_guarding and context.has_checks):
         return True
     is_settled = checks.settle(context.api, context.repo, context.app, context.pr, context.look)
-    if is_unreviewed and not is_settled:
+    if is_late and not is_settled:
+        checks.start(context.api, context.app, context.pr)
+    elif is_unreviewed and not is_settled:
         reason = context.policy.skip.reason(context.api.get(f"pulls/{context.pr}")) if is_waiting else ""
         why = checks.WAITING if is_waiting else None
         if reason:
@@ -312,28 +338,83 @@ def _take_request_back(context: Context, current: Ledger) -> None:
         approval.dismiss_requests(context.api, context.pr, context.app, approval.ACCEPTED)
 
 
-def _post(context: Context, job: Job, found: list[Note]) -> tuple[bool, str]:
-    """Whether the review job did its work, and the reaction to its result."""
+def _is_late(context: Context, plan: Plan | None) -> bool:
+    """Whether the pull request has another version than the one that this run is about. A plan without a
+    version is no late one: nobody knows that then.
+    """
+    pull = context.api.get(f"pulls/{context.pr}")
+    if plan is None:
+        return bool(context.request.target) and pull["head"]["sha"] != context.request.target
+    return plan.identity is not None and identity.of(context.api, pull) != plan.identity
+
+
+def _without_round(job: Job) -> tuple[bool, str] | None:
+    """Whether a run that has no review to publish did its work, and why it has none. None when it has one."""
     plan, meta = job.plan, job.meta
     if job.result == "success" and plan is not None:
-        if why := _quiet_reason(context, plan, meta, found):
-            _drop(context, found, plan.command, why)
-            is_open = context.api.get(f"pulls/{context.pr}")["state"] == "open"
-            # An older reaction is about another version.
-            return True, reactions.NOTHING if is_open and meta is None else reactions.KEEP
         if plan.status != start_job.RUN:
-            return True, _moved(context, plan.command, found) if plan.status == start_job.MOVED else _without_notice(context, found)
-        if meta is not None and plan.identity is not None:
-            if meta.status == bundle.UNCHANGED:
-                return True, _unchanged(context, meta, plan.identity, found)
-            answer = render.EXEMPT if meta.is_exempt else job.answer
-            if meta.status not in (bundle.REVIEW, bundle.EXEMPT):
-                _not_reviewable(context, plan, meta, found)
-                return True, reactions.NOTHING
-            if answer is not None:
-                return True, _reviewed(context, Result(answer, meta, plan.identity, plan.command), found)
-    _failed(context, job, found)
-    return False, reactions.NOTHING
+            return True, plan.reason
+        if meta is not None and meta.status in _NO_REVIEW:
+            return True, _NO_REVIEW[meta.status]
+        if meta is not None and (meta.is_exempt or job.answer is not None):
+            return None
+    return False, "the review failed" if job.limit_resets is None else "the Claude plan has no usage left"
+
+
+def _post(context: Context, job: Job, found: list[Note]) -> Outcome:
+    """Writes what this run has to say."""
+    plan = job.plan
+    is_late = _is_late(context, plan)
+    if is_late and (missing := _without_round(job)):
+        # The summary and the ledger are about a newer version by now, or will be soon.
+        is_done, why = missing
+        command = plan.command if plan else context.request.command
+        answer = f"Not reviewed: {why} ([log]({job.run_url})). The pull request has a newer version.{_ask_again(context, command, found)}"
+        _close(context, found, command, job.run_url, answer)
+        return Outcome(is_done, reactions.KEEP, is_late=True)
+    done = None
+    if job.result == "success" and plan is not None:
+        done = _planned(context, job, plan, found) if plan.status == start_job.RUN else _not_planned(context, job, plan, found)
+    if done is None:
+        _failed(context, job, found)
+        return Outcome(False, reactions.NOTHING, is_unreviewed=True)
+    return replace(done, is_late=is_late or done.is_late)
+
+
+def _not_planned(context: Context, job: Job, plan: Plan, found: list[Note]) -> Outcome:
+    """The end of a run in which there was no review to do."""
+    if plan.status == start_job.SKIPPED:
+        _drop(context, found, plan.command, plan.reason)
+        is_open = context.api.get(f"pulls/{context.pr}")["state"] == "open"
+        # An older reaction is about another version. A closed pull request keeps whatever it shows.
+        return Outcome(True, reactions.NOTHING if is_open else reactions.KEEP, is_unreviewed=True, is_waiting=True)
+    if plan.status == start_job.MOVED:
+        _moved(context, plan.command, found, job.run_url)
+        return Outcome(True, reactions.KEEP, is_late=True)
+    return Outcome(True, _without_notice(context, found))
+
+
+def _planned(context: Context, job: Job, plan: Plan, found: list[Note]) -> Outcome | None:
+    """The end of a run that was to review something. None when it left nothing."""
+    meta, answer = job.meta, job.answer
+    if meta is None or plan.identity is None:
+        return None
+    if meta.status == bundle.PAUSED and _is_reviewed(context, plan.identity, found):
+        # Another run has finished while this one was waiting.
+        _drop(context, found, plan.command, "this version is reviewed")
+        return Outcome(True, reactions.KEEP, is_unreviewed=True, is_waiting=True)
+    if meta.status == bundle.UNCHANGED:
+        return Outcome(True, _unchanged(context, meta, plan.identity, found))
+    if meta.status not in (bundle.REVIEW, bundle.EXEMPT):
+        _not_reviewable(context, plan, meta, found)
+        return Outcome(True, reactions.NOTHING, is_unreviewed=True)
+    answer = render.EXEMPT if meta.is_exempt else answer
+    return Outcome(True, _reviewed(context, Result(answer, meta, plan.identity, plan.command), found)) if answer else None
+
+
+def _is_reviewed(context: Context, version: Identity, found: list[Note]) -> bool:
+    current = ledger.read(found)
+    return current is not None and current.newest(context.basis) == version
 
 
 def _notes(context: Context) -> list[Note]:
@@ -396,9 +477,9 @@ def _finish(context: Context, found: list[Note], command: int, url: str) -> None
     _close(context, found, command, url)
 
 
-def _close(context: Context, found: list[Note], command: int, url: str) -> None:
+def _close(context: Context, found: list[Note], command: int, url: str, answer: str = "") -> None:
     """Closes the served record, and the ones that its result has replaced: older ones, and the App's own.
-    That one never replaces what a person has asked for.
+    That one never replaces what a person has asked for. answer is for a command without a result.
     """
     still_open = [record for record in records.of(found) if record.is_open]
     own = next((record for record in still_open if record.command == command), None)
@@ -406,7 +487,7 @@ def _close(context: Context, found: list[Note], command: int, url: str) -> None:
         return
     for record in still_open:
         if record.command == command:
-            records.close(context.api, record, f"Done: {url}")
+            records.close(context.api, record, answer or f"Done: {url}")
         elif record.target == own.target and (record.is_own or (record.command < command and not own.is_own)):
             records.close(context.api, record, f"Replaced by a newer `/review`: {url}")
         else:
@@ -420,20 +501,6 @@ def _drop(context: Context, found: list[Note], command: int, why: str) -> None:
         if record.is_open and command and record.is_own:
             records.close(context.api, record, f"Not reviewed: {why}.")
             _fold(context, record.note.node)
-
-
-def _quiet_reason(context: Context, plan: Plan, meta: Meta | None, found: list[Note]) -> str:
-    """Why a run without a review says nothing about it, if it does not. Another one can have finished while
-    this one was waiting.
-    """
-    if plan.status == start_job.SKIPPED:
-        return plan.reason
-    if meta is None or meta.status != bundle.PAUSED:
-        return ""
-    current = ledger.read(found)
-    is_done = current is not None and current.newest(context.basis) == plan.identity
-    is_old = identity.of(context.api, context.api.get(f"pulls/{context.pr}")) != plan.identity
-    return "this version is reviewed, or a newer one is there" if is_done or is_old else ""
 
 
 def _fold(context: Context, node: str) -> None:
@@ -476,11 +543,25 @@ def _ask_again(context: Context, command: int, found: list[Note]) -> str:
     return " Comment `/review` to have the newest commit reviewed."
 
 
-def _moved(context: Context, command: int, found: list[Note]) -> str:
-    if command not in records.served(found):
-        text = f"The pull request got a newer commit.{_ask_again(context, command, found)}"
+def _moved(context: Context, command: int, found: list[Note], log: str) -> None:
+    """Answers a command for a commit of a fork that is not the newest one any more."""
+    if command in records.served(found):
+        return
+    text = f"The pull request got a newer commit.{_ask_again(context, command, found)}"
+    if _is_known(context, found):
+        _close(context, found, command, log, text)
+    else:
         _finish(context, found, command, _notify(context, found, Notice("Not reviewed", text, FAILED), command))
-    return reactions.KEEP
+
+
+def _is_known(context: Context, found: list[Note]) -> bool:
+    """Whether the summary already says something about the pull request as it is now: its review, or a notice
+    about it. One without a version can be that too.
+    """
+    now = identity.of(context.api, context.api.get(f"pulls/{context.pr}"))
+    return _is_reviewed(context, now, found) or any(
+        note.data.get("notice") in (True, now.as_dict(), now.head) for note in found if note.kind == notes.LEDGER
+    )
 
 
 def _not_reviewable(context: Context, plan: Plan, meta: Meta, found: list[Note]) -> None:
@@ -655,9 +736,13 @@ def _repair(context: Context, result: Result, found: list[Note]) -> None:
     note = start_job.unrecorded(found, result.reviewed)
     if note is None or note.data.get("command") != (result.command or None):
         return
-    remark = _remark(context, context.api.get(f"pulls/{context.pr}"), result.meta.basis, is_sound=not result.meta.problems)
+    pull = context.api.get(f"pulls/{context.pr}")
+    remark = _remark(context, pull, result.meta.basis, is_sound=not result.meta.problems)
     now, _ = _round(result, ledger.read(found), remark, number=note.data["round"], found=found)
-    _save(context, found, summary.kept(now, _links(context)))
+    # A notice about a newer version is still true, and one about this version is not.
+    notice = summary.notice_of(found) if identity.of(context.api, pull) != result.reviewed else None
+    is_own = notice is not None and notice.version == result.reviewed
+    _save(context, found, summary.kept(now, _links(context)), None if is_own else notice)
 
 
 def _round(result: Result, current: Ledger | None, remark: str, *, number: int, found: list[Note]) -> tuple[Ledger, Answer]:
@@ -703,7 +788,8 @@ def _outdated(context: Context, result: Result, now: Ledger, found: list[Note]) 
     before = ledger.read(found)
     if before and before.is_pending:
         _save(context, found, before)
-    elif before is None and any(note.kind == notes.LEDGER for note in found):
+    elif before is None and any(note.kind == notes.LEDGER for note in found) and summary.notice_of(found) is None:
+        # Only the start of this review is there, and no notice of a newer run.
         _notify(context, found, Notice("Not reviewed", f"The pull request has changed during the review.{again}", OUTDATED), 0)
     url = _comment(context, body, _data(OUTDATED, result.command, reviewed))
     _finish(context, found, result.command, url)
