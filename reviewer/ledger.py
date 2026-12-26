@@ -446,6 +446,11 @@ def last_round(found: list[Note]) -> int:
     return max([current.round if current else 0, *others])
 
 
+def is_paused(found: list[Note], pause_after: int) -> bool:
+    """Whether the automatic reviews wait after this many rounds. 0 is never. The rounds of a lost ledger count."""
+    return 0 < pause_after <= last_round(found)
+
+
 def numbered(answer: Answer, number: int) -> Answer:
     """The answer with an ID for each new finding."""
     return replace(answer, findings=tuple(replace(finding, id=f"r{number}.{index}") for index, finding in enumerate(answer.findings, 1)))

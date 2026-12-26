@@ -241,9 +241,9 @@ def reconcile(context: Context, *, may_review: bool) -> None:
 
 def _reconcile(context: Context, *, may_review: bool) -> None:
     found, _ = _recovered(context)
-    pull, current = context.api.get(f"pulls/{context.pr}"), ledger.read(found)
+    pull = context.api.get(f"pulls/{context.pr}")
     is_skipped = bool(context.policy.skip.reason(pull))
-    is_paused = current is not None and 0 < context.policy.pause_after <= current.round
+    is_paused = ledger.is_paused(found, context.policy.pause_after)
     paused_after = context.policy.pause_after if is_paused else 0
     if _set_check(context, is_unreviewed=True, is_waiting=True, paused_after=paused_after) or records.pending(found):
         return

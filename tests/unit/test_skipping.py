@@ -302,6 +302,23 @@ def test_pause_after_enough_rounds(rounds: Round, approve: bool) -> None:
     assert done["meta"]["status"] == bundle.PAUSED
 
 
+def test_pause_counts_the_rounds_of_a_lost_summary(rounds: Round) -> None:
+    data = {"kind": notes.RESULT, "outcome": notes.REVIEWED, "round": 2, "result": "approve", **rounds.first.as_dict()}
+    rounds.github.write(rounds.github.reviews, notes.hide(data), state="APPROVED", pr=7)
+    rounds.change.repo.commit({"b.txt": "x\n"})
+    assert rounds.run(rounds.change.base, approve=True, pause_after=2)["meta"]["status"] == bundle.PAUSED
+    assert rounds.run(rounds.change.base, approve=True, pause_after=3)["meta"]["status"] == bundle.REVIEW
+
+
+def test_reconcile_counts_the_rounds_of_a_lost_summary(runs: Runs) -> None:
+    runs.github.files[FILE] = '{"approve": true, "review": {"pause-after": 1}}'
+    runs.publish(CLEAN)
+    runs.delete_summary()
+    runs.push(B)
+    publish.reconcile(runs.context(), may_review=True)
+    assert (runs.check, runs.github.checks[-1]["output"]["title"], runs.github.comments) == (checks.RED, "Paused", [])
+
+
 def test_files_that_need_no_review_do_not_pause(rounds: Round) -> None:
     known: dict[str, Any] = {"exclude": ("art/**",), "approvable": ("art/**",), "pause_after": 1}
     rounds.change.repo.git("reset", "--quiet", "--hard", "main-line")
