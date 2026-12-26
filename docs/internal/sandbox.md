@@ -8,6 +8,7 @@ together is in [wiring.md](wiring.md).
 [ai-code-review-sandbox](https://github.com/leinardi/ai-code-review-sandbox) the caller takes it from
 the repository variable `REVIEW_FAULTS`. Values can be combined, and real repositories leave the
 input out. A test with other settings needs a commit to the sandbox's default branch.
+`scripts/sandbox-pin.sh` makes the sandbox use another commit of this repository, or a release again.
 
 | Value | Effect |
 | --- | --- |

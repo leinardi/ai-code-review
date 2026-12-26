@@ -49,6 +49,11 @@ whole.
 
 ## Releasing
 
+When `prompts/`, `reviewer/` or the pin of `claude-code-action` has changed since the last release,
+run `make bench-quick` first. It reviews five small cases on your Claude plan and prints a table: a
+false blocker or a wrong verdict there needs a look before the release. See
+[the benchmark](tests/bench/README.md).
+
 Dispatch the **Release** workflow from `main`. Leave the version empty to derive it from the
 commits, or pass one (e.g. `1.2.0` or `v1.2.0`); tick *dry run* first to see what it would do. The
 first release needs an explicit version, since there is no tag to derive it from. It calls
