@@ -39,7 +39,6 @@ from reviewer import (
     contract,
     dependencies,
     diff,
-    exclusions,
     fetcher,
     leaks,
     ledger,
@@ -50,7 +49,6 @@ from reviewer import (
     settings,
     staging,
     threads,
-    verdict,
 )
 from reviewer.bundle import Meta
 from reviewer.contract import Answer, InvalidAnswer
@@ -59,12 +57,10 @@ from reviewer.github import GitHubError
 from reviewer.identity import Identity
 from reviewer.ledger import Ledger
 from reviewer.locks import Locked
-from reviewer.notes import Note
 from reviewer.settings import Scoped
 from reviewer.start import Plan
 from reviewer.task import Task, identity_of
 
-YAML = ("**/*.yml", "**/*.yaml")
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -96,80 +92,6 @@ def _measured_now(task: Task, git: Git, since: str, excluded: Sequence[str], cur
 def _news(git: Git, plan: Plan, since: str, excluded: Sequence[str]) -> list[Change] | None:
     """What changed after the last round, or None in a full review."""
     return diff.read(git, since, identity_of(plan).head, excluded) if since else None
-
-
-@dataclass(frozen=True)
-class Scope:
-    """What this run compares. last is the tree of the last version, or None when there is none to compare
-    with, and gained what the target branch got since then, if that has to be looked at.
-
-    excluded is left out of the pull request, and usual is what the settings leave out. They differ when
-    nothing but files that need no review has changed, and it needs one all the same.
-    """
-
-    last: str | None
-    has_news: bool
-    gained: tuple[str, str] | None
-    excluded: tuple[str, ...]
-    usual: tuple[str, ...]
-
-    @property
-    def is_unusual(self) -> bool:
-        return self.excluded != self.usual
-
-
-def _compared(task: Task, git: Git, before: Identity | None, last: str | None, *, is_update: bool) -> Scope:
-    """is_update: a bot updates dependencies. Its lock files count under any name."""
-    known, reviewed = task.known, task.reviewed
-    whole = (reviewed.merge_base, reviewed.head)
-    marks = exclusions.Marks(task.work / "attributes.git", known.generated)
-    gained = (before.merge_base, reviewed.merge_base) if last and before else None
-    others = [(last, reviewed.head), gained] if last and gained else []
-    usual = exclusions.of(git, whole, known.exclude, marks, others)
-    for pattern in known.exclude:
-        if pattern not in usual:
-            print(f"::warning::The pattern {pattern} of exclude is also a folder here, so it does not count. A folder needs /** at its end.")
-    excluded = () if exclusions.are_all_approvable(git, whole, known.approvable) else usual
-    nothing = Scope(None, False, None, excluded, usual)
-    if last is None or before is None or gained is None:
-        return nothing
-    is_new = bool(diff.files(git, last, reviewed.head))
-    is_moved = gained[0] != gained[1]
-    if (is_new or is_moved or task.plan.command) and exclusions.is_back(git, (before.merge_base, before.head), whole, excluded, known.exclude, marks):
-        # Nobody has looked at that. What the target branch gained is still worth a look.
-        last = None
-    if task.basis is None:
-        has_news = last is None or bool(diff.files(git, last, reviewed.head, () if is_update else excluded))
-        # Another version in a lock file can break code that nobody touched.
-        has_news = has_news or bool(last and locks.changed(git, last, reviewed.head, excluded))
-        return replace(nothing, last=last, has_news=has_news)
-    # An approval counts only for a look at the new state of the target branch too: that can break the
-    # change. And it is given again only when nothing at all is new, not even an excluded file.
-    if is_moved and diff.size(git, *gained, usual) > known.max_changed_lines:
-        return nothing
-    return replace(nothing, last=last, has_news=is_new, gained=gained if is_moved else None)
-
-
-def _is_exempt(task: Task, git: Git, current: Ledger | None, unmerged: Sequence[str]) -> bool:
-    """Whether this change needs no review: the settings want none of these files, and nothing else speaks
-    for one.
-    """
-    known, reviewed = task.known, task.reviewed
-    whole = (reviewed.merge_base, reviewed.head)
-    if task.plan.is_asked or known.problems or unmerged or not exclusions.are_all_approvable(git, whole, known.approvable):
-        return False
-    if current and (current.open or current.is_incomplete or current.is_blind or current.result == verdict.CHANGES):
-        return False
-    # What the target branch gained can break the change. Without approvals, that is never looked at.
-    checked = current.checked if current and task.basis else None
-    if checked and checked.merge_base != reviewed.merge_base:
-        return False
-    if _changes_settings(git, reviewed):
-        return False
-    # Pins are in workflows and actions. Everything else in these files can be of any size.
-    if diff.size(git, *whole, (), YAML) > known.max_changed_lines:
-        return False
-    return dependencies.are_sound(task.api, diff.read(git, *whole, (), YAML))
 
 
 def _fetched(task: Task) -> Git:
@@ -247,14 +169,10 @@ def _wrong_settings(git: Git, reviewed: Identity, last: str | None) -> tuple[tup
     """
     is_new = last is not None and any(diff.blob(git, last, name) != diff.blob(git, reviewed.head, name) for name in settings.FILES)
     wrong = tuple(problem for name in settings.FILES for problem in _mistakes(git, reviewed, name))
-    if not wrong and _changes_settings(git, reviewed):
+    if not wrong and rounds.changes_settings(git, reviewed):
         file, attributes = (_plain_file(git, reviewed.head, name) for name in settings.FILES)
         wrong = (f"{' and '.join(settings.FILES)} are too large together",) if settings.are_too_large(file or b"{}", attributes) else ()
     return wrong, is_new
-
-
-def _changes_settings(git: Git, reviewed: Identity) -> bool:
-    return any(diff.blob(git, reviewed.merge_base, name) != diff.blob(git, reviewed.head, name) for name in settings.FILES)
 
 
 def _plain_file(git: Git, commit: str, name: str, largest: int = settings.LARGEST) -> bytes:
@@ -318,34 +236,12 @@ def _prompt(data: Path, parts: set[str], rules: tuple[str, str], listed: str, *,
     return bundle.prompt(template, data, parts, *rules, related=listed)
 
 
-def _is_gapless(task: Task, current: Ledger | None) -> bool:
-    """Without approvals, a round only follows the last one, which may have skipped something."""
-    if task.basis is not None:
-        return True
-    seen_all = current.checked if current and current.checked == current.reviewed else None
-    return seen_all is not None and seen_all.merge_base == task.reviewed.merge_base
-
-
-def _before(task: Task, current: Ledger | None) -> Identity | None:
-    """The version to compare with. One that was reviewed under other settings is none: what they left out
-    would not show up as new.
-    """
-    return current.last(task.reviewed, task.basis) if current and current.basis == task.known.basis else None
-
-
 def _write_state(work: Path, since: str, current: Ledger | None, locked: Locked, excluded: Sequence[str], *, is_all_new: bool) -> None:  # noqa: PLR0913
     """For check-answer. Outside the data folder, so Claude cannot read it."""
     known = [entry.id for entry in current.open] if current else []
     state = {"since": since, "known": known, "is_all_new": is_all_new, "locked": locked.lines}
     state["excluded"] = [[isinstance(name, diff.Name), name] for name in excluded]
     (work / "round.json").write_text(json.dumps(state), encoding="utf-8")
-
-
-def _early_end(task: Task, found: list[Note], scope: str) -> str:
-    """The status when Claude has nothing to do, or nothing. Without news, a pause is no matter."""
-    if scope == rounds.UNCHANGED:
-        return scope
-    return bundle.PAUSED if ledger.is_paused(found, task.known.pause_after) and not task.plan.is_asked else ""
 
 
 def _without_claude(task: Task, git: Git, meta: Meta, before: Identity | None, last: str | None) -> Prepared:
@@ -367,21 +263,21 @@ def review(task: Task, app: str, pr: int) -> Prepared:
 
     found = notes.load(api, repo, pr, app)
     current, about = ledger.read(found), bundle.description(api, pr)
-    before = _before(task, current)
+    before = rounds.version_before(task, current)
     is_update = about["author is a bot"] and bool(dependencies.updates(about["commit messages"], []))
     last = rounds.last_version(git, task.url, task.token, before, reviewed)
     wrong, has_new_settings = _wrong_settings(git, reviewed, last)
     about_settings: dict[str, Any] = {"problems": known.problems, "wrong_settings": wrong, "basis": known.basis}
 
     repos, is_private = _related(task, about)
-    if _is_exempt(task, git, current, repos.unmerged):
+    if rounds.is_exempt(task, git, current, repos.unmerged):
         return _without_claude(task, git, Meta(bundle.EXEMPT, 0, 0, **about_settings), before, last)
-    compared = _compared(task, git, before, last, is_update=is_update)
+    compared = rounds.compared(task, git, before, last, is_update=is_update)
     last, excluded = compared.last, compared.excluded
     scope = rounds.scope(plan, current, is_comparable=last is not None, has_news=compared.has_news or bool(compared.gained) or has_new_settings)
     print(f"Scope: {scope}{', with a new state of the target branch' if compared.gained else ''}, after round {ledger.last_round(found)}")
     seen = before.head if before else ""
-    if status := _early_end(task, found, scope):
+    if status := rounds.early_end(task, found, scope):
         is_identical = last is not None and not diff.files(git, last, reviewed.head)
         meta = Meta(status, 0, 0, rounds=known.pause_after, since=seen, is_complete=is_identical, **about_settings)
         return Prepared({"status": status, "meta": meta.as_dict()})
@@ -400,7 +296,7 @@ def review(task: Task, app: str, pr: int) -> Prepared:
         model=_model(task, is_full=not since),
         effort=plan.options.effort or known.effort,
         since=seen if since else "",
-        is_complete=not since or _is_gapless(task, current),
+        is_complete=not since or rounds.is_gapless(task, current),
         has_new_base=bool(gained),
         **about_settings,
     )

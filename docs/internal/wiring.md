@@ -167,7 +167,7 @@ What happens to a state without a review of its own. The reasons are in [Approva
 - **`publish` looks at the pull request again** before it sets the check of a skipped version.
   Another review can have finished while it waited, and that result counts, or the reason can be
   gone. See [States of a round](#states-of-a-round).
-- **The pause** (`review.pause-after`) is decided in `prepare.review()`, after "unchanged", so a
+- **The pause** (`review.pause-after`) is decided in `rounds.early_end()`, after "unchanged", so a
   rebase without news still gets its approval back. Without the summary, it still counts the rounds
   that have a posted review or a receipt (`ledger.is_paused()`).
 - **A `/review` that the App has queued itself** is no wish of a person and overrides none of these.
@@ -189,10 +189,10 @@ What happens to a state without a review of its own. The reasons are in [Approva
 - **What comes back needs a full review.** `since/` shows only what has changed after the last
   round. A file that was left out then and is not now would never show up. The same settings can
   lead to that: with more than 1,000 generated files, a new one pushes another one out. So
-  `prepare.review()` works out what the last round has left out, from that round's own merge base
+  `rounds.compared()` works out what the last round has left out, from that round's own merge base
   and head. This is decided before "unchanged" is.
 - **No review needed** (`approve: true` on an entry): when every file matches, under its old name
-  too, and nothing speaks for a review (`prepare._is_exempt()`), the status is `exempt`. `publish`
+  too, and nothing speaks for a review (`rounds.is_exempt()`), the status is `exempt`. `publish`
   makes a normal round of it, with an answer from `render.py`, so everything that protects an
   approval applies.
 - **When something does speak for one,** these files are not left out this time. Otherwise the pull
