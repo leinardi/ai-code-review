@@ -35,7 +35,7 @@ from test_git import Repo, numbered
 from test_scope import PullRequest
 
 from fakes import APP, REPO, FakeGitHub, pull
-from reviewer import bundle, cli, ledger, locks, notes, related, settings, staging, verdict
+from reviewer import bundle, cli, ledger, locks, notes, prepare, related, settings, staging, verdict
 from reviewer.command import Options
 from reviewer.contract import Answer
 from reviewer.identity import Identity
@@ -311,9 +311,9 @@ def test_quoted_line_is_looked_up_in_the_file(rounds: Round) -> None:
     rounds.change.repo.commit({"a.py": "one = 1\ntwo = 2\nthree = 3\n"})
     plan = Plan(RUN, "", Identity(rounds.change.repo.git("rev-parse", "HEAD"), "main", rounds.change.base))
     git = rounds.change.repo.bare
-    assert cli._lines(git, plan, "a.py") == ["one = 1", "two = 2", "three = 3", ""]
+    assert prepare._lines(git, plan, "a.py") == ["one = 1", "two = 2", "three = 3", ""]
     # Claude can name anything.
-    assert [cli._lines(git, plan, path) for path in ("none.py", "a\0b", "../a.py", "")] == [[], [], [], []]
+    assert [prepare._lines(git, plan, path) for path in ("none.py", "a\0b", "../a.py", "")] == [[], [], [], []]
 
 
 def test_lock_file_alone_is_a_new_round(rounds: Round) -> None:

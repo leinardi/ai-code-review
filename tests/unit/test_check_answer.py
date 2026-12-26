@@ -32,7 +32,7 @@ from typing import Any
 
 import pytest
 
-from reviewer import bundle, cli, settings
+from reviewer import bundle, cli, prepare, settings
 from reviewer.bundle import Meta
 from reviewer.diff import Change
 
@@ -55,7 +55,9 @@ def output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for name, value in {**tokens, **where, "GITHUB_OUTPUT": str(path), "RUNNER_TEMP": str(tmp_path)}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(cli, "_plan", lambda: None)
-    monkeypatch.setattr(cli, "_measured", lambda task, git, since, excluded: (Meta(bundle.REVIEW, 1, 1), [Change("a.py", "modified", right={1: 1})]))
+    monkeypatch.setattr(
+        prepare, "_measured", lambda task, git, since, excluded: (Meta(bundle.REVIEW, 1, 1), [Change("a.py", "modified", right={1: 1})])
+    )
     return path
 
 
@@ -116,7 +118,7 @@ def test_secret_in_what_was_checked_does_not(output: Path, monkeypatch: pytest.M
 
 def test_quoted_line_can_hold_a_key_of_the_change(output: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The finding about it is what the author needs. The job's own tokens have no place there either."""
-    monkeypatch.setattr(cli, "_lines", lambda *_: [f'KEY = "{GOOGLE}"'])
+    monkeypatch.setattr(prepare, "_lines", lambda *_: [f'KEY = "{GOOGLE}"'])
     assert check(monkeypatch, quote=f'KEY = "{GOOGLE}"') == 0
     assert GOOGLE not in output.read_text(encoding="utf-8")
     assert check(monkeypatch, quote=JOB) == 1
