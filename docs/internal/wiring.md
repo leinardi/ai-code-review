@@ -82,6 +82,81 @@ from the pull request. A caller has no other place for a setting, so nothing has
 - **A pull request that breaks the file** is refused like a wrong pin, whatever Claude says.
   `check-settings` does the same in CI, which also covers the pull request that adds the file.
 
+## States of a round
+
+Three decisions follow each other, and each one can end the run:
+
+1. **`gate`** looks at what the event means for older results, see [below](#events), and starts a
+   review or none.
+2. **`start.plan()`** gives the plan its status: `run`, `skip` (nothing to do), `skipped` (the
+   settings want no review, or the App has asked for one of a draft) or `moved` (a fork's commit is
+   not the newest one).
+3. **`run_bundle`** gives its own: `review`, `exempt`, `unchanged`, `paused`, `too-large` or
+   `nothing`. The first two are rounds.
+
+`publish` finishes what an earlier run has left, and then asks first whether this run is late. In
+the table, version A had a round and the run is about version B. `tests/unit/test_states.py` plays
+each row, with approvals on and off. The check and the verdicts are there only with approvals on.
+Then approvals that are not for the version of now are dismissed in every row, unless the pull
+request is closed.
+
+| State | Comes from | Summary | Verdict | Check | Reaction | Ledger |
+| --- | --- | --- | --- | --- | --- | --- |
+| **clean** | `review` without findings | ready to merge | approval | green | 👍 | a new round |
+| **remarks** | `review` with findings that do not block | ready to merge, with remarks | approval | green | 😕 | a new round |
+| **changes** | `review` with findings that block, or a refusal | changes needed | request for changes | red | 👎 | a new round |
+| **exempt** | `exempt`: nothing but files that need no review | ready to merge | approval | green | 👍 | a new round |
+| **outdated** | a `review` of B, and the pull request has C by now | as it was; the review is a comment of its own | none | yellow, if C had none | as it was | as it was |
+| **unchanged** | `unchanged` | the result of A | the approval again | that of A's result | that of A's result | B is the reviewed version |
+| **paused** | `paused` | "Paused" above the result of A | none | red, "Paused" | none | as it was |
+| **too large** | `too-large` | "Not reviewed" above the result of A | none | red | none | as it was |
+| **nothing to review** | `nothing` | "Nothing to review" above the result of A | none | red | none | as it was |
+| **failed** | the review job failed | "Not reviewed" and B above the result of A | none | red | none | as it was |
+| **failed before its plan** | the same, and nobody knows the version | "Not reviewed" above the result of A; nothing after an automatic run when the version of now is reviewed | none | red, or that of the last result | none, or that of the last result | as it was |
+| **skipped** | `skipped` | as it was | none | red with the reason, or yellow when it is gone | none | as it was |
+| **already reviewed** | `skip`, back at A | the result of A, without a notice about another version | the one of A stays | that of A's result | that of A's result | as it was |
+| **draft again** | `skip` | as it was | none | not touched | as it was | as it was |
+| **closed** | `skip` | as it was | as it was | not touched | as it was | as it was |
+| **fork without a command** | `skip` | as it was | none | not touched | as it was | as it was |
+| **served command** | `skip`, at A | as it was | the one of A stays | that of A's result | that of A's result | as it was |
+| **fork moved on** | `moved` | "Not reviewed", unless it says something about the newer commit | none | yellow, if the newer commit had none | as it was | as it was |
+| **cancelled** | the review job was cancelled | as it was | none | not touched | as it was; 👀 goes when it was the whole run | as it was |
+| **interrupted** | the run ended after posting, and the next one finishes the round | the result | the one that is posted | that of the result | that of the result | a new round |
+| **accepted** | `/review accept` at A | ready to merge, with accepted findings | approval | green | 😕 | as it was; the receipt says it |
+| **settings blocked** | a `review`, while the settings cannot be used | the result, with the reason | none | red | that of the result | a new round, which no approval builds on |
+| **late, after the newer run** | a failed run of B, after the one of C | that of C | that of C | that of C | that of C | that of C |
+| **late, before the newer run** | the same, the other way round | that of C | that of C | that of C | that of C | that of C |
+
+Yellow is `in_progress`. "Not touched" means that the run makes no check for B, and leaves one with
+a result as it is. But a check that is green, or says "Publishing the review" or "The settings
+cannot be used", does not outlive a run that finds no valid review: it turns yellow
+(`checks._take_back()`). Closed pull requests are the exception, and so is a cancelled run, which
+looks at the check only when it has finished a round or the last result is "changes needed".
+
+The last two rows stand for every late run that has no review to publish, and for one that is
+outdated or was moved on. `tests/unit/test_late.py` plays each kind against a newer run that is
+reviewed, paused, skipped or failed, and against none, in both orders.
+
+Some things are marks and not states, because they go with any result: `short`, `cut` and `blind` in
+the ledger say that findings are missing (see [When it does not fit](#when-it-does-not-fit)), and a
+round is `pending` until the summary is finished (see [Interrupted rounds](#interrupted-rounds)).
+
+### Events
+
+What happens to a state without a review of its own. The reasons are in [Approvals](#approvals) and
+[Settings](#settings).
+
+| Event | Verdict and check | What comes next |
+| --- | --- | --- |
+| opened, reopened, a push or another target branch | the gate dismisses an approval that is not for the version of now, and a green check without a valid review turns yellow | a review, unless the gate refuses it: a fork, a bot that is not allowed, or a draft after it was opened |
+| marked ready, or a reason to skip it is gone | as they were | a review, unless the gate refuses it |
+| closed, or a push or another target branch, while a second pull request has the same code | the check of the one that is left is still red | `reconcile` for that one: it finishes a round that was interrupted, sets the check from the last one, or queues a `/review` |
+| any event of a pull request, with settings that cannot be used | an outdated approval is dismissed, and the check is red | whatever the event starts, without an approval |
+| any event of a pull request that starts no review, when the settings can be used again | the check about them turns yellow, or `reconcile` sets it when the last review counts | nothing |
+| `/review` | as they were | a review, also of a draft, a fork, a skipped or a paused version |
+| `/review accept` | those of the row "accepted", or as they were with a reply | nothing |
+| the settings are changed | as they were | nothing until the next event |
+
 ## Skipping and pausing
 
 - **A person's `/review` comes first,** whichever event started the job: an automatic run may just have
@@ -89,9 +164,9 @@ from the pull request. A caller has no other place for a setting, so nothing has
   or a title skips it (`start.plan()`, status `skipped`).
 - **A draft** gets no automatic review after the one when it is opened, and none on the App's own
   `/review`. Only a person can ask for one.
-- **`publish` looks at the pull request again** before it sets the check of a skipped version. Another
-  review can have finished while it waited, and that result counts. Otherwise the check is red with
-  the reason, or yellow when that is gone and a review is still to come. Nothing is posted.
+- **`publish` looks at the pull request again** before it sets the check of a skipped version.
+  Another review can have finished while it waited, and that result counts, or the reason can be
+  gone. See [States of a round](#states-of-a-round).
 - **The pause** (`review.pause-after`) is decided in `run_bundle`, after "unchanged", so a rebase
   without news still gets its approval back. Without the summary, it still counts the rounds that
   have a posted review or a receipt (`ledger.is_paused()`).
