@@ -40,7 +40,7 @@ import pytest
 from test_recovery import BUG, CLEAN, META, WRONG, A, B, C, Ended, Runs, is_review
 
 from fakes import APP, BASIS, FORK, OWNER
-from reviewer import acceptance, bundle, checks, gate, publish, settings, start
+from reviewer import accept, acceptance, bundle, checks, gate, settings, start
 from reviewer.bundle import Meta
 from reviewer.contract import Account, Answer
 from reviewer.identity import Identity
@@ -107,7 +107,7 @@ def accepted(runs: Runs, _: Job) -> None:
     runs.github.write(runs.github.comments, "/review accept x", author=runs.github.actor(OWNER, "User"))
     number = runs.github.comments[-1]["databaseId"]
     request = start.Request(gate.ACCEPT, "created", 7, number, "", OWNER, 9, "x", acceptance.digest(runs.record))
-    publish.accept(replace(runs.context(), request=request), is_repeated=False)
+    accept.accept(replace(runs.context(), request=request), is_repeated=False)
 
 
 def late(runs: Runs, job: Job) -> None:
