@@ -34,7 +34,7 @@ import pytest
 from test_recovery import CLEAN, META, WRONG, A, B, Runs
 
 from fakes import APP, BASIS, OWNER, REPO, FakeGitHub, pull
-from reviewer import checks, cli, identity, notes, publish, reactions, settings, start
+from reviewer import accept, checks, cli, identity, notes, publish, reactions, settings, start
 from reviewer.contract import Answer
 from reviewer.github import GitHubError
 
@@ -117,7 +117,7 @@ def test_gone_during_the_other_ways_to_publish(runs: Runs, number: int) -> None:
     runs.publish(CLEAN)
     closing: list[Callable[[], None]] = [
         lambda: publish.reconcile(runs.context(), may_review=True),
-        lambda: publish.accept(runs.context(50), is_repeated=False),
+        lambda: accept.accept(runs.context(50), is_repeated=False),
     ]
     for run in closing:
         runs.github.pulls[7] = pull()

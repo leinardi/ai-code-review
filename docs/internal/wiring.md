@@ -286,7 +286,7 @@ the review of the pending round:
 | is there | the round counts | it counts, but its findings are not known: the next review is full, and if it asked for changes, blockers are lost |
 | is not there | the round never happened, and what it closed is open again | the old record counts |
 
-Every publish and reconcile job finishes such a round first (`publish._recovered()`), also after a
+Every publish and reconcile job finishes such a round first (`publish.recovered()`), also after a
 cancelled review. A posted review does not prove that its approval still holds, so with `approve` on
 the job always starts by dismissing the approvals that are not for the pull request as it is now.
 
@@ -363,7 +363,7 @@ left, see [Settings](#settings).
 
 `/review accept <reason>` closes what the last review has found without Claude. The gate
 authorises it and sets the output `accept`, while `run` stays false. So the review job is skipped,
-and `publish.accept()` does the rest, one at a time with every other publish job of the pull
+and `accept.accept()` does the rest, one at a time with every other publish job of the pull
 request.
 
 - **The receipt** (`acceptance.py`) is a comment of the App with the reason, who, the round and

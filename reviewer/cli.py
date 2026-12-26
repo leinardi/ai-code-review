@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from reviewer import (
+    accept,
     approval,
     bundle,
     checks,
@@ -705,7 +706,7 @@ def run_publish() -> int:
     look = settings.Reader(_api())
     context = _context(_request(), look)
     if context.request.trigger == gate.ACCEPT:
-        publish.accept(context, is_repeated=os.environ["GITHUB_RUN_ATTEMPT"] != "1")
+        accept.accept(context, is_repeated=os.environ["GITHUB_RUN_ATTEMPT"] != "1")
         _output(threads=publish.finished_threads(context))
         return 0 if _is_read(context, look) else 1
     plan, meta, answer = _optional("PLAN"), _optional("META"), _optional("ANSWER")
