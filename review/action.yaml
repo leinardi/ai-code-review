@@ -52,6 +52,9 @@ outputs:
       The file with Claude's answer, as JSON that matches prompts/findings.schema.json. Nobody has
       checked it for secrets yet, so never put its content in a variable: the log shows those.
     value: ${{ steps.session.outputs.answer-file }}
+  usage:
+    description: How many seconds Claude took and how many tokens it used, as JSON. Empty if nobody knows.
+    value: ${{ steps.session.outputs.usage }}
 
 runs:
   using: composite

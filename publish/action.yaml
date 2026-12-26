@@ -27,6 +27,10 @@ inputs:
   limit-resets:
     description: When the Claude plan has usage again, if that is why the review failed.
     required: true
+  usage:
+    description: How many seconds Claude took and how many tokens it used, as JSON. Empty if nobody knows.
+    required: false
+    default: ""
   stop-after-post:
     description: Ends the run between posting and closing the command's record. For sandbox tests.
     required: false
@@ -87,6 +91,7 @@ runs:
         META: ${{ inputs.meta }}
         ANSWER: ${{ inputs.answer }}
         LIMIT_RESETS: ${{ inputs.limit-resets }}
+        USAGE: ${{ inputs.usage }}
         STOP_AFTER_POST: ${{ inputs.stop-after-post }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         RUN: ${{ github.action_path }}/../run.py
