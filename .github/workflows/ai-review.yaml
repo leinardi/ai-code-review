@@ -23,7 +23,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: leinardi/ai-code-review/.github/workflows/review.yaml@0ed8224411e9251602f47f1aa1f91a758d25478a # v1.3.1
+    uses: leinardi/ai-code-review/.github/workflows/review.yaml@240446e684877bbcbe48219c2f8f800443658216 # v1.4.0
     with:
       app-client-id: ${{ vars.REVIEW_APP_CLIENT_ID }}
     secrets:
@@ -37,7 +37,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: leinardi/ai-code-review/.github/workflows/resolve.yaml@0ed8224411e9251602f47f1aa1f91a758d25478a # v1.3.1
+    uses: leinardi/ai-code-review/.github/workflows/resolve.yaml@240446e684877bbcbe48219c2f8f800443658216 # v1.4.0
     with:
       pr: ${{ needs.review.outputs.pr }}
       app-slug: ${{ needs.review.outputs.app-slug }}
