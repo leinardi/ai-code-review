@@ -35,7 +35,7 @@ MK_COMMON_FILES := help.mk pre-commit.mk password.mk zensical.mk
 DOCS_UV_PROJECT := tools/docs
 
 # Repo-local snippets that are NOT in make-common
-MK_LOCAL_FILES := test.mk
+MK_LOCAL_FILES := test.mk bench.mk
 
 MK_COMMON_BOOTSTRAP_SCRIPT := $(REPO_ROOT)/scripts/bootstrap-mk-common.sh
 

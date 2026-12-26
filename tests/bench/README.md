@@ -16,6 +16,10 @@ tests/bench/bench.py analyze after                     # what the turns were spe
 tests/bench/bench.py score after                       # after a change of a truth file
 ```
 
+`make bench-quick` reviews five small cases once, for a look before a release. It shows that reviews
+still work, and nothing finer: one run of each case cannot tell a small difference from chance. Compare
+two versions with `matrix` and `compare`. `BENCH_ARGS="--prefix NAME"` names the runs.
+
 - Without `--model` and `--effort`, a run takes what a repository without settings gets. Both can be
   repeated. `PREFIX/MODEL` selects the runs of one model: `compare all/opus all/sonnet`.
 - `--repo` is the checkout whose prompt, scripts and flags are measured. The cases and the scoring
