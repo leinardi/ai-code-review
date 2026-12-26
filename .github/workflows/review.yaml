@@ -21,8 +21,11 @@ on:
         description: "The private key of the reviewer's GitHub App"
         required: true
       claude-code-oauth-token:
-        description: "The token of claude setup-token"
-        required: true
+        description: "The token of claude setup-token. Either this or anthropic-api-key"
+        required: false
+      anthropic-api-key:
+        description: "An API key of the Claude Console, in place of the token. Best effort: only tested with a fake API"
+        required: false
       related-token:
         description: "A token that can only read the private related repositories. Public ones need none"
         required: false
@@ -153,6 +156,7 @@ jobs:
         uses: ./.ai-code-review/review
         with:
           claude-code-oauth-token: ${{ secrets.claude-code-oauth-token }}
+          anthropic-api-key: ${{ secrets.anthropic-api-key }}
           github-token: ${{ github.token }}
           prompt: ${{ steps.bundle.outputs.prompt }}
           data-dir: ${{ steps.bundle.outputs.data-dir }}
@@ -167,7 +171,8 @@ jobs:
         if: steps.bundle.outputs.status == 'review'
         env:
           GH_TOKEN: ${{ github.token }}
-          CLAUDE_TOKEN: ${{ secrets.claude-code-oauth-token }}
+          # The review step refuses to start with both.
+          CLAUDE_TOKEN: ${{ secrets.anthropic-api-key || secrets.claude-code-oauth-token }}
           RELATED_TOKEN: ${{ secrets.related-token }}
           PLAN: ${{ steps.start.outputs.plan }}
           ANSWER_FILE: ${{ steps.review.outputs.answer-file }}

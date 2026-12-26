@@ -191,7 +191,7 @@ jobs:
           python3 -I tests/isolation/isolation.py check "${RUNNER_TEMP}/isolation"
           [[ ! -e "${RUNNER_TEMP}/claude-execution-output.json" ]]
 
-      # The same again with the tool that fetches related repositories.
+      # The same again with the tool that fetches related repositories, and with an API key.
       - name: Start another fake Claude API
         run: |
           set -euo pipefail
@@ -206,7 +206,7 @@ jobs:
         id: related
         uses: ./review
         with:
-          claude-code-oauth-token: fake-oauth-token
+          anthropic-api-key: fake-api-key
           github-token: ${{ github.token }}
           prompt: Review the change.
           data-dir: ${{ runner.temp }}/isolation-related/data
@@ -217,7 +217,7 @@ jobs:
       - name: Check that the tool fetches only what is listed
         env:
           ANSWER_FILE: ${{ steps.related.outputs.answer-file }}
-          SECRET_1: fake-oauth-token
+          SECRET_1: fake-api-key
           SECRET_2: ${{ github.token }}
         run: |
           set -euo pipefail
