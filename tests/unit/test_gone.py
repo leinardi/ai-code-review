@@ -66,7 +66,7 @@ def close_before(github: FakeGitHub, what: str, number: int = 1) -> None:
 def test_gone_before_the_start(runs: Runs) -> None:
     close_before(runs.github, "compare")
     plan = runs.plan()
-    assert (plan.status, plan.reason, plan.identity) == (start.SKIP, "the pull request is not open any more", None)
+    assert (plan.status, plan.reason, plan.identity) == (start.NOTHING_TO_DO, "the pull request is not open any more", None)
     assert runs.finish(plan)
     assert runs.github.comments == runs.github.checks == []
 

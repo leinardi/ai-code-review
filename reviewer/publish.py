@@ -64,7 +64,6 @@ REUSED = "reused"
 COMMENT = "COMMENT"
 APPROVE = "APPROVE"
 REQUEST_CHANGES = "REQUEST_CHANGES"
-FAILED = "not-reviewed"
 # Why a run has no review, by what it has found.
 _NO_REVIEW = {
     bundle.TOO_LARGE: "the change is too large",
@@ -437,7 +436,7 @@ def _planned(context: Context, job: Job, plan: Plan, found: list[Note]) -> Outco
     if meta.status not in (bundle.REVIEW, bundle.EXEMPT):
         _not_reviewable(context, plan, meta, found)
         if meta.status == bundle.PAUSED:
-            return Outcome(True, reactions.NOTHING, is_unreviewed=True, is_waiting=True, paused_after=meta.limit)
+            return Outcome(True, reactions.NOTHING, is_unreviewed=True, is_waiting=True, paused_after=meta.rounds)
         return Outcome(True, reactions.NOTHING, is_unreviewed=True)
     answer = render.EXEMPT if meta.is_exempt else answer
     return Outcome(True, _reviewed(context, Result(answer, meta, plan.identity, plan.command), found)) if answer else None
@@ -576,7 +575,7 @@ def _failed(context: Context, job: Job, found: list[Note]) -> None:
         until = f" until {datetime.fromtimestamp(job.limit_resets, UTC):%d %B, %H:%M} UTC" if job.limit_resets else ""
         reason = f"The Claude plan has no usage left{until} ([log]({job.run_url})). {again} after that."
     title = f"Not reviewed: {reviewed.head[:7]}" if reviewed else "Not reviewed"
-    _finish(context, found, command, _notify(context, found, Notice(title, reason, FAILED, reviewed), command))
+    _finish(context, found, command, _notify(context, found, Notice(title, reason, reviewed), command))
 
 
 def _is_said_by_the_log(context: Context, found: list[Note]) -> bool:
@@ -603,7 +602,7 @@ def _moved(context: Context, command: int, found: list[Note], log: str) -> None:
     if _is_known(context, found):
         _close(context, found, command, log, text)
     else:
-        _finish(context, found, command, _notify(context, found, Notice("Not reviewed", text, FAILED), command))
+        _finish(context, found, command, _notify(context, found, Notice("Not reviewed", text), command))
 
 
 def _is_known(context: Context, found: list[Note]) -> bool:
@@ -845,7 +844,7 @@ def _outdated(context: Context, result: Result, now: Ledger, found: list[Note]) 
         _save(context, found, before)
     elif before is None and any(note.kind == notes.LEDGER for note in found) and summary.notice_of(found) is None:
         # Only the start of this review is there, and no notice of a newer run.
-        _notify(context, found, Notice("Not reviewed", f"The pull request has changed during the review.{again}", OUTDATED), 0)
+        _notify(context, found, Notice("Not reviewed", f"The pull request has changed during the review.{again}"), 0)
     url = _comment(context, body, _data(OUTDATED, result.command, reviewed))
     _finish(context, found, result.command, url)
     return reactions.KEEP

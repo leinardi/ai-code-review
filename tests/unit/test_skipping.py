@@ -140,7 +140,7 @@ def test_without_approvals_nothing_happens(runs: Runs) -> None:
 def test_reviewed_version_stays_reviewed(runs: Runs) -> None:
     runs.publish(CLEAN)
     runs.push(A, **LABEL)
-    assert plan(runs).status == start.SKIP
+    assert plan(runs).status == start.NOTHING_TO_DO
     finish(runs, plan(runs))
     assert (runs.states, runs.check) == (["APPROVED"], checks.GREEN)
 
@@ -306,7 +306,7 @@ def test_pause_after_enough_rounds(rounds: Round, approve: bool) -> None:
     assert rounds.run(rounds.change.base, approve=approve, pause_after=1)["meta"]["status"] == bundle.UNCHANGED
     rounds.change.repo.commit({"b.txt": "x\n"})
     done = rounds.run(rounds.change.base, approve=approve, pause_after=1)
-    assert (done["meta"]["status"], done["meta"]["limit"], done["data"]) == (bundle.PAUSED, 1, [])
+    assert (done["meta"]["status"], done["meta"]["rounds"], done["data"]) == (bundle.PAUSED, 1, [])
     assert rounds.run(rounds.change.base, approve=approve, pause_after=2)["meta"]["status"] == bundle.REVIEW
     assert rounds.run(rounds.change.base, approve=approve, pause_after=0)["meta"]["status"] == bundle.REVIEW
     assert rounds.run(rounds.change.base, approve=approve, pause_after=1, command=50)["meta"]["status"] == bundle.REVIEW
@@ -345,7 +345,7 @@ def test_files_that_need_no_review_do_not_pause(rounds: Round) -> None:
     assert SETTINGS.pause_after == 0
 
 
-PAUSE = Meta(bundle.PAUSED, 0, 2, basis=BASIS)
+PAUSE = Meta(bundle.PAUSED, 0, 0, rounds=2, basis=BASIS)
 
 
 def test_paused_version_gets_a_notice(runs: Runs) -> None:
@@ -366,7 +366,7 @@ def test_check_of_a_paused_version_says_so_whoever_sets_it(runs: Runs) -> None:
     runs.github.files[FILE] = '{"approve": true, "review": {"pause-after": 1}}'
     runs.publish(CLEAN)
     runs.push(B)
-    finish(runs, plan(runs), replace(PAUSE, limit=1))
+    finish(runs, plan(runs), replace(PAUSE, rounds=1))
     published = runs.github.checks[-1]["output"]
     assert (runs.check, published["title"]) == (checks.RED, "Paused")
     assert "pause after 1 round. Comment `/review` for one more." in published["summary"]

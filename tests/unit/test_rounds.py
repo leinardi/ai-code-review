@@ -82,7 +82,7 @@ def test_automatic_review_takes_the_newest_commit_and_runs_once() -> None:
     assert plan.identity.head == B
     assert end(github, plan)
     assert [(review["commit"], review["event"]) for review in github.reviews] == [(B, "COMMENT")]
-    assert begin(github).status == start.SKIP
+    assert begin(github).status == start.NOTHING_TO_DO
     # A second publish of the same review, as two jobs that both started before either posted.
     assert end(github, plan)
     assert len(github.reviews) == 1
@@ -249,7 +249,7 @@ def test_automatic_run_takes_over_a_cancelled_command() -> None:
     assert (plan.command, plan.options) == (50, STRONG)
     end(github, plan)
     assert not is_open(github, 50)
-    assert begin(github, request).status == start.SKIP
+    assert begin(github, request).status == start.NOTHING_TO_DO
 
 
 def test_late_run_of_a_served_command_reviews_the_newer_push_it_cancelled() -> None:
@@ -260,7 +260,7 @@ def test_late_run_of_a_served_command_reviews_the_newer_push_it_cancelled() -> N
     plan = begin(github, request)
     assert (plan.status, plan.command) == (start.RUN, 0)
     end(github, plan, request)
-    assert begin(github, request).status == start.SKIP
+    assert begin(github, request).status == start.NOTHING_TO_DO
 
 
 def test_late_run_of_a_served_command_reviews_a_draft_too() -> None:
@@ -309,7 +309,7 @@ def test_run_stopped_after_posting_is_recognised() -> None:
         end(github, begin(github, request), request, stop_after_post=True)
     assert is_open(github, 50)
     plan = begin(github)
-    assert plan.status == start.SKIP
+    assert plan.status == start.NOTHING_TO_DO
     end(github, plan)
     assert not is_open(github, 50)
     assert len(github.reviews) == 1
@@ -355,12 +355,12 @@ def test_edited_record_is_ignored() -> None:
 
 def test_rules_are_checked_again_at_the_start() -> None:
     github = FakeGitHub(pull(draft=True))
-    assert begin(github).status == start.SKIP
+    assert begin(github).status == start.NOTHING_TO_DO
     assert begin(github, Request("auto", "opened", 7, 0, "")).status == start.RUN
     github.pulls[7] = pull(state="closed")
-    assert begin(github).status == start.SKIP
+    assert begin(github).status == start.NOTHING_TO_DO
     github.pulls[7] = pull(repo=FORK)
-    assert begin(github).status == start.SKIP
+    assert begin(github).status == start.NOTHING_TO_DO
 
 
 def test_fork_commit_that_is_still_the_head() -> None:
@@ -409,5 +409,5 @@ def test_plan_survives_the_trip_between_jobs() -> None:
     github = FakeGitHub(pull())
     plan = begin(github, ask(github, 50))
     assert Plan.read(plan.as_dict()) == plan
-    skipped = Plan(start.SKIP, "reason")
+    skipped = Plan(start.NOTHING_TO_DO, "reason")
     assert Plan.read(skipped.as_dict()) == skipped

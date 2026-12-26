@@ -517,7 +517,7 @@ def _write_state(work: Path, since: str, current: Ledger | None, locked: Locked,
 def _early_end(plan: Plan, found: list[Note], scope: str) -> str:
     """The status when Claude has nothing to do, or nothing. Without news, a pause is no matter."""
     if scope == rounds.UNCHANGED:
-        return bundle.UNCHANGED
+        return scope
     return bundle.PAUSED if ledger.is_paused(found, _settings().pause_after) and not plan.is_asked else ""
 
 
@@ -558,7 +558,7 @@ def run_bundle() -> int:
     seen = before.head if before else ""
     if status := _early_end(plan, found, scope):
         is_identical = last is not None and not diff.files(git, last, reviewed.head)
-        meta = Meta(status, 0, known.pause_after, since=seen, is_complete=is_identical, **about_settings)
+        meta = Meta(status, 0, 0, rounds=known.pause_after, since=seen, is_complete=is_identical, **about_settings)
         _output(status=status, meta=meta.as_dict())
         return 0
     since = last if last and scope == rounds.INCREMENTAL else ""

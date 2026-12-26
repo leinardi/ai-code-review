@@ -162,7 +162,7 @@ def test_finding_without_its_receipt_is_open_again(runs: Runs, change: str, is_l
     runs.reconcile()
     assert ([entry.id for entry in runs.record.open], runs.record.result) == (["r1.1"], verdict.CHANGES)
     assert (runs.check, "APPROVED" in runs.states) == (checks.RED, False)
-    assert start.plan(runs.github, REPO, APP, runs.request(0), BASIS).status == start.SKIP
+    assert start.plan(runs.github, REPO, APP, runs.request(0), BASIS).status == start.NOTHING_TO_DO
 
 
 def test_accepted_finding_that_is_fixed_is_closed(runs: Runs) -> None:
