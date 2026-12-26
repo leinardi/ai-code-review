@@ -214,6 +214,30 @@ jobs:
           limit-resets: ${{ needs.review.outputs.limit-resets }}
           stop-after-post: ${{ contains(inputs.sandbox-faults, 'publish-stop') }}
 
+  # Somebody has cancelled the whole run, so nobody works on it any more. A newer review cancels only the
+  # review job, and then this does not run: the eyes are those of the newer one. After publish, whose
+  # result can still come. It has no concurrency group, because there is nothing in it to wait for.
+  cancelled:
+    needs: [gate, review, publish]
+    if: cancelled() && needs.gate.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout this workflow's own version
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ai-code-review
+          persist-credentials: false
+
+      - name: Take the reaction back
+        uses: ./.ai-code-review/cancelled
+        with:
+          app-client-id: ${{ inputs.app-client-id }}
+          app-private-key: ${{ secrets.app-private-key }}
+          pr: ${{ needs.gate.outputs.pr }}
+
   # Two pull requests with the same head and target share a check, which stays red. When one of them is
   # closed or changes, the check of the other one is looked at again, in that one's publish group.
   reconcile:

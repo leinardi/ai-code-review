@@ -72,6 +72,7 @@ from reviewer.github import Api, GitHub, GitHubError
 from reviewer.identity import Identity
 from reviewer.ledger import Ledger
 from reviewer.locks import Locked
+from reviewer.notes import Note
 from reviewer.settings import Scoped, Settings
 from reviewer.start import Plan, Request
 
@@ -183,7 +184,11 @@ def _take_back(api: Api, repo: str, app: str, event: dict[str, Any], known: Sett
         return 0
     unshared = checks.after_event(api, repo, app, event, known.basis) if _has_checks() else 0
     if known.approve == settings.BLOCKED and pull["state"] == "open":
-        now = identity.of(api, api.get(f"pulls/{pull['number']}"))
+        try:
+            now = identity.of(api, api.get(f"pulls/{pull['number']}"))
+        except identity.Gone as gone:
+            print(f"Nothing is left to block. {gone}")
+            return unshared
         if _has_checks():
             checks.block(api, app, (now.head, now.base), known)
         else:
@@ -208,7 +213,7 @@ def run_gate() -> int:
     elif name in gate.PULL_EVENTS and known.approve == settings.ON and not unshared:
         # No other job of this run would look at it.
         number = event["pull_request"]["number"]
-        unshared = number if checks.is_held_up(api, who.repo, who.app, number, known.basis) else 0
+        unshared = number if checks.unblock(api, who.repo, who.app, number, known.basis) else 0
     _output(run=decision.run, group=decision.group, fork=bool(decision.target), pr=decision.pr, request=decision.request)
     _output(accept=decision.accepting is not None)
     # claude-code-action has a check of its own, and the App may start only what it queued itself.
@@ -234,6 +239,8 @@ def _plan() -> Plan:
 
 
 def _measured(git: Git, plan: Plan, since: str, excluded: Sequence[str]) -> tuple[Meta, list[Change]]:
+    # On purpose for the App's own command too: it only asks again for a review that the pull request had, or
+    # was to get. It overrides no label and no pause.
     limit = _settings().max_changed_lines * (bundle.COMMAND_FACTOR if plan.command else 1)
     return bundle.measure(git, _identity(plan), excluded, limit, since)
 
@@ -507,12 +514,11 @@ def _write_state(work: Path, since: str, current: Ledger | None, locked: Locked,
     (work / "round.json").write_text(json.dumps(state), encoding="utf-8")
 
 
-def _early_end(plan: Plan, current: Ledger | None, scope: str) -> str:
+def _early_end(plan: Plan, found: list[Note], scope: str) -> str:
     """The status when Claude has nothing to do, or nothing. Without news, a pause is no matter."""
     if scope == rounds.UNCHANGED:
         return bundle.UNCHANGED
-    is_paused = current is not None and 0 < _settings().pause_after <= current.round and not plan.is_asked
-    return bundle.PAUSED if is_paused else ""
+    return bundle.PAUSED if ledger.is_paused(found, _settings().pause_after) and not plan.is_asked else ""
 
 
 def _without_claude(git: Git, plan: Plan, meta: Meta, before: Identity | None, last: str | None) -> int:
@@ -534,9 +540,9 @@ def run_bundle() -> int:
     git = _fetched(work, reviewed)
 
     api, repo, app, pr = _api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], _request().pr
-    current = ledger.read(notes.load(api, repo, pr, app))
+    found = notes.load(api, repo, pr, app)
+    current, about = ledger.read(found), bundle.description(api, pr)
     before = _before(current, reviewed, known)
-    about = bundle.description(api, pr)
     is_update = about["author is a bot"] and bool(dependencies.updates(about["commit messages"], []))
     last = rounds.last_version(git, _url(), os.environ["GH_TOKEN"], before, reviewed)
     wrong, has_new_settings = _wrong_settings(git, reviewed, last)
@@ -548,9 +554,9 @@ def run_bundle() -> int:
     compared = _compared(git, before, reviewed, last, is_update=is_update, is_command=bool(plan.command))
     last, excluded = compared.last, compared.excluded
     scope = rounds.scope(plan, current, is_comparable=last is not None, has_news=compared.has_news or bool(compared.gained) or has_new_settings)
-    print(f"Scope: {scope}{', with a new state of the target branch' if compared.gained else ''}, after round {current.round if current else 0}")
+    print(f"Scope: {scope}{', with a new state of the target branch' if compared.gained else ''}, after round {ledger.last_round(found)}")
     seen = before.head if before else ""
-    if status := _early_end(plan, current, scope):
+    if status := _early_end(plan, found, scope):
         is_identical = last is not None and not diff.files(git, last, reviewed.head)
         meta = Meta(status, 0, known.pause_after, since=seen, is_complete=is_identical, **about_settings)
         _output(status=status, meta=meta.as_dict())
@@ -723,6 +729,12 @@ def run_publish() -> int:
     return 0 if _is_read(context, look) and is_done else 1
 
 
+def run_cancelled() -> int:
+    """After somebody has cancelled the run. Whatever publish still had to say is there by now."""
+    reactions.stop(_api(), int(os.environ["PR"]), os.environ["APP_SLUG"])
+    return 0
+
+
 def run_reconcile() -> int:
     """For a pull request that shared its check with another one, which is gone."""
     request = Request(gate.AUTO, "", int(os.environ["PR"]), 0, "")
@@ -751,6 +763,7 @@ COMMANDS: dict[str, Callable[[], int]] = {
     "check-session": run_check_session,
     "serve-related": run_serve_related,
     "publish": run_publish,
+    "cancelled": run_cancelled,
     "reconcile": run_reconcile,
     "resolve": run_resolve,
 }

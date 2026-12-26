@@ -99,6 +99,14 @@ def settle(api: Api, repo: str, app: str, pr: int, look: Look) -> bool:
     """Sets the check from the last round, without a new review. False when there is nothing to go by. The
     settings of now decide, whatever those were that this run has started with.
     """
+    try:
+        return _settle(api, repo, app, pr, look)
+    except identity.Gone:
+        # It was closed in the meantime.
+        return True
+
+
+def _settle(api: Api, repo: str, app: str, pr: int, look: Look) -> bool:
     pull = api.get(f"pulls/{pr}")
     if pull["state"] != "open":
         return True
@@ -161,26 +169,41 @@ def block(api: Api, app: str, code: tuple[str, str], rules: Settings) -> None:
     report(api, app, code, (RED, UNUSABLE, f"In `{settings.FILE}` on the default branch:\n\n{listed}"))
 
 
-def is_held_up(api: Api, repo: str, app: str, pr: int, basis: str) -> bool:
-    """Whether the check is red only because the settings could not be used, and the last review counts under
-    those of now.
+def unblock(api: Api, repo: str, app: str, pr: int, basis: str) -> bool:
+    """Ends the check that is red only because the settings could not be used, now that they can. True when the
+    last review counts under those of now, and the check needs a new look. If not, there is no review yet.
     """
     pull = api.get(f"pulls/{pr}")
     if pull["state"] != "open":
         # Its branches can be gone: deleting the target branch closes a pull request.
         return False
-    now = identity.of(api, pull)
-    run = _own(api, app, (now.head, now.base))
-    if run is None or run["output"]["title"] != UNUSABLE:
+    try:
+        now = identity.of(api, pull)
+    except identity.Gone:
+        return False
+    code = (now.head, now.base)
+    if not _is_unusable(api, app, code):
         return False
     current = ledger.read(notes.load(api, repo, pr, app))
-    return current is not None and current.valid(basis) == now
+    if current is not None and current.valid(basis) == now:
+        return True
+    # Another run can publish at the same time, and its result says more.
+    if not is_shared(api, app, *code) and _is_unusable(api, app, code):
+        report(api, app, code, WAITING)
+    return False
+
+
+def _is_unusable(api: Api, app: str, code: tuple[str, str]) -> bool:
+    run = _own(api, app, code)
+    return run is not None and run["output"]["title"] == UNUSABLE
 
 
 def _take_back(api: Api, app: str, code: tuple[str, str]) -> None:
-    """A green check stands for a review that counts, and nothing is being published any more."""
+    """A green check stands for a review that counts. Nothing is being published any more, and whoever is here
+    has settings that can be used.
+    """
     run = _own(api, app, code)
-    if run is not None and (run["conclusion"] == GREEN or run["output"]["title"] == PUBLISHING[1]):
+    if run is not None and (run["conclusion"] == GREEN or run["output"]["title"] in (PUBLISHING[1], UNUSABLE)):
         report(api, app, code, WAITING)
 
 
@@ -190,6 +213,13 @@ def unreviewed(api: Api, app: str, pr: int, why: tuple[str, str, str] | None = N
     code = (pull["head"]["sha"], pull["base"]["ref"])
     if pull["state"] == "open" and not is_shared(api, app, *code):
         report(api, app, code, why or (RED, "Not reviewed", f"See #{pr} for the reason."))
+
+
+def start(api: Api, app: str, pr: int) -> None:
+    """Sets the check of code that has none yet. Whoever comes from an older version knows no more than that."""
+    pull = api.get(f"pulls/{pr}")
+    if _own(api, app, (pull["head"]["sha"], pull["base"]["ref"])) is None:
+        unreviewed(api, app, pr, WAITING)
 
 
 def _reset(api: Api, repo: str, app: str, pr: int, now: Identity, basis: str) -> None:  # noqa: PLR0913, PLR0917
@@ -219,10 +249,14 @@ def after_event(api: Api, repo: str, app: str, event: dict[str, Any], basis: str
     if action == "edited" and before:
         old = (head, before["ref"]["from"])
     if action != "closed" and (old or action in ("opened", "reopened")):
-        # As it is now: the event can be an old one, and must not take a newer approval away.
-        now = identity.of(api, api.get(f"pulls/{pull['number']}"))
-        if not is_shared(api, app, now.head, now.base):
-            _reset(api, repo, app, pull["number"], now, basis)
-        approval.dismiss_outdated(api, repo, pull["number"], app, now)
+        try:
+            # As it is now: the event can be an old one, and must not take a newer approval away.
+            now = identity.of(api, api.get(f"pulls/{pull['number']}"))
+            if not is_shared(api, app, now.head, now.base):
+                _reset(api, repo, app, pull["number"], now, basis)
+            approval.dismiss_outdated(api, repo, pull["number"], app, now)
+        except identity.Gone as gone:
+            # Another pull request can still have the old code for itself.
+            print(f"Nothing is left to take back. {gone}")
     left = [number for number in sharing(api, *old) if number != pull["number"]] if old and old[0] else []
     return left[0] if len(left) == 1 else 0

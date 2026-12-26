@@ -41,7 +41,7 @@ from reviewer.skipping import NEVER, Skip
 RUN = "run"
 SKIP = "skip"
 MOVED = "moved"
-# The settings want no automatic review of this pull request, by its label or title.
+# Nobody wants an automatic review of this pull request: the settings, by its label or title, or it is a draft.
 SKIPPED = "skipped"
 REVIEWED = notes.REVIEWED
 
@@ -86,6 +86,9 @@ class Plan:
         return cls(data["status"], data["reason"], reviewed, data["command"], Options(**data["options"]), data["is_asked"])
 
 
+CLOSED = Plan(SKIP, "the pull request is not open any more")
+
+
 def is_reviewed(found: list[Note], wanted: Identity, basis: str | None = None) -> bool:
     """Whether exactly this code needs no other review. A comment about an outdated one is none.
 
@@ -109,9 +112,16 @@ def unrecorded(found: list[Note], wanted: Identity) -> Note | None:
 
 def plan(api: Api, repo: str, app: str, request: Request, basis: str | None = None, skip: Skip = NEVER) -> Plan:  # noqa: PLR0913, PLR0917
     """basis is that of the settings, or None when nothing can be approved. skip has their rules for that."""
+    try:
+        return _open(api, repo, app, request, basis, skip)
+    except identity.Gone:
+        return CLOSED
+
+
+def _open(api: Api, repo: str, app: str, request: Request, basis: str | None, skip: Skip) -> Plan:  # noqa: PLR0913, PLR0917
     pull = api.get(f"pulls/{request.pr}")
     if pull["state"] != "open":
-        return Plan(SKIP, "the pull request is not open any more")
+        return CLOSED
     found = notes.load(api, repo, request.pr, app)
     waiting = records.newest(found, request.target or None)
     if request.target:
@@ -127,7 +137,8 @@ def plan(api: Api, repo: str, app: str, request: Request, basis: str | None = No
     if not waiting and (is_draft or (is_reviewed(found, now, basis) and not (basis and _lacks_approval(api, repo, app, pull, found)))):
         return Plan(SKIP, "the pull request is a draft again" if is_draft else "this code is already reviewed")
     command, options = (waiting.command, waiting.options) if waiting else (0, Options())
-    why = skip.reason(pull)
+    # The App's own command is no wish of a person, and a draft is only reviewed on one, or when it is opened.
+    why = "it is a draft" if waiting and pull["draft"] and request.action != "opened" else skip.reason(pull)
     return Plan(SKIPPED if why else RUN, why or ("queued by the App" if waiting else "automatic review"), now, command, options)
 
 

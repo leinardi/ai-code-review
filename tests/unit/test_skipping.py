@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -241,6 +242,19 @@ def test_command_of_the_app_overrides_no_label(runs: Runs) -> None:
     assert any("Not reviewed: it has the label" in note["body"] for note in runs.github.comments)
 
 
+def test_command_of_the_app_reviews_no_draft(runs: Runs) -> None:
+    queue(runs)
+    runs.push(A, draft=True)
+    found = plan(runs, "created")
+    assert (found.status, found.reason, found.command) == (start.SKIPPED, "it is a draft", 60)
+    finish(runs, found)
+    assert (is_open(runs), runs.states, runs.check) == ({60: False}, [], checks.PENDING)
+    assert any(note["body"].startswith("Not reviewed: it is a draft.") for note in runs.github.comments)
+    # A person can have one.
+    runs.ask(70)
+    assert (plan(runs, "created").status, plan(runs, "created").command) == (start.RUN, 70)
+
+
 @pytest.mark.parametrize("person", [50, 70])
 def test_command_of_a_person_counts_before_it(runs: Runs, person: int) -> None:
     queue(runs)
@@ -301,6 +315,23 @@ def test_pause_after_enough_rounds(rounds: Round, approve: bool) -> None:
     assert done["meta"]["status"] == bundle.PAUSED
 
 
+def test_pause_counts_the_rounds_of_a_lost_summary(rounds: Round) -> None:
+    data = {"kind": notes.RESULT, "outcome": notes.REVIEWED, "round": 2, "result": "approve", **rounds.first.as_dict()}
+    rounds.github.write(rounds.github.reviews, notes.hide(data), state="APPROVED", pr=7)
+    rounds.change.repo.commit({"b.txt": "x\n"})
+    assert rounds.run(rounds.change.base, approve=True, pause_after=2)["meta"]["status"] == bundle.PAUSED
+    assert rounds.run(rounds.change.base, approve=True, pause_after=3)["meta"]["status"] == bundle.REVIEW
+
+
+def test_reconcile_counts_the_rounds_of_a_lost_summary(runs: Runs) -> None:
+    runs.github.files[FILE] = '{"approve": true, "review": {"pause-after": 1}}'
+    runs.publish(CLEAN)
+    runs.delete_summary()
+    runs.push(B)
+    publish.reconcile(runs.context(), may_review=True)
+    assert (runs.check, runs.github.checks[-1]["output"]["title"], runs.github.comments) == (checks.RED, "Paused", [])
+
+
 def test_files_that_need_no_review_do_not_pause(rounds: Round) -> None:
     known: dict[str, Any] = {"exclude": ("art/**",), "approvable": ("art/**",), "pause_after": 1}
     rounds.change.repo.git("reset", "--quiet", "--hard", "main-line")
@@ -329,6 +360,18 @@ def test_paused_version_gets_a_notice(runs: Runs) -> None:
     # That is what /review is for.
     runs.publish(CLEAN, command=runs.ask(70))
     assert (runs.states[-1], runs.check, "Paused" in runs.github.summary) == ("APPROVED", checks.GREEN, False)
+
+
+def test_check_of_a_paused_version_says_so_whoever_sets_it(runs: Runs) -> None:
+    runs.github.files[FILE] = '{"approve": true, "review": {"pause-after": 1}}'
+    runs.publish(CLEAN)
+    runs.push(B)
+    finish(runs, plan(runs), replace(PAUSE, limit=1))
+    published = runs.github.checks[-1]["output"]
+    assert (runs.check, published["title"]) == (checks.RED, "Paused")
+    assert "pause after 1 round. Comment `/review` for one more." in published["summary"]
+    runs.reconcile()
+    assert (runs.check, runs.github.checks[-1]["output"]) == (checks.RED, published)
 
 
 @pytest.mark.parametrize("is_pushed", [True, False])

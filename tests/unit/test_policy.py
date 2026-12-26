@@ -207,8 +207,8 @@ def test_older_run_after_an_outage_decides_only_under_the_same_settings(runs: Ru
     runs.github.outage = 0
     change(runs, STRICTER)
     runs.publish(CLEAN)
-    # No second approval, and the check that a merge needs is red.
-    assert (runs.states, runs.check) == (["APPROVED"], checks.RED)
+    # No second approval, and the check that a merge needs waits for a review: the settings can be used again.
+    assert (runs.states, runs.check) == (["APPROVED"], checks.PENDING)
 
 
 def test_outage_in_the_middle_of_publish(runs: Runs) -> None:

@@ -39,7 +39,7 @@ Makefile.
 | --- | --- |
 | `Makefile`, `.mk/`, `scripts/bootstrap-mk-common.sh` | make-common: shared snippets in `MK_COMMON_FILES`, local ones in `MK_LOCAL_FILES` |
 | `.github/workflows/review.yaml`, `resolve.yaml` | the reusable workflows callers use; `examples/` has the caller and the settings file |
-| `gate/`, `review/`, `publish/`, `reconcile/`, `resolve/` | thin composite actions, one per job, each with a README |
+| `gate/`, `review/`, `publish/`, `cancelled/`, `reconcile/`, `resolve/` | thin composite actions, one per job, each with a README |
 | `run.py`, `reviewer/` | the scripts behind them: standard library only, Python 3.12 or later, run with `python3 -I` |
 | `prompts/` | the reviewer's instructions and the schema of its answer |
 | `schema/settings.schema.json` | the settings file for editors; a test compares it with `reviewer/settings.py` |

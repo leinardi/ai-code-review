@@ -126,12 +126,17 @@ def _version(notice: Notice) -> dict[str, str] | bool:
     return notice.version.as_dict() if notice.version else True
 
 
+def _noted(data: dict[str, Any], notice: Notice, most: int = MOST_WITH_WHY) -> dict[str, Any]:
+    """The hidden data with the notice, and with its text when there is room."""
+    data = data | {"notice": _version(notice)}
+    why = data | {WHY: [notice.title, notice.text]}
+    return why if len(notes.hide(why)) <= most else data
+
+
 def page(known: Ledger, links: Mapping[str, str], notice: Notice | None = None) -> str:
     """The summary of a finished round."""
-    data = ledger.finished(known) | {VIEW: acceptance.digest(known)} | ({"notice": _version(notice)} if notice else {})
-    if notice:
-        why = data | {WHY: [notice.title, notice.text]}
-        data = why if len(notes.hide(why)) <= MOST_WITH_WHY else data
+    data = ledger.finished(known) | {VIEW: acceptance.digest(known)}
+    data = _noted(data, notice) if notice else data
     hidden = notes.hide(data | {WHOLE: True})
     text, is_everything = _text(known, links, LONGEST - len(hidden), notice)
     return f"{text}\n\n{hidden if is_everything else notes.hide(data)}"
@@ -225,5 +230,6 @@ def with_notice(current: Ledger | None, links: Mapping[str, str], notice: Notice
     """The last round, if there is one, under the reason why the newest version has no review."""
     if current:
         return page(kept(replace(current, command=command or current.command), links, LARGEST_RECORD), links, notice)
-    hidden = notes.hide({"kind": notes.LEDGER, "command": command or None, "notice": _version(notice)})
-    return f"{render.summary(None, links, notice=notice)}\n\n{hidden}"
+    text = render.summary(None, links, notice=notice)
+    hidden = notes.hide(_noted({"kind": notes.LEDGER, "command": command or None}, notice, min(MOST_WITH_WHY, LONGEST - len(text))))
+    return f"{text}\n\n{hidden}"

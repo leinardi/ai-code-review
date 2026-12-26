@@ -23,6 +23,7 @@ updates:
   # fixes the Claude Code version: isolation-test has to pass before it can merge.
   - package-ecosystem: "github-actions"
     directories:
+      - "/cancelled"
       - "/gate"
       - "/publish"
       - "/reconcile"
