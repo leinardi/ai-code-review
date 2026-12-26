@@ -143,14 +143,30 @@ def publish(context: Context, job: Job) -> bool:
         if is_repaired or (current is not None and current.result == verdict.CHANGES):
             # The second case is also an acceptance that was taken back, and the check can still be green.
             _set_check(context, is_unreviewed=is_repaired, is_waiting=True)
+        if is_repaired and (result := _last_result(context)):
+            # The eyes can be those of the run that has cancelled this one.
+            reactions.finish(context.api, context.pr, context.app, result, has_worked=False)
         return True
     is_done, reaction = _post(context, job, found)
-    reactions.finish(context.api, context.pr, context.app, reaction)
+    # Without a result of its own, this run shows the last one.
+    shown = _last_result(context) if reaction in (reactions.KEEP, reactions.NOTHING) else ""
+    reactions.finish(context.api, context.pr, context.app, shown or reaction)
     is_skipped = job.result == "success" and job.plan is not None and job.plan.status == start_job.SKIPPED
     # A pause that is not in the summary, because another run had more to say.
     is_skipped = is_skipped or (job.result == "success" and job.meta is not None and job.meta.status == bundle.PAUSED and reaction == reactions.KEEP)
     _set_check(context, is_unreviewed=is_skipped or reaction == reactions.NOTHING, is_waiting=is_skipped)
     return is_done
+
+
+def _last_result(context: Context) -> str:
+    """The reaction to the last round, or nothing when that is not about the pull request as it is now.
+
+    The notes are read again: this run can have written the summary only now.
+    """
+    pull, current = context.api.get(f"pulls/{context.pr}"), ledger.read(_notes(context))
+    if pull["state"] != "open" or current is None or current.newest(context.basis) != identity.of(context.api, pull):
+        return ""
+    return verdict.REACTIONS[current.result]
 
 
 def _set_check(context: Context, *, is_unreviewed: bool, is_waiting: bool = False, is_paused: bool = False) -> bool:
@@ -302,11 +318,9 @@ def _post(context: Context, job: Job, found: list[Note]) -> tuple[bool, str]:
     if job.result == "success" and plan is not None:
         if why := _quiet_reason(context, plan, meta, found):
             _drop(context, found, plan.command, why)
-            current = ledger.read(found)
-            now = identity.of(context.api, context.api.get(f"pulls/{context.pr}"))
+            is_open = context.api.get(f"pulls/{context.pr}")["state"] == "open"
             # An older reaction is about another version.
-            is_reviewed = current is not None and current.newest(context.basis) == now
-            return True, reactions.KEEP if is_reviewed or meta is not None else reactions.NOTHING
+            return True, reactions.NOTHING if is_open and meta is None else reactions.KEEP
         if plan.status != start_job.RUN:
             return True, _moved(context, plan.command, found) if plan.status == start_job.MOVED else _without_notice(context, found)
         if meta is not None and plan.identity is not None:

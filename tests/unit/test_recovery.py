@@ -36,7 +36,24 @@ from typing import Any
 import pytest
 
 from fakes import APP, APP_ID, APPROVING, BASIS, OWNER, REPO, RULES, FakeGitHub, pull
-from reviewer import acceptance, approval, bundle, checks, cli, ledger, notes, publish, records, render, rounds, settings, start, summary, verdict
+from reviewer import (
+    acceptance,
+    approval,
+    bundle,
+    checks,
+    cli,
+    ledger,
+    notes,
+    publish,
+    reactions,
+    records,
+    render,
+    rounds,
+    settings,
+    start,
+    summary,
+    verdict,
+)
 from reviewer.bundle import Meta
 from reviewer.command import Options
 from reviewer.contract import Account, Answer, Finding
@@ -150,6 +167,10 @@ class Runs:
         return found
 
     @property
+    def reactions(self) -> list[str]:
+        return [item["content"] for item in self.github.reactions]
+
+    @property
     def states(self) -> list[str]:
         return [item["state"] for item in self.github.reviews]
 
@@ -236,6 +257,51 @@ def test_cancelled_run_finishes_the_round_and_leaves_a_command_open(runs: Runs) 
 def test_cancelled_run_with_nothing_left_behind_changes_nothing(runs: Runs) -> None:
     runs.publish(None, result="cancelled")
     assert runs.github.comments == runs.github.checks == []
+
+
+# The reaction is the last thing that a run writes, so it is what gets lost first.
+
+
+@pytest.mark.parametrize("how", ["automatic", "cancelled", "failed command"])
+def test_reaction_follows_a_round_that_another_run_has_finished(runs: Runs, how: str) -> None:
+    runs.publish(CLEAN)
+    runs.push(B)
+    runs.publish_until(is_review, WRONG)
+    reactions.start(runs.github, 7)
+    assert runs.reactions == ["+1", "eyes"]
+    command = runs.ask(50) if how == "failed command" else 0
+    runs.publish(None, command=command, result={"automatic": "success", "cancelled": "cancelled"}.get(how, "failure"))
+    # The eyes belong to the run that has cancelled the other one.
+    assert sorted(runs.reactions) == (["-1", "eyes"] if how == "cancelled" else ["-1"])
+
+
+def test_failed_command_keeps_the_result_of_the_same_version(runs: Runs) -> None:
+    runs.publish(CLEAN)
+    runs.publish(None, command=runs.ask(50), result="failure")
+    assert (runs.reactions, runs.states, runs.check) == (["+1"], ["APPROVED"], checks.GREEN)
+    runs.push(B)
+    runs.publish(None, result="failure")
+    assert runs.reactions == []
+
+
+def test_repeated_run_finds_the_reaction_of_the_summary_it_writes_again(runs: Runs) -> None:
+    plan, look = runs.plan(), settings.Reader(runs.github)
+    context = publish.Context(runs.github, REPO, APP, runs.request(0), look(), look)
+    job = publish.Job("success", plan, META, WRONG, "https://run.test")
+    publish.publish(context, job)
+    runs.delete_summary()
+    runs.github.reactions.clear()
+    publish.publish(context, job)
+    assert (len(runs.github.reviews), runs.record.result, runs.reactions) == (1, verdict.CHANGES, ["-1"])
+
+
+def test_skipped_run_on_a_closed_pull_request_leaves_the_reaction(runs: Runs) -> None:
+    runs.publish(CLEAN)
+    runs.push(A, state="closed")
+    look = settings.Reader(runs.github)
+    context = publish.Context(runs.github, REPO, APP, runs.request(0), look(), look)
+    publish.publish(context, publish.Job("success", start.Plan(start.SKIPPED, "x", Identity(A, "main", "m" * 40)), None, None, ""))
+    assert runs.reactions == ["+1"]
 
 
 # An approval can be outdated by the time the round is finished.
