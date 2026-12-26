@@ -6,7 +6,7 @@ holds both secrets.
 | Job | Holds | Does |
 | --- | --- | --- |
 | `gate` | the App's key | reads the settings, authorises, and records a `/review` command; passes a `/review accept` on to `publish` |
-| `review` | the Claude token, a read-only `GITHUB_TOKEN` and, if set, the read-only `related-token` | runs Claude on inert files |
+| `review` | the Claude token or API key, a read-only `GITHUB_TOKEN` and, if set, the read-only `related-token` | runs Claude on inert files |
 | `publish` | the App's key | posts the result, once, on the commit that was reviewed; accepts findings, see [Acceptances](#acceptances) |
 | `cancelled` | the App's key | takes 👀 away when somebody cancels the run |
 | `reconcile` | the App's key | looks at the check of a pull request again, see [Approvals](#approvals) |

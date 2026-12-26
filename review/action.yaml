@@ -5,8 +5,13 @@ description: >-
 
 inputs:
   claude-code-oauth-token:
-    description: The Claude Code OAuth token.
-    required: true
+    description: The token of claude setup-token. Either this or anthropic-api-key.
+    required: false
+    default: ""
+  anthropic-api-key:
+    description: An API key of the Claude Console, in place of the token.
+    required: false
+    default: ""
   github-token:
     description: A read-only token. claude-code-action needs one for its own access checks.
     required: true
@@ -68,6 +73,18 @@ runs:
           exit 1
         fi
 
+    # With both, Claude Code would pick one by itself, and nobody would know who pays.
+    - name: Check that there is one credential for Claude
+      shell: bash
+      env:
+        HAS_TOKEN: ${{ inputs.claude-code-oauth-token != '' }}
+        HAS_KEY: ${{ inputs.anthropic-api-key != '' }}
+      run: |
+        if [[ "${HAS_TOKEN}" == "${HAS_KEY}" ]]; then
+          echo "::error::Claude needs exactly one of the secrets claude-code-oauth-token and anthropic-api-key. This run has none of them, or both."
+          exit 1
+        fi
+
     # The flags are the isolation, and tests/isolation proves them against this file:
     #   --restricted         file tools stay in the workspace and the data folder; no project settings
     #   --tools              nothing that runs, writes or fetches
@@ -122,6 +139,7 @@ runs:
         ACTIONS_STEP_DEBUG: "false"
       with:
         claude_code_oauth_token: ${{ inputs.claude-code-oauth-token }}
+        anthropic_api_key: ${{ inputs.anthropic-api-key }}
         github_token: ${{ inputs.github-token }}
         prompt: ${{ inputs.prompt }}
         claude_args: ${{ steps.arguments.outputs.arguments }}

@@ -13,5 +13,8 @@ returns its answer as JSON. It cannot run a command, reach the web or post anyth
   numbers and the names of the tools.
 - The transcript is deleted, and Claude does not start while debug logging is on.
 
+It needs either `claude-code-oauth-token` or `anthropic-api-key`, and refuses to start with both. The
+`isolation-test` job uses the key in the run with the fetch tool.
+
 It needs a git checkout of a trusted branch as the workspace, because `claude-code-action` runs git
 there. Claude can read that checkout and `data-dir`, and nothing else.

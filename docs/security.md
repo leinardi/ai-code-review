@@ -24,7 +24,7 @@ runs Claude cannot post, and the jobs that post cannot reach the Claude token:
 | Job | Holds | Does |
 | --- | --- | --- |
 | `gate` | the App's key | reads the settings, and decides whether an event starts a review |
-| `review` | the Claude token, a read-only `GITHUB_TOKEN` and, if set, the read-only `related-token` | runs Claude |
+| `review` | the Claude token or API key, a read-only `GITHUB_TOKEN` and, if set, the read-only `related-token` | runs Claude |
 | `publish` | the App's key | posts the result |
 | `cancelled` | the App's key | takes 👀 off the pull request when somebody cancels the run |
 | `reconcile` | the App's key | with approvals, looks at the check of a pull request again |

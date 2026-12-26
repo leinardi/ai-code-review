@@ -51,7 +51,8 @@ home:
 </div>
 
 The workflow above is an excerpt: [the setup](setup.md) has the whole file, the GitHub App and the
-token of your Claude subscription that it needs.
+token of your Claude subscription that it needs. An [API key](setup.md#an-api-key-in-place-of-a-plan)
+works too, as best effort.
 
 ## Features
 
