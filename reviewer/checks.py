@@ -177,7 +177,10 @@ def unblock(api: Api, repo: str, app: str, pr: int, basis: str) -> bool:
     if pull["state"] != "open":
         # Its branches can be gone: deleting the target branch closes a pull request.
         return False
-    now = identity.of(api, pull)
+    try:
+        now = identity.of(api, pull)
+    except identity.Gone:
+        return False
     code = (now.head, now.base)
     if not _is_unusable(api, app, code):
         return False
@@ -246,10 +249,14 @@ def after_event(api: Api, repo: str, app: str, event: dict[str, Any], basis: str
     if action == "edited" and before:
         old = (head, before["ref"]["from"])
     if action != "closed" and (old or action in ("opened", "reopened")):
-        # As it is now: the event can be an old one, and must not take a newer approval away.
-        now = identity.of(api, api.get(f"pulls/{pull['number']}"))
-        if not is_shared(api, app, now.head, now.base):
-            _reset(api, repo, app, pull["number"], now, basis)
-        approval.dismiss_outdated(api, repo, pull["number"], app, now)
+        try:
+            # As it is now: the event can be an old one, and must not take a newer approval away.
+            now = identity.of(api, api.get(f"pulls/{pull['number']}"))
+            if not is_shared(api, app, now.head, now.base):
+                _reset(api, repo, app, pull["number"], now, basis)
+            approval.dismiss_outdated(api, repo, pull["number"], app, now)
+        except identity.Gone as gone:
+            # Another pull request can still have the old code for itself.
+            print(f"Nothing is left to take back. {gone}")
     left = [number for number in sharing(api, *old) if number != pull["number"]] if old and old[0] else []
     return left[0] if len(left) == 1 else 0

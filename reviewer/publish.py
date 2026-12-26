@@ -511,6 +511,9 @@ def _finish(context: Context, found: list[Note], command: int, url: str) -> None
 def _close(context: Context, found: list[Note], command: int, url: str, answer: str = "") -> None:
     """Closes the served record, and the ones that its result has replaced: older ones, and the App's own.
     That one never replaces what a person has asked for. answer is for a command without a result.
+
+    A person's own answer stays visible when nothing else speaks for the newest version. No review of that may
+    follow: a push to a draft or a fork starts none.
     """
     still_open = [record for record in records.of(found) if record.is_open]
     own = next((record for record in still_open if record.command == command), None)
@@ -523,7 +526,13 @@ def _close(context: Context, found: list[Note], command: int, url: str, answer: 
             records.close(context.api, record, f"Replaced by a newer `/review`: {url}")
         else:
             continue
-        _fold(context, record.note.node)
+        if record.command != command or not answer or record.is_own or _is_answered(context, command, found):
+            _fold(context, record.note.node)
+
+
+def _is_answered(context: Context, command: int, found: list[Note]) -> bool:
+    """Whether the summary or a newer command, which gets its own answer, speaks for the newest version."""
+    return any(record.command > command for record in records.pending(found)) or _is_known(context, found)
 
 
 def _drop(context: Context, found: list[Note], command: int, why: str) -> None:

@@ -184,7 +184,11 @@ def _take_back(api: Api, repo: str, app: str, event: dict[str, Any], known: Sett
         return 0
     unshared = checks.after_event(api, repo, app, event, known.basis) if _has_checks() else 0
     if known.approve == settings.BLOCKED and pull["state"] == "open":
-        now = identity.of(api, api.get(f"pulls/{pull['number']}"))
+        try:
+            now = identity.of(api, api.get(f"pulls/{pull['number']}"))
+        except identity.Gone as gone:
+            print(f"Nothing is left to block. {gone}")
+            return unshared
         if _has_checks():
             checks.block(api, app, (now.head, now.base), known)
         else:

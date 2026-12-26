@@ -152,9 +152,26 @@ def test_command_of_a_late_run_gets_its_answer(make: Callable[[str], Runs], how:
     assert runs.finish(plan, metas.get(how), result="failure" if how == "failed" else "success") == (how != "failed")
     [record] = records.of(runs.notes)
     text = runs.github.comments[-1]["body"]
-    assert (record.is_open, record.note.is_hidden) == (False, True)
+    # Nobody knows whether a run for the newer version follows, so a person's answer stays visible.
+    assert (record.is_open, record.note.is_hidden) == (False, is_own)
     assert text.startswith(f"Not reviewed: {why}")
     assert "([log](https://run.test)). The pull request has a newer version." in text
+
+
+@pytest.mark.parametrize("kind", ["draft", "fork"])
+@pytest.mark.parametrize("other", ["nothing", "reviewed", "paused", "asked"])
+def test_answer_is_visible_unless_something_speaks_for_the_newer_version(make: Callable[[str], Runs], kind: str, other: str) -> None:
+    """A push to a draft or a fork starts no review."""
+    runs = make("reviewed")
+    runs.push(B, **({"draft": True} if kind == "draft" else {"repo": FORK}))
+    records.write(runs.github, 7, runs.notes, records.Command(50, Options(), A if kind == "fork" else None))
+    if other == "asked":
+        records.write(runs.github, 7, runs.notes, records.Command(60, Options(), B if kind == "fork" else None))
+    elif other != "nothing":
+        newer(runs, other)
+    assert not runs.finish(planned(A, command=50), result="failure", target=A if kind == "fork" else "")
+    [answer] = [record for record in records.of(runs.notes) if record.command == 50]
+    assert (answer.is_open, answer.note.is_hidden) == (False, other != "nothing")
 
 
 def test_late_command_on_a_fork_needs_another_one(make: Callable[[str], Runs]) -> None:

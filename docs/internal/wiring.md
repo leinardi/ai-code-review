@@ -410,10 +410,12 @@ rules keep the result right anyway:
   skipped, but only by automatic runs.
 - **A late run does not speak for a newer version** (`publish._is_late()`). Without a review to
   publish, it leaves the summary and the ledger alone, and closes its command with the reason. A
-  review becomes a comment of its own. Of the newer version it only starts the check, as "Not
-  reviewed yet", when there is none. A plan without an identity is never late: such a run can still
-  have a notice to remove. Only a command for an older commit of a fork is answered in the summary,
-  when that says nothing about the newer one yet.
+  person's answer stays unfolded when neither the summary nor a waiting `/review` speaks for the
+  newer version, because a push to a draft or a fork starts no review. A review becomes a comment of
+  its own. Of the newer version it only starts the check, as "Not reviewed yet", when there is none.
+  A plan without an identity is never late: such a run can still have a notice to remove. Only a
+  command for an older commit of a fork is answered in the summary, when that says nothing about the
+  newer one yet.
 - **A closed pull request without its target branch** has nothing left to compare: deleting the
   branch closes it. `identity.of()` raises `Gone` for that and for nothing else, and the jobs end
   quietly. Only `claude-code-action` still fails when the branch goes in the seconds before Claude

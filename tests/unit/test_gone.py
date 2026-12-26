@@ -24,15 +24,17 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
-from test_recovery import CLEAN, META, WRONG, A, Runs
+from test_recovery import CLEAN, META, WRONG, A, B, Runs
 
-from fakes import APP, REPO, FakeGitHub, pull
-from reviewer import checks, identity, notes, publish, reactions, settings, start
+from fakes import APP, BASIS, OWNER, REPO, FakeGitHub, pull
+from reviewer import checks, cli, identity, notes, publish, reactions, settings, start
 from reviewer.contract import Answer
 from reviewer.github import GitHubError
 
@@ -123,6 +125,33 @@ def test_gone_during_the_other_ways_to_publish(runs: Runs, number: int) -> None:
         close_before(runs.github, "compare", number)
         run()
         assert runs.github.pulls[7]["state"] == "closed"
+
+
+@pytest.mark.parametrize("approve", [settings.ON, settings.BLOCKED])
+@pytest.mark.parametrize("number", range(1, 4))
+def test_gone_during_the_gate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, approve: str, number: int, capsys: pytest.CaptureFixture[str]) -> None:
+    """The other pull request had the same code before the push, so its check needs a new look all the same."""
+    github = FakeGitHub(pull(7, draft=True), pull(8, head=B))
+    checks.block(github, APP, (A, "main"), settings.Settings(approve=settings.BLOCKED, problems=("approve: x",)))
+    known = replace(settings.Settings(), approve=approve)
+    event = {"action": "synchronize", "before": B, "pull_request": github.pulls[7], "sender": {"login": OWNER, "type": "User"}}
+    (tmp_path / "event.json").write_text(json.dumps(event), encoding="utf-8")
+    values = {"GITHUB_REPOSITORY": REPO, "APP_SLUG": APP, "SETTINGS": json.dumps(known.as_dict()), "HAS_CHECKS": "true"}
+    values |= {"GITHUB_EVENT_PATH": str(tmp_path / "event.json"), "GITHUB_EVENT_NAME": "pull_request_target"}
+    for name, value in {**values, "GITHUB_OUTPUT": str(tmp_path / "output")}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(cli, "_api", lambda: github)
+    close_before(github, "compare", number)
+    assert cli.run_gate() == 0
+    assert "unshared=8\n" in (tmp_path / "output").read_text(encoding="utf-8")
+    assert ("target branch is gone" in capsys.readouterr().out) == (github.pulls[7]["state"] == "closed")
+
+
+def test_gone_before_the_check_is_unblocked(runs: Runs) -> None:
+    checks.block(runs.github, APP, (A, "main"), settings.Settings(approve=settings.BLOCKED, problems=("approve: x",)))
+    close_before(runs.github, "compare")
+    assert not checks.unblock(runs.github, REPO, APP, 7, BASIS)
+    assert runs.check == checks.RED
 
 
 def fail(*_: Any) -> None:
