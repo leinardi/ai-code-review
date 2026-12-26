@@ -336,7 +336,7 @@ list every event that starts the workflow, because any other event is then block
 }
 ```
 
-[wiring.md](wiring.md#sandbox-tests) has the results for the reusable workflow.
+[sandbox.md](sandbox.md) has the results for the reusable workflow.
 
 ## Sources
 

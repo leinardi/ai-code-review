@@ -7,7 +7,8 @@ A GitHub Action that reviews pull requests with Claude, built on
 private repositories. It reviews in rounds. The result is a comment, or an approval where a caller
 opts in. [docs/internal/](docs/internal/) holds the requirements and decisions
 ([brainstorm.md](docs/internal/brainstorm.md)), how the jobs work together
-([wiring.md](docs/internal/wiring.md)) and the owner's GitHub Apps
+([wiring.md](docs/internal/wiring.md)), the sandbox tests with their results
+([sandbox.md](docs/internal/sandbox.md)) and the owner's GitHub Apps
 ([github-app.md](docs/internal/github-app.md)). Experiments run in
 [ai-code-review-sandbox](https://github.com/leinardi/ai-code-review-sandbox), never here.
 
@@ -178,7 +179,7 @@ Run before considering an edit done. `make check` applies to every row.
 | `review/action.yaml`, `tests/isolation/**` | the `isolation-test` CI job; it needs a pull request or a dispatch |
 | `prompts/**`, the model, the pin of `claude-code-action` | `tests/bench/bench.py matrix` with the old and the new version, then `compare` ([README](tests/bench/README.md)); it uses your Claude plan |
 | `tests/bench/**` | `make test`; for a new case also one `bench.py run` |
-| `review.yaml`, `resolve.yaml`, the actions | the sandbox cases in [wiring.md](docs/internal/wiring.md) that the change can affect |
+| `review.yaml`, `resolve.yaml`, the actions | the sandbox cases in [sandbox.md](docs/internal/sandbox.md) that the change can affect |
 | `requirements-dev.txt` | `make test`; the mypy hook in `.pre-commit-config.yaml` repeats the pytest version |
 | `.pre-commit-config.yaml` | `make check`; a hook that needs a system tool also gets it in `ci.yaml`'s `pre-commit-all` |
 | `Makefile`, the `.mk/*.mk` files in `MK_LOCAL_FILES` | `make check` (checkmake), `make help` |
