@@ -132,9 +132,8 @@ def _settings() -> Settings:
     return Settings.read(json.loads(text))
 
 
-def _basis() -> str | None:
+def _basis_of(known: Settings) -> str | None:
     """What a review has to have in common with the settings to count, or None when nothing is approved."""
-    known = _settings()
     return known.basis if known.approve == settings.ON else None
 
 
@@ -224,7 +223,8 @@ def run_gate() -> int:
 
 
 def run_start() -> int:
-    plan = start.plan(_api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], _request(), _basis(), _settings().skip)
+    known = _settings()
+    plan = start.plan(_api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], _request(), _basis_of(known), known.skip)
     print(f"{plan.status}: {plan.reason}. {plan.identity or ''} Options: {plan.options}")
     _output(status=plan.status, plan=plan.as_dict())
     return 0
@@ -239,21 +239,69 @@ def _plan() -> Plan:
     return Plan.read(json.loads(os.environ["PLAN"]))
 
 
-def _measured(git: Git, plan: Plan, since: str, excluded: Sequence[str]) -> tuple[Meta, list[Change]]:
+@dataclass(frozen=True)
+class Task:
+    """What the review job works on, read from the environment once. server and repo are where the pull request
+    is, and work is the job's own folder. access is what the related repositories can be read with, the job's own
+    token first.
+    """
+
+    server: str
+    repo: str
+    work: Path
+    known: Settings
+    plan: Plan
+    access: tuple[related.Access, ...]
+
+    @property
+    def api(self) -> Api:
+        return self.access[0].api
+
+    @property
+    def token(self) -> str:
+        return self.access[0].token
+
+    @property
+    def url(self) -> str:
+        return f"{self.server}/{self.repo}"
+
+    @property
+    def data(self) -> Path:
+        """What Claude can read."""
+        return self.work / "data"
+
+    @property
+    def reviewed(self) -> Identity:
+        return _identity(self.plan)
+
+    @property
+    def basis(self) -> str | None:
+        """That of the settings, or None when nothing is approved."""
+        return _basis_of(self.known)
+
+
+def _task() -> Task:
+    known, access = _settings(), [related.Access(_api(), os.environ["GH_TOKEN"])]
+    if token := os.environ["RELATED_TOKEN"]:
+        access.append(related.Access(_api_with(token), token))
+    return Task(os.environ["GITHUB_SERVER_URL"], os.environ["GITHUB_REPOSITORY"], _work(), known, _plan(), tuple(access))
+
+
+def _measured(task: Task, git: Git, since: str, excluded: Sequence[str]) -> tuple[Meta, list[Change]]:
     # On purpose for the App's own command too: it only asks again for a review that the pull request had, or
     # was to get. It overrides no label and no pause.
-    limit = _settings().max_changed_lines * (bundle.COMMAND_FACTOR if plan.command else 1)
-    return bundle.measure(git, _identity(plan), excluded, limit, since)
+    limit = task.known.max_changed_lines * (bundle.COMMAND_FACTOR if task.plan.command else 1)
+    return bundle.measure(git, task.reviewed, excluded, limit, since)
 
 
-def _measured_now(git: Git, plan: Plan, since: str, excluded: Sequence[str], current: Ledger | None) -> tuple[Meta, list[Change]]:
+def _measured_now(task: Task, git: Git, since: str, excluded: Sequence[str], current: Ledger | None) -> tuple[Meta, list[Change]]:
     """Like _measured. But when the whole pull request has nothing to review, a later round has nothing either:
     Claude would get an empty diff, and approve files that nobody has looked at. Only an open finding still
     needs its answer.
     """
-    reviewed, is_open = _identity(plan), current is not None and bool(current.open)
+    reviewed, is_open = task.reviewed, current is not None and bool(current.open)
     is_empty = not is_open and not diff.files(git, reviewed.merge_base, reviewed.head, excluded)
-    return _measured(git, plan, "" if is_empty else since, excluded)
+    return _measured(task, git, "" if is_empty else since, excluded)
 
 
 def _identity(plan: Plan) -> Identity:
@@ -265,10 +313,6 @@ def _identity(plan: Plan) -> Identity:
 def _news(git: Git, plan: Plan, since: str, excluded: Sequence[str]) -> list[Change] | None:
     """What changed after the last round, or None in a full review."""
     return diff.read(git, since, _identity(plan).head, excluded) if since else None
-
-
-def _url() -> str:
-    return f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
 
 
 @dataclass(frozen=True)
@@ -291,10 +335,11 @@ class Scope:
         return self.excluded != self.usual
 
 
-def _compared(git: Git, before: Identity | None, reviewed: Identity, last: str | None, *, is_update: bool, is_command: bool) -> Scope:  # noqa: PLR0913
+def _compared(task: Task, git: Git, before: Identity | None, last: str | None, *, is_update: bool) -> Scope:
     """is_update: a bot updates dependencies. Its lock files count under any name."""
-    known, whole = _settings(), (reviewed.merge_base, reviewed.head)
-    marks = exclusions.Marks(_work() / "attributes.git", known.generated)
+    known, reviewed = task.known, task.reviewed
+    whole = (reviewed.merge_base, reviewed.head)
+    marks = exclusions.Marks(task.work / "attributes.git", known.generated)
     gained = (before.merge_base, reviewed.merge_base) if last and before else None
     others = [(last, reviewed.head), gained] if last and gained else []
     usual = exclusions.of(git, whole, known.exclude, marks, others)
@@ -307,10 +352,10 @@ def _compared(git: Git, before: Identity | None, reviewed: Identity, last: str |
         return nothing
     is_new = bool(diff.files(git, last, reviewed.head))
     is_moved = gained[0] != gained[1]
-    if (is_new or is_moved or is_command) and exclusions.is_back(git, (before.merge_base, before.head), whole, excluded, known.exclude, marks):
+    if (is_new or is_moved or task.plan.command) and exclusions.is_back(git, (before.merge_base, before.head), whole, excluded, known.exclude, marks):
         # Nobody has looked at that. What the target branch gained is still worth a look.
         last = None
-    if _basis() is None:
+    if task.basis is None:
         has_news = last is None or bool(diff.files(git, last, reviewed.head, () if is_update else excluded))
         # Another version in a lock file can break code that nobody touched.
         has_news = has_news or bool(last and locks.changed(git, last, reviewed.head, excluded))
@@ -322,18 +367,18 @@ def _compared(git: Git, before: Identity | None, reviewed: Identity, last: str |
     return replace(nothing, last=last, has_news=is_new, gained=gained if is_moved else None)
 
 
-def _is_exempt(git: Git, plan: Plan, current: Ledger | None, unmerged: Sequence[str]) -> bool:
+def _is_exempt(task: Task, git: Git, current: Ledger | None, unmerged: Sequence[str]) -> bool:
     """Whether this change needs no review: the settings want none of these files, and nothing else speaks
     for one.
     """
-    known, reviewed = _settings(), _identity(plan)
+    known, reviewed = task.known, task.reviewed
     whole = (reviewed.merge_base, reviewed.head)
-    if plan.is_asked or known.problems or unmerged or not exclusions.are_all_approvable(git, whole, known.approvable):
+    if task.plan.is_asked or known.problems or unmerged or not exclusions.are_all_approvable(git, whole, known.approvable):
         return False
     if current and (current.open or current.is_incomplete or current.is_blind or current.result == verdict.CHANGES):
         return False
     # What the target branch gained can break the change. Without approvals, that is never looked at.
-    checked = current.checked if current and _basis() else None
+    checked = current.checked if current and task.basis else None
     if checked and checked.merge_base != reviewed.merge_base:
         return False
     if _changes_settings(git, reviewed):
@@ -341,21 +386,21 @@ def _is_exempt(git: Git, plan: Plan, current: Ledger | None, unmerged: Sequence[
     # Pins are in workflows and actions. Everything else in these files can be of any size.
     if diff.size(git, *whole, (), YAML) > known.max_changed_lines:
         return False
-    return dependencies.are_sound(_api(), diff.read(git, *whole, (), YAML))
+    return dependencies.are_sound(task.api, diff.read(git, *whole, (), YAML))
 
 
-def _fetched(work: Path, reviewed: Identity) -> Git:
-    work.mkdir(parents=True)
-    git = Git(work / "objects.git")
+def _fetched(task: Task) -> Git:
+    task.work.mkdir(parents=True)
+    git = Git(task.work / "objects.git")
     git.create()
-    git.fetch(_url(), os.environ["GH_TOKEN"], reviewed.head, reviewed.merge_base)
+    git.fetch(task.url, task.token, task.reviewed.head, task.reviewed.merge_base)
     return git
 
 
-def _write_earlier(data: Path, current: Ledger, found: list[threads.Thread], news: list[Change] | None) -> None:
+def _write_earlier(task: Task, current: Ledger, found: list[threads.Thread], news: list[Change] | None) -> None:
     wanted = {entry.id for entry in current.open}
-    answers = threads.replies(_api(), found, wanted) if wanted else {}
-    bundle.write_earlier(data, current, answers, news)
+    answers = threads.replies(task.api, found, wanted) if wanted else {}
+    bundle.write_earlier(task.data, current, answers, news)
 
 
 def _has_new_pin(git: Git, plan: Plan, since: str, excluded: Sequence[str]) -> bool:
@@ -363,45 +408,41 @@ def _has_new_pin(git: Git, plan: Plan, since: str, excluded: Sequence[str]) -> b
     return bool(dependencies.pins(_news(git, plan, since, excluded) or []))
 
 
-def _is_private(api: Api) -> bool:
+def _is_private(task: Task) -> bool:
     """Whether the reviewed repository is private. One that nobody can say it of counts as public."""
     try:
-        return bool(api.get(f"/repos/{os.environ['GITHUB_REPOSITORY']}")["private"])
+        return bool(task.api.get(f"/repos/{task.repo}")["private"])
     except GitHubError:
         return False
 
 
-def _related(api: Api, about: dict[str, Any]) -> tuple[related.Found, bool]:
+def _related(task: Task, about: dict[str, Any]) -> tuple[related.Found, bool]:
     """The related repositories this run can use, and whether the reviewed one is private."""
-    known = _settings()
-    listed = list(known.related)
+    listed = list(task.known.related)
     # A bot's description has the release notes of others in it.
     wanted = related.Wanted() if about["author is a bot"] else related.depends(about["description"])
     if not listed and not wanted:
         return related.Found(), False
-    is_private = _is_private(api)
-    access = [related.Access(api, os.environ["GH_TOKEN"])]
-    if token := os.environ["RELATED_TOKEN"]:
-        access.append(related.Access(_api_with(token), token))
-    may_private = is_private or known.allow_private_related
-    return related.look_up(access, listed, wanted, os.environ["GITHUB_SERVER_URL"], may_private=may_private), is_private
+    is_private = _is_private(task)
+    may_private = is_private or task.known.allow_private_related
+    return related.look_up(list(task.access), listed, wanted, task.server, may_private=may_private), is_private
 
 
-def _copy_related(work: Path, data: Path, found: related.Found, *, is_public: bool) -> tuple[str, str]:
+def _copy_related(task: Task, found: related.Found, *, is_public: bool) -> tuple[str, str]:
     """Gets the related repositories. Returns the text for the prompt, and the configuration of the
     tool that fetches any of them, also at a tag. Both are empty when there are none.
     """
     if not found.repos:
         return "", ""
-    states = related.copy_all(found.repos, work / related.FOLDER, data)
+    states = related.copy_all(found.repos, task.work / related.FOLDER, task.data)
     print(f"Related repositories: {list(states.values()).count(related.EAGER)} copied, {len(found.repos)} in all")
-    listed = related.text(found, states, fetcher.TOOL, data, is_public=is_public)
+    listed = related.text(found, states, fetcher.TOOL, task.data, is_public=is_public)
     # Also those that are there already: the version that is used can be another one.
     sources = [repo.source for repo in found.repos]
     # Both are outside the data folder, so Claude cannot read them.
-    state, config = work / "related.json", work / "mcp.json"
-    budget = related.Budget.of_review(_settings().timeout_minutes)
-    related.save(state, sources, work / related.FOLDER, data, budget)
+    state, config = task.work / "related.json", task.work / "mcp.json"
+    budget = related.Budget.of_review(task.known.timeout_minutes)
+    related.save(state, sources, task.work / related.FOLDER, task.data, budget)
     config.write_text(json.dumps(fetcher.config(ROOT / "run.py", state)), encoding="utf-8")
     return listed, str(config)
 
@@ -453,21 +494,23 @@ def _mistakes(git: Git, reviewed: Identity, name: str) -> tuple[str, ...]:
     return settings.mistakes(name, git.run("cat-file", "blob", blob))
 
 
-def _model(tier: str | None, *, is_full: bool) -> str:
-    """The model for this round. tier is what a command asked for."""
-    known = _settings()
-    chosen = tier or (known.full_review if is_full else known.incremental_review)
+def _model(task: Task, *, is_full: bool) -> str:
+    """The model for this round. What a command asked for comes first."""
+    known = task.known
+    chosen = task.plan.options.tier or (known.full_review if is_full else known.incremental_review)
     return known.weak_model if chosen == "weak" else known.strong_model
 
 
-def _rules(git: Git, reviewed: Identity, excluded: Sequence[str]) -> tuple[str, str, tuple[str, ...]]:
+def _rules(task: Task, git: Git, excluded: Sequence[str]) -> tuple[str, str, tuple[str, ...]]:
     """The review rules and the instructions for the files this pull request changes, and what is missing."""
+
+    known, reviewed = task.known, task.reviewed
 
     def applying(items: Sequence[Scoped]) -> list[Scoped]:
         return [item for item in items if not item.paths or diff.files(git, reviewed.merge_base, reviewed.head, excluded, item.paths)]
 
-    rules, problems = bundle.guidance(Path.cwd(), applying(_settings().guidance))
-    extra, more = bundle.instructions(applying(_settings().instructions))
+    rules, problems = bundle.guidance(Path.cwd(), applying(known.guidance))
+    extra, more = bundle.instructions(applying(known.instructions))
     print(f"Review rules: {len(rules)} characters, instructions: {len(extra)}")
     for problem in (*problems, *more):
         print(f"::warning::Review rules: {problem}")
@@ -492,19 +535,19 @@ def _write_prompt(data: Path, parts: set[str], rules: tuple[str, str], listed: s
     _long_output("prompt", bundle.prompt(template, data, parts, *rules, related=listed))
 
 
-def _is_gapless(current: Ledger | None, reviewed: Identity) -> bool:
+def _is_gapless(task: Task, current: Ledger | None) -> bool:
     """Without approvals, a round only follows the last one, which may have skipped something."""
-    if _basis() is not None:
+    if task.basis is not None:
         return True
     seen_all = current.checked if current and current.checked == current.reviewed else None
-    return seen_all is not None and seen_all.merge_base == reviewed.merge_base
+    return seen_all is not None and seen_all.merge_base == task.reviewed.merge_base
 
 
-def _before(current: Ledger | None, reviewed: Identity, known: Settings) -> Identity | None:
+def _before(task: Task, current: Ledger | None) -> Identity | None:
     """The version to compare with. One that was reviewed under other settings is none: what they left out
     would not show up as new.
     """
-    return current.last(reviewed, _basis()) if current and current.basis == known.basis else None
+    return current.last(task.reviewed, task.basis) if current and current.basis == task.known.basis else None
 
 
 def _write_state(work: Path, since: str, current: Ledger | None, locked: Locked, excluded: Sequence[str], *, is_all_new: bool) -> None:  # noqa: PLR0913
@@ -515,18 +558,18 @@ def _write_state(work: Path, since: str, current: Ledger | None, locked: Locked,
     (work / "round.json").write_text(json.dumps(state), encoding="utf-8")
 
 
-def _early_end(plan: Plan, found: list[Note], scope: str) -> str:
+def _early_end(task: Task, found: list[Note], scope: str) -> str:
     """The status when Claude has nothing to do, or nothing. Without news, a pause is no matter."""
     if scope == rounds.UNCHANGED:
         return scope
-    return bundle.PAUSED if ledger.is_paused(found, _settings().pause_after) and not plan.is_asked else ""
+    return bundle.PAUSED if ledger.is_paused(found, task.known.pause_after) and not task.plan.is_asked else ""
 
 
-def _without_claude(git: Git, plan: Plan, meta: Meta, before: Identity | None, last: str | None) -> int:
+def _without_claude(task: Task, git: Git, meta: Meta, before: Identity | None, last: str | None) -> int:
     """A round for a change that needs no review, unless exactly this one had its round."""
-    reviewed = _identity(plan)
-    is_same = last is not None and not plan.command and not diff.files(git, last, reviewed.head)
-    if before and is_same and (before.merge_base == reviewed.merge_base or _basis() is None):
+    reviewed = task.reviewed
+    is_same = last is not None and not task.plan.command and not diff.files(git, last, reviewed.head)
+    if before and is_same and (before.merge_base == reviewed.merge_base or task.basis is None):
         meta = replace(meta, status=bundle.UNCHANGED, since=before.head)
     else:
         meta = replace(meta, excluded=tuple(item.path for item in diff.files(git, reviewed.merge_base, reviewed.head)))
@@ -536,28 +579,27 @@ def _without_claude(git: Git, plan: Plan, meta: Meta, before: Identity | None, l
 
 
 def run_bundle() -> int:
-    known = _settings()
-    plan, work, reviewed = _plan(), _work(), _identity(_plan())
-    git = _fetched(work, reviewed)
+    task, app, pr = _task(), os.environ["APP_SLUG"], _request().pr
+    known, plan, reviewed, api, repo = task.known, task.plan, task.reviewed, task.api, task.repo
+    git = _fetched(task)
 
-    api, repo, app, pr = _api(), os.environ["GITHUB_REPOSITORY"], os.environ["APP_SLUG"], _request().pr
     found = notes.load(api, repo, pr, app)
     current, about = ledger.read(found), bundle.description(api, pr)
-    before = _before(current, reviewed, known)
+    before = _before(task, current)
     is_update = about["author is a bot"] and bool(dependencies.updates(about["commit messages"], []))
-    last = rounds.last_version(git, _url(), os.environ["GH_TOKEN"], before, reviewed)
+    last = rounds.last_version(git, task.url, task.token, before, reviewed)
     wrong, has_new_settings = _wrong_settings(git, reviewed, last)
     about_settings: dict[str, Any] = {"problems": known.problems, "wrong_settings": wrong, "basis": known.basis}
 
-    repos, is_private = _related(api, about)
-    if _is_exempt(git, plan, current, repos.unmerged):
-        return _without_claude(git, plan, Meta(bundle.EXEMPT, 0, 0, **about_settings), before, last)
-    compared = _compared(git, before, reviewed, last, is_update=is_update, is_command=bool(plan.command))
+    repos, is_private = _related(task, about)
+    if _is_exempt(task, git, current, repos.unmerged):
+        return _without_claude(task, git, Meta(bundle.EXEMPT, 0, 0, **about_settings), before, last)
+    compared = _compared(task, git, before, last, is_update=is_update)
     last, excluded = compared.last, compared.excluded
     scope = rounds.scope(plan, current, is_comparable=last is not None, has_news=compared.has_news or bool(compared.gained) or has_new_settings)
     print(f"Scope: {scope}{', with a new state of the target branch' if compared.gained else ''}, after round {ledger.last_round(found)}")
     seen = before.head if before else ""
-    if status := _early_end(plan, found, scope):
+    if status := _early_end(task, found, scope):
         is_identical = last is not None and not diff.files(git, last, reviewed.head)
         meta = Meta(status, 0, 0, rounds=known.pause_after, since=seen, is_complete=is_identical, **about_settings)
         _output(status=status, meta=meta.as_dict())
@@ -567,37 +609,37 @@ def run_bundle() -> int:
     gained = compared.gained if since or compared.is_unusual else None
     locked = locks.read(git, since or reviewed.merge_base, reviewed.head, excluded)
     is_all_new = bool(gained) or is_update or _has_new_pin(git, plan, since, excluded)
-    _write_state(work, since, current, locked, excluded, is_all_new=is_all_new)
-    meta, changes = _measured_now(git, plan, since, excluded, current)
+    _write_state(task.work, since, current, locked, excluded, is_all_new=is_all_new)
+    meta, changes = _measured_now(task, git, since, excluded, current)
     if meta.status == bundle.NOTHING and is_update:
         # The release notes are worth a look, also when only lock files change.
         meta = replace(meta, status=bundle.REVIEW)
     meta = replace(
         meta,
-        model=_model(plan.options.tier, is_full=not since),
+        model=_model(task, is_full=not since),
         effort=plan.options.effort or known.effort,
         since=seen if since else "",
-        is_complete=not since or _is_gapless(current, reviewed),
+        is_complete=not since or _is_gapless(task, current),
         has_new_base=bool(gained),
         **about_settings,
     )
     print(f"{meta.status}: {meta.count} files, {meta.size} changed lines, {len(meta.excluded)} files excluded")
-    data, mcp_config = work / "data", ""
+    data, mcp_config = task.data, ""
     if meta.status == bundle.REVIEW:
         report = dependencies.look_up(api, about["commit messages"], changes)
         print(f"Dependencies: {len(report.updates)} updates, {len(report.pins)} new pins, {len(report.wrong)} of them wrong")
-        *rules, unread = _rules(git, reviewed, excluded)
+        *rules, unread = _rules(task, git, excluded)
         meta = replace(meta, wrong_pins=report.wrong, unknown_pins=report.unknown, unmerged=repos.unmerged, unused=repos.unused, unread_rules=unread)
         meta = bundle.with_gaps(meta, changes, _stage(git, reviewed, data, changes, about, meta, excluded), (*locked.problems, *report.gaps))
         parts = {bundle.INCREMENTAL_PART if since else bundle.FULL_PART, *_write_updates(data, report, locked)}
         parts |= {bundle.DEPENDS_PART} if repos.unmerged else set()
         if current:
-            _write_earlier(data, current, threads.of(api, repo, pr, app), _news(git, plan, since, excluded))
+            _write_earlier(task, current, threads.of(api, repo, pr, app), _news(git, plan, since, excluded))
             parts |= {bundle.EARLIER_PART, *([bundle.ACCEPTED_PART] if any(entry.accepted for entry in current.standing) else [])}
         if gained:
             bundle.write_base(data, diff.read(git, *gained, compared.usual))
             parts.add(bundle.BASE_PART)
-        listed, mcp_config = _copy_related(work, data, repos, is_public=not is_private)
+        listed, mcp_config = _copy_related(task, repos, is_public=not is_private)
         _write_prompt(data, parts, (rules[0], rules[1]), listed, may_fetch=bool(mcp_config))
     _output(status=meta.status, meta=meta.as_dict(), model=meta.model, effort=meta.effort, data_dir=str(data), mcp_config=mcp_config)
     return 0
@@ -616,10 +658,11 @@ def _lines(git: Git, plan: Plan, path: str) -> list[str]:
 def run_check_answer() -> int:
     """The last step that knows the tokens: nothing leaves the job with one of them in it."""
     raw = Path(os.environ["ANSWER_FILE"]).read_text(encoding="utf-8")
-    git, plan = Git(_work() / "objects.git"), _plan()
-    state = json.loads((_work() / "round.json").read_text(encoding="utf-8"))
+    task = _task()
+    git, plan = Git(task.work / "objects.git"), task.plan
+    state = json.loads((task.work / "round.json").read_text(encoding="utf-8"))
     excluded = [diff.Name(name) if is_name else name for is_name, name in state["excluded"]]
-    _, changes = _measured(git, plan, state["since"], excluded)
+    _, changes = _measured(task, git, state["since"], excluded)
     try:
         # With a new state of the target branch or a new dependency, a problem in old code can be new.
         news = None if state["is_all_new"] else _news(git, plan, state["since"], excluded)
@@ -630,7 +673,7 @@ def run_check_answer() -> int:
         return 1
     # As Claude wrote it, and as it is after sorting and cutting.
     found = [*leaks.texts(json.loads(raw)), *leaks.texts(answer.as_dict())]
-    if leaks.has_token("\n".join(found), (os.environ["CLAUDE_TOKEN"], os.environ["GH_TOKEN"], os.environ["RELATED_TOKEN"])):
+    if leaks.has_token("\n".join(found), (os.environ["CLAUDE_TOKEN"], *(access.token for access in task.access))):
         print("::error::Claude's answer contains one of the job's tokens, so it is discarded.")
         return 1
     # A finding about a key in the change can quote its line. The quote is not published, and goes no further.

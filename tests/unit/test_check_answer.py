@@ -32,7 +32,7 @@ from typing import Any
 
 import pytest
 
-from reviewer import bundle, cli
+from reviewer import bundle, cli, settings
 from reviewer.bundle import Meta
 from reviewer.diff import Change
 
@@ -51,10 +51,11 @@ def output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         json.dumps({"since": "", "known": [], "is_all_new": False, "locked": [], "excluded": []}), encoding="utf-8"
     )
     tokens = {"CLAUDE_TOKEN": CLAUDE, "GH_TOKEN": JOB, "RELATED_TOKEN": RELATED}
-    for name, value in {**tokens, "GITHUB_OUTPUT": str(path), "RUNNER_TEMP": str(tmp_path)}.items():
+    where = {"GITHUB_SERVER_URL": "https://github.test", "GITHUB_REPOSITORY": "o/r", "SETTINGS": json.dumps(settings.Settings().as_dict())}
+    for name, value in {**tokens, **where, "GITHUB_OUTPUT": str(path), "RUNNER_TEMP": str(tmp_path)}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(cli, "_plan", lambda: None)
-    monkeypatch.setattr(cli, "_measured", lambda git, plan, since, excluded: (Meta(bundle.REVIEW, 1, 1), [Change("a.py", "modified", right={1: 1})]))
+    monkeypatch.setattr(cli, "_measured", lambda task, git, since, excluded: (Meta(bundle.REVIEW, 1, 1), [Change("a.py", "modified", right={1: 1})]))
     return path
 
 
