@@ -38,6 +38,9 @@ from reviewer.settings import FILE
 MOST_NITS = 5
 MOST_LISTED = 20
 LONGEST_PATH = 300
+# From here on, minutes say it better.
+LONG = 100
+THOUSAND = 1000
 OFF = "approvals are switched off"
 BLOCKED = f"the settings in `{FILE}` on the default branch cannot be used as they are"
 OTHER_SETTINGS = "the settings have changed since this review started"
@@ -374,12 +377,20 @@ def _scope(report: Report) -> str:
     return f"{kind}: {files}, {lines}, effort {text.line(report.effort)}."
 
 
+def _usage(report: Report) -> str:
+    """How long Claude took, and its tokens. Nothing in a record that does not say, such as an older one."""
+    time = f"{report.seconds} s" if report.seconds < LONG else f"{round(report.seconds / 60)} min"
+    thousands = round(report.tokens / 1000)
+    tokens = f"{max(thousands, 1)}k tokens" if thousands < THOUSAND else f"{report.tokens / 1_000_000:.1f}M tokens"
+    return (f" · {time}" if report.seconds else "") + (f" · {tokens}" if report.tokens else "")
+
+
 def _footer(now: Ledger, *, is_record: bool = True) -> str:
     model = f" · {text.line(now.report.model)}" if now.report.model else ""
     warning = " · do not edit this comment, it is the reviewer's record" if is_record else ""
     # Without backticks, GitHub links the commit.
     done = "Not reviewed:" if now.report.is_exempt else "Reviewed"
-    return f"<sub>{done} {now.reviewed.head[:7]} · round {now.round}{model}{warning}</sub>"
+    return f"<sub>{done} {now.reviewed.head[:7]} · round {now.round}{model}{_usage(now.report)}{warning}</sub>"
 
 
 def paused(limit: int) -> str:

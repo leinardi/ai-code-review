@@ -104,6 +104,7 @@ jobs:
       meta: ${{ steps.bundle.outputs.meta }}
       answer: ${{ steps.check.outputs.answer }}
       limit-resets: ${{ steps.review.outputs.limit-resets }}
+      usage: ${{ steps.review.outputs.usage }}
     steps:
       # The default branch, never the pull request: claude-code-action wants a repository to run in,
       # and Claude may read it.
@@ -217,6 +218,7 @@ jobs:
           meta: ${{ needs.review.outputs.meta }}
           answer: ${{ needs.review.outputs.answer }}
           limit-resets: ${{ needs.review.outputs.limit-resets }}
+          usage: ${{ needs.review.outputs.usage }}
           stop-after-post: ${{ contains(inputs.sandbox-faults, 'publish-stop') }}
 
   # Somebody has cancelled the whole run, so nobody works on it any more. A newer review cancels only the
