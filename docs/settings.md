@@ -26,7 +26,7 @@ instructions:
 | `approve` | `false` | approve or request changes, and report the check; see [Approvals](recipes/approvals.md) |
 | `allowed-bots` | `dependabot[bot]` | bots whose pull requests are reviewed; `[]` for none |
 | `review.effort` | `medium` | `low`, `medium` or `high` |
-| `review.max-changed-lines` | `4000` | a larger change gets a notice instead of a review; `/review` allows five times as much; a line of more than 1,500 characters counts as one for every 100 |
+| `review.max-changed-lines` | `4000` | a larger change gets a notice instead of a review; `/review` allows five times as much, also one that the App queues itself, but that overrides no label and no pause; a line of more than 1,500 characters counts as one for every 100 |
 | `review.timeout-minutes` | `20` | how long Claude may take, at most 40 |
 | `review.pause-after` | `0` | after this many rounds a push gets a notice instead of a review, and each `/review` one more round; `0` is never |
 | `models.strong` | `opus` | the model that `strong` stands for |

@@ -73,8 +73,8 @@ from the pull request. A caller has no other place for a setting, so nothing has
   settings never counts for an approval.
 - **A failed read is no decision.** It turns an existing check red, but makes no new one, because a
   repository without approvals wants none. The next read that works clears it, also in an older run.
-  When that is a gate that starts no review, it has `reconcile` do so. A broken file is broken for
-  everybody.
+  When that is a gate that starts no review, it has `reconcile` do so, or sets the check to "Not
+  reviewed yet" when the last review does not count. A broken file is broken for everybody.
 - **Changed settings start nothing.** A result from before stays until the next run of its pull
   request. To take it back, every push to the default branch would need a job with the App's key, and
   every open pull request a new review.
@@ -86,13 +86,18 @@ from the pull request. A caller has no other place for a setting, so nothing has
 - **A person's `/review` comes first,** whichever event started the job: an automatic run may just have
   cancelled the one of that command. Then a version that is reviewed needs nothing. Only then a label
   or a title skips it (`start.plan()`, status `skipped`).
+- **A draft** gets no automatic review after the one when it is opened, and none on the App's own
+  `/review`. Only a person can ask for one.
 - **`publish` looks at the pull request again** before it sets the check of a skipped version. Another
   review can have finished while it waited, and that result counts. Otherwise the check is red with
   the reason, or yellow when that is gone and a review is still to come. Nothing is posted.
-- **The pause** (`review.pause-after`) is decided in `run_bundle`, after "unchanged", so a rebase without
-  news still gets its approval back.
-- **A `/review` that the App has queued itself** is no wish of a person and overrides neither. Its
-  record says `own`. It is closed with the reason then, and `reconcile` does not queue one at all.
+- **The pause** (`review.pause-after`) is decided in `run_bundle`, after "unchanged", so a rebase
+  without news still gets its approval back. Without the summary, it still counts the rounds that
+  have a posted review or a receipt (`ledger.is_paused()`).
+- **A `/review` that the App has queued itself** is no wish of a person and overrides none of these.
+  Its record says `own`. It is closed with the reason then, and `reconcile` does not queue one at
+  all. It does have the fivefold size limit of a command, on purpose: it asks again for a review
+  that the pull request already had or was to get.
 
 ## Exclusions
 
@@ -177,9 +182,14 @@ or a run that repairs an older one can draw it again without Claude's answer.
   Otherwise a new one. A marker in an edited comment counts for nothing: a person could copy it into
   the record of a `/review`. When somebody edits a summary that no review names, a second one
   appears.
-- **A notice**, such as "Not reviewed", gets the headline, and what the last review said follows under
-  it. The next review removes it, and so does an automatic run that finds the pull request back at the
-  version that was reviewed last, unless the notice is about that one.
+- **A notice**, such as "Not reviewed", gets the headline, and what the last review said follows
+  under it. The next review removes it, and so does an automatic run that finds the pull request
+  back at the version that was reviewed last, unless the notice is about that one. A run that fails
+  before its plan cannot know which commit it was about, so its notice names none and always goes
+  with such a run. An automatic one writes no notice at all when the current version has a valid
+  review.
+- **The reaction** follows the last round. A run without a result of its own, such as a failed
+  `/review` on a reviewed version, shows it again (`publish._last_result()`).
 
 ### Interrupted rounds
 
@@ -397,6 +407,16 @@ rules keep the result right anyway:
 - **A review has an identity:** head commit, base branch and merge base. Publish compares it with
   the pull request right before posting. Code that was already reviewed under the same identity is
   skipped, but only by automatic runs.
+- **A late run does not speak for a newer version** (`publish._is_late()`). Without a review to
+  publish, it leaves the summary and the ledger alone, and closes its command with the reason. A
+  review becomes a comment of its own. Of the newer version it only starts the check, as "Not
+  reviewed yet", when there is none. A plan without an identity is never late: such a run can still
+  have a notice to remove. Only a command for an older commit of a fork is answered in the summary,
+  when that says nothing about the newer one yet.
+- **A closed pull request without its target branch** has nothing left to compare: deleting the
+  branch closes it. `identity.of()` raises `Gone` for that and for nothing else, and the jobs end
+  quietly. One that is closed while its review runs, and still has the branch, gets that review as
+  usual, and its approval.
 - **Publishing is one at a time per pull request**, with `queue: max` so that no waiting job is
   dropped. An acceptance waits there too. It cancels no running review, whose new findings then
   block.
@@ -412,7 +432,7 @@ last.
 - **A command's record** is the App's answer to `/review`: the comment's ID, the options, the commit
   for a fork, and whether it is still open. The `/review` comment itself is never read again. The
   newest open record decides the options of the next review, whichever event starts it. The record
-  is closed after the result is posted.
+  is closed after the result is posted, or with the reason when there will be none.
 - **A result** holds its identity, the command it answers and the outcome: `reviewed`, `reused` (the
   approval given again) or `outdated` (posted as a comment because the pull request had moved on). It
   is on a review or on such a comment. A review also names the summary, and one that is `reviewed` its

@@ -235,6 +235,8 @@ def _plan() -> Plan:
 
 
 def _measured(git: Git, plan: Plan, since: str, excluded: Sequence[str]) -> tuple[Meta, list[Change]]:
+    # On purpose for the App's own command too: it only asks again for a review that the pull request had, or
+    # was to get. It overrides no label and no pause.
     limit = _settings().max_changed_lines * (bundle.COMMAND_FACTOR if plan.command else 1)
     return bundle.measure(git, _identity(plan), excluded, limit, since)
 
