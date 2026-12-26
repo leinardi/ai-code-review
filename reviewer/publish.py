@@ -160,6 +160,16 @@ class Context:
 
 def publish(context: Context, job: Job) -> bool:
     """Posts what there is to post. False when the review failed, so that the run fails too."""
+    try:
+        return _publish(context, job)
+    except identity.Gone as gone:
+        print(f"Nothing is left to do. {gone}")
+        if job.result != "cancelled":
+            reactions.finish(context.api, context.pr, context.app, reactions.KEEP)
+        return job.result != "failure"
+
+
+def _publish(context: Context, job: Job) -> bool:
     found, is_repaired = _recovered(context)
     if job.result == "cancelled":
         # GitHub gives no reason for a cancellation. A command stays open for the next run.
@@ -189,6 +199,8 @@ def _last_result(context: Context) -> str:
         pull, current = context.api.get(f"pulls/{context.pr}"), ledger.read(_notes(context))
         if pull["state"] != "open" or current is None or current.newest(context.basis) != identity.of(context.api, pull):
             return ""
+    except identity.Gone:
+        return ""
     except GitHubError as error:
         print(f"::warning::The last result is not known: {error}")
         return ""
@@ -221,6 +233,13 @@ def reconcile(context: Context, *, may_review: bool) -> None:
 
     may_review: whoever caused this may also start a review. Nobody else can spend usage this way.
     """
+    try:
+        _reconcile(context, may_review=may_review)
+    except identity.Gone as gone:
+        print(f"Nothing is left to do. {gone}")
+
+
+def _reconcile(context: Context, *, may_review: bool) -> None:
     found, _ = _recovered(context)
     pull, current = context.api.get(f"pulls/{context.pr}"), ledger.read(found)
     is_skipped = bool(context.policy.skip.reason(pull))
@@ -244,6 +263,13 @@ def accept(context: Context, *, is_repeated: bool) -> None:
     The receipt comes first, and everything else follows from it. is_repeated: somebody has started this run
     again. It then only does what follows.
     """
+    try:
+        _accept(context, is_repeated=is_repeated)
+    except identity.Gone as gone:
+        print(f"Nothing is left to do. {gone}")
+
+
+def _accept(context: Context, *, is_repeated: bool) -> None:
     found, _ = _recovered(context)
     if context.api.get(f"pulls/{context.pr}")["state"] != "open":
         return

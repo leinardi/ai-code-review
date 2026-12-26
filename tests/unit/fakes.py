@@ -102,6 +102,10 @@ class FakeGitHub:
         self.messages = ["x"]
         self.written = -1
         self.on_write: Callable[[str], None] = lambda path: None
+        # Called before each read of the REST API.
+        self.on_read: Callable[[str], None] = lambda path: None
+        # The branches that somebody has deleted.
+        self.gone: set[str] = set()
 
     @property
     def summary(self) -> str:
@@ -109,6 +113,7 @@ class FakeGitHub:
         return next(str(note["body"]) for note in reversed(self.comments) if '"kind": "ledger"' in note["body"])
 
     def get(self, path: str) -> Any:
+        self.on_read(path)
         if path.startswith("/"):
             asked = dict(urllib.parse.parse_qsl(path.partition("?")[2]))
             found = self._other(path.partition("?")[0])
@@ -121,7 +126,7 @@ class FakeGitHub:
         if kind in ("rules", "commits"):
             return self._protection(kind, rest, asked)
 
-        if kind in ("contents", "compare"):
+        if kind in ("contents", "compare", "git"):
             return self._code(kind, rest)
         if kind == "collaborators":
             if rest[0] not in self.permissions:
@@ -140,8 +145,15 @@ class FakeGitHub:
     def _code(self, kind: str, rest: list[str]) -> dict[str, Any]:
         if kind == "compare":
             base, head = rest[0].split("...")
+            if urllib.parse.unquote(base) in self.gone:
+                raise GitHubError(404, "Not Found")
             return {"merge_base_commit": {"sha": self.merge_bases.get((base, head), "m" * 40)}}
         path = "/".join(rest)
+        if kind == "git":
+            branch = urllib.parse.unquote(path.removeprefix("ref/heads/"))
+            if branch in self.gone:
+                raise GitHubError(404, "Not Found")
+            return {"ref": f"refs/heads/{branch}"}
         if self.outage or path not in self.files:
             raise GitHubError(self.outage or 404, "Not Found")
         raw = self.files[path].encode()

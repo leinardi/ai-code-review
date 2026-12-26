@@ -27,7 +27,11 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from reviewer.github import Api, quote
+from reviewer.github import HTTP_NOT_FOUND, Api, GitHubError, quote
+
+
+class Gone(GitHubError):
+    """The pull request is closed, and its target branch is not there any more. Nothing is left to compare."""
 
 
 @dataclass(frozen=True)
@@ -50,10 +54,31 @@ class Identity:
 
 
 def of(api: Api, pull: dict[str, Any]) -> Identity:
-    """The identity of the pull request as it was read."""
+    """The identity of the pull request as it was read. Raises Gone when it can have none any more."""
     head, base = pull["head"]["sha"], pull["base"]["ref"]
-    merge_base = api.get(f"compare/{quote(base)}...{head}?per_page=1")["merge_base_commit"]["sha"]
+    try:
+        merge_base = api.get(f"compare/{quote(base)}...{head}?per_page=1")["merge_base_commit"]["sha"]
+    except GitHubError as error:
+        if error.status == HTTP_NOT_FOUND and _is_gone(api, pull["number"], base):
+            raise Gone(error.status, f"#{pull['number']} is closed, and its target branch is gone") from error
+        raise
     return Identity(head, base, merge_base)
+
+
+def _is_gone(api: Api, pr: int, base: str) -> bool:
+    """Deleting the target branch closes a pull request, so it can have been open when it was read. When this
+    look fails, nobody knows, and the error before it counts.
+    """
+    try:
+        if api.get(f"pulls/{pr}")["state"] == "open":
+            return False
+    except GitHubError:
+        return False
+    try:
+        api.get(f"git/ref/heads/{'/'.join(quote(part) for part in base.split('/'))}")
+    except GitHubError as error:
+        return error.status == HTTP_NOT_FOUND
+    return False
 
 
 def is_fork(pull: dict[str, Any]) -> bool:

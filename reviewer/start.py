@@ -86,6 +86,9 @@ class Plan:
         return cls(data["status"], data["reason"], reviewed, data["command"], Options(**data["options"]), data["is_asked"])
 
 
+CLOSED = Plan(SKIP, "the pull request is not open any more")
+
+
 def is_reviewed(found: list[Note], wanted: Identity, basis: str | None = None) -> bool:
     """Whether exactly this code needs no other review. A comment about an outdated one is none.
 
@@ -109,9 +112,16 @@ def unrecorded(found: list[Note], wanted: Identity) -> Note | None:
 
 def plan(api: Api, repo: str, app: str, request: Request, basis: str | None = None, skip: Skip = NEVER) -> Plan:  # noqa: PLR0913, PLR0917
     """basis is that of the settings, or None when nothing can be approved. skip has their rules for that."""
+    try:
+        return _open(api, repo, app, request, basis, skip)
+    except identity.Gone:
+        return CLOSED
+
+
+def _open(api: Api, repo: str, app: str, request: Request, basis: str | None, skip: Skip) -> Plan:  # noqa: PLR0913, PLR0917
     pull = api.get(f"pulls/{request.pr}")
     if pull["state"] != "open":
-        return Plan(SKIP, "the pull request is not open any more")
+        return CLOSED
     found = notes.load(api, repo, request.pr, app)
     waiting = records.newest(found, request.target or None)
     if request.target:

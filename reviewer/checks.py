@@ -99,6 +99,14 @@ def settle(api: Api, repo: str, app: str, pr: int, look: Look) -> bool:
     """Sets the check from the last round, without a new review. False when there is nothing to go by. The
     settings of now decide, whatever those were that this run has started with.
     """
+    try:
+        return _settle(api, repo, app, pr, look)
+    except identity.Gone:
+        # It was closed in the meantime.
+        return True
+
+
+def _settle(api: Api, repo: str, app: str, pr: int, look: Look) -> bool:
     pull = api.get(f"pulls/{pr}")
     if pull["state"] != "open":
         return True
