@@ -24,7 +24,7 @@
 
 ai-code-review reviews pull requests with Claude, in public and private repositories. It is built on
 [`anthropics/claude-code-action`](https://github.com/anthropics/claude-code-action) and paid for by
-a Claude subscription.
+a Claude subscription or, as best effort, by an API key.
 
 <p align="center">
   <picture>
@@ -50,7 +50,8 @@ a Claude subscription.
 
 ## 📦 Installation
 
-You need a GitHub App of your own, the token of `claude setup-token`, and a workflow with this job:
+You need a GitHub App of your own, the token of `claude setup-token` (or an [API key][api-key]), and
+a workflow with this job:
 
 ```yaml
 jobs:
@@ -106,6 +107,7 @@ Licensed under the [MIT License](LICENSE).
 
 [docs]: https://leinardi.github.io/ai-code-review/
 [setup]: docs/setup.md
+[api-key]: docs/setup.md#an-api-key-in-place-of-a-plan
 [reviews]: docs/reviews.md
 [commands]: docs/commands.md
 [settings]: docs/settings.md

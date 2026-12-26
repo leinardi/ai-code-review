@@ -24,8 +24,14 @@
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 from pathlib import Path
+
+import pytest
+
+from bench import script_of
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -40,11 +46,27 @@ def test_no_job_holds_both_secrets() -> None:
     found = {name: set(re.findall(r"secrets\.([a-z-]+)", text)) for name, text in jobs("review.yaml").items()}
     assert found == {
         "gate": {"app-private-key"},
-        "review": {"claude-code-oauth-token", "related-token"},
+        "review": {"claude-code-oauth-token", "anthropic-api-key", "related-token"},
         "publish": {"app-private-key"},
         "cancelled": {"app-private-key"},
         "reconcile": {"app-private-key"},
     }
+
+
+@pytest.mark.parametrize(("has_token", "has_key", "status"), [("true", "false", 0), ("false", "true", 0), ("true", "true", 1), ("false", "false", 1)])
+def test_claude_starts_with_exactly_one_credential(has_token: str, has_key: str, status: int) -> None:
+    action = (ROOT / "review/action.yaml").read_text(encoding="utf-8")
+    names, script = script_of(action, "Check that there is one credential for Claude")
+    assert names == {"HAS_TOKEN", "HAS_KEY"}
+    env = {"PATH": os.environ["PATH"], "HAS_TOKEN": has_token, "HAS_KEY": has_key}
+    assert subprocess.run(["bash", "-c", script], env=env, stdout=subprocess.DEVNULL, check=False).returncode == status
+
+
+def test_claude_gets_the_credential_that_the_answer_is_checked_for() -> None:
+    review = jobs("review.yaml")["review"]
+    for name in ("claude-code-oauth-token", "anthropic-api-key"):
+        assert f"          {name}: ${{{{ secrets.{name} }}}}\n" in review
+    assert "CLAUDE_TOKEN: ${{ secrets.anthropic-api-key || secrets.claude-code-oauth-token }}" in review
 
 
 def test_settings_come_from_the_file_alone() -> None:
@@ -69,6 +91,15 @@ def test_an_acceptance_is_published_without_a_review() -> None:
     assert found["publish"] == ["always() && (needs.gate.outputs.run == 'true' || needs.gate.outputs.accept == 'true')"]
     assert "accept: ${{ steps.gate.outputs.accept }}" in jobs("review.yaml")["gate"]
     assert "value: ${{ steps.gate.outputs.accept }}" in (ROOT / "gate/action.yaml").read_text(encoding="utf-8")
+
+
+def test_usage_gets_from_the_transcript_to_the_summary() -> None:
+    """A link that is missing fails nothing: the summary just has no numbers."""
+    found = jobs("review.yaml")
+    assert "      usage: ${{ steps.review.outputs.usage }}\n" in found["review"]
+    assert "          usage: ${{ needs.review.outputs.usage }}\n" in found["publish"]
+    assert "    value: ${{ steps.session.outputs.usage }}\n" in (ROOT / "review/action.yaml").read_text(encoding="utf-8")
+    assert "        USAGE: ${{ inputs.usage }}\n" in (ROOT / "publish/action.yaml").read_text(encoding="utf-8")
 
 
 def test_eyes_go_only_when_somebody_cancels_the_run() -> None:

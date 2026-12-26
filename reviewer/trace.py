@@ -99,6 +99,19 @@ def line(messages: Any) -> str:
         return UNKNOWN
 
 
+def usage(messages: Any) -> dict[str, int]:
+    """What the summary says about the session, in and out together. Like line(), this does not fail: it is
+    empty when there are no numbers.
+    """
+    try:
+        found = numbers(messages)
+    except Exception:  # noqa: BLE001
+        return {}
+    # Nothing is that large, and Python does not write every number.
+    used = {"seconds": found.seconds, "tokens": found.tokens_in + found.output}
+    return used if max(used.values()) < END else {}
+
+
 def numbers(messages: Any) -> Numbers:
     done = calls(messages)
     end = _end(messages)

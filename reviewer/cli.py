@@ -281,7 +281,7 @@ def run_check_session() -> int:
     # A file, because the log shows every variable of a step, and nobody has checked this text yet.
     path = Path(os.environ["RUNNER_TEMP"]) / "claude-answer.json"
     path.write_text(json.dumps(answer), encoding="utf-8")
-    _output(answer_file=str(path))
+    _output(answer_file=str(path), usage=trace.usage(messages))
     return 0
 
 
@@ -311,7 +311,7 @@ def run_publish() -> int:
     job = publish.Job(
         os.environ["REVIEW_RESULT"],
         Plan.read(plan) if plan else None,
-        Meta.read(meta) if meta else None,
+        Meta.read(meta | (_optional("USAGE") or {})) if meta else None,
         Answer.read(answer) if answer else None,
         os.environ["RUN_URL"],
         int(resets) if resets else None,

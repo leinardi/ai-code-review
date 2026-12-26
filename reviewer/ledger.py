@@ -147,6 +147,8 @@ class Report:
     unseen: tuple[str, ...] = ()
     partial: tuple[str, ...] = ()
     is_exempt: bool = False
+    seconds: int = 0
+    tokens: int = 0
 
     @classmethod
     def of(cls, answer: Answer, meta: Meta, *, remark: str, more_nits: int) -> Report:
@@ -174,6 +176,8 @@ class Report:
             unseen=_items(meta.unseen),
             partial=_items(meta.partial),
             is_exempt=meta.is_exempt,
+            seconds=meta.seconds,
+            tokens=meta.tokens,
         )
 
     @classmethod
@@ -200,6 +204,8 @@ class Report:
             wrong_settings=self.wrong_settings[:MOST_BARE],
             unseen=self.unseen[:MOST_BARE],
             is_exempt=self.is_exempt,
+            seconds=self.seconds,
+            tokens=self.tokens,
         )
 
 

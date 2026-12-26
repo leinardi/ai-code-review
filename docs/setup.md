@@ -7,6 +7,7 @@ You need
 
 - admin access to the repository, called `OWNER/REPO` below,
 - a Claude subscription, and [Claude Code](https://code.claude.com/docs/en/setup) on your computer,
+  or an [API key](#an-api-key-in-place-of-a-plan),
 - the [GitHub CLI](https://cli.github.com/), signed in.
 
 ## 1. Register a GitHub App
@@ -82,6 +83,26 @@ gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo OWNER/REPO
 These are Actions secrets, and they are enough for Dependabot's pull requests too. Anyone with write
 access to the repository can get at its secrets, and the App's key works on every repository where the
 App is installed. So do not share one App between repositories that different people can write to.
+
+### An API key in place of a plan
+
+An API key of the [Claude Console](https://platform.claude.com/) works in place of the token. Each
+review is then billed by its tokens, so set a spend limit there. Store the key:
+
+```bash
+gh secret set ANTHROPIC_API_KEY --repo OWNER/REPO
+```
+
+In the workflow of step 6, replace the line `claude-code-oauth-token: …` with this one. With both, or
+with none, the review fails:
+
+```yaml
+anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+This is **best effort**: the tests use a made-up key and a fake API, and nobody has tried it with a
+real one yet. If you do, please
+[say how it went](https://github.com/leinardi/ai-code-review/issues/54).
 
 ## 5. Allow the trigger in a public repository
 
@@ -168,7 +189,7 @@ Look at the run in the **Actions** tab first. The log of its `gate` job has a li
 | "Nothing was accepted. The summary has changed since you could read it, …" | Look at the summary again and repeat the command. The first acceptance on a pull request that a version before v1.3.0 has reviewed always ends like this |
 | "Nothing was accepted. This run was started again, …" | A command counts only once. Comment again |
 | "Nothing was accepted. …" with another reason | The review is not finished, not about the newest commit or the settings of now, or it does not show everything. See [accepting findings](recipes/approvals.md#accepting-findings) |
-| "Not reviewed" in the summary, and the `review` job failed | `CLAUDE_CODE_OAUTH_TOKEN` is missing, wrong or expired, the plan has no usage left, or the run was started with debug logging, which is refused. The summary links to the log |
+| "Not reviewed" in the summary, and the `review` job failed | `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` is missing, wrong or expired, the workflow passes on both, the plan has no usage left, the account of the API key has no credit left or has reached its spend limit, or the run was started with debug logging, which is refused. The summary links to the log |
 | "Not reviewed" with a number of lines | The change is over the size limit. `/review` allows five times as much |
 | "Nothing to review" | Every changed file is [left out](settings.md#files-that-are-not-reviewed), such as a lock file |
 

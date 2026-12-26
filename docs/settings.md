@@ -146,13 +146,14 @@ When GitHub does not give the file, nothing is approved either, and the job fail
 
 ## The workflow's input and secrets
 
-The workflow itself has one input and three secrets. [The setup](setup.md) fills in all but the last:
+The workflow itself has one input and four secrets. [The setup](setup.md) fills in the first three:
 
 | Name | Kind | What it is |
 | --- | --- | --- |
 | `app-client-id` | input | the client ID of your GitHub App |
 | `app-private-key` | secret | the App's private key |
 | `claude-code-oauth-token` | secret | the token of `claude setup-token` |
+| `anthropic-api-key` | optional secret | an [API key](setup.md#an-api-key-in-place-of-a-plan) in place of that token, as best effort |
 | `related-token` | optional secret | a read-only token for [private related repositories](recipes/related-repositories.md#private-repositories) |
 
 [example]: https://github.com/leinardi/ai-code-review/blob/main/examples/ai-code-review.yaml
