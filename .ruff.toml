@@ -17,7 +17,7 @@ extend-select = [
 
 
 [lint.isort]
-known-first-party = ["reviewer", "fakes", "bench", "case", "scoring", "server"]
+known-first-party = ["reviewer", "fakes", "bench", "case", "scoring", "server", "finding_stats"]
 
 [lint.pylint]
 allow-magic-value-types = ["str", "int"]

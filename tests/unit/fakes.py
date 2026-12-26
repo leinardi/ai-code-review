@@ -181,6 +181,8 @@ class FakeGitHub:
 
     def _pulls(self, rest: list[str], asked: dict[str, str]) -> Any:
         if not rest:
+            if asked.get("state") == "all":
+                return self.page(list(self.pulls.values()), asked)
             return self.page([item for item in self.pulls.values() if item["state"] == "open" and item["base"]["ref"] == asked["base"]], asked)
         if rest[1:2] == ["reviews"] and rest[2:]:
             return next(self.rest(item) for item in self.reviews if item["databaseId"] == int(rest[2]))
