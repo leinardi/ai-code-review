@@ -240,6 +240,14 @@ def test_late_run_of_a_served_command_reviews_the_newer_push_it_cancelled() -> N
     assert begin(github, request).status == start.SKIP
 
 
+def test_late_run_of_a_served_command_reviews_a_draft_too() -> None:
+    github = FakeGitHub(pull(head=A, draft=True))
+    request = ask(github, 50)
+    end(github, begin(github, request), request)
+    github.pulls[7] = pull(head=B, draft=True)
+    assert begin(github, request).status == start.RUN
+
+
 def test_command_runs_on_code_already_reviewed() -> None:
     github = FakeGitHub(pull())
     end(github, begin(github))

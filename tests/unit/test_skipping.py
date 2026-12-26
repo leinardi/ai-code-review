@@ -242,6 +242,19 @@ def test_command_of_the_app_overrides_no_label(runs: Runs) -> None:
     assert any("Not reviewed: it has the label" in note["body"] for note in runs.github.comments)
 
 
+def test_command_of_the_app_reviews_no_draft(runs: Runs) -> None:
+    queue(runs)
+    runs.push(A, draft=True)
+    found = plan(runs, "created")
+    assert (found.status, found.reason, found.command) == (start.SKIPPED, "it is a draft", 60)
+    finish(runs, found)
+    assert (is_open(runs), runs.states, runs.check) == ({60: False}, [], checks.PENDING)
+    assert any(note["body"].startswith("Not reviewed: it is a draft.") for note in runs.github.comments)
+    # A person can have one.
+    runs.ask(70)
+    assert (plan(runs, "created").status, plan(runs, "created").command) == (start.RUN, 70)
+
+
 @pytest.mark.parametrize("person", [50, 70])
 def test_command_of_a_person_counts_before_it(runs: Runs, person: int) -> None:
     queue(runs)

@@ -41,7 +41,7 @@ from reviewer.skipping import NEVER, Skip
 RUN = "run"
 SKIP = "skip"
 MOVED = "moved"
-# The settings want no automatic review of this pull request, by its label or title.
+# Nobody wants an automatic review of this pull request: the settings, by its label or title, or it is a draft.
 SKIPPED = "skipped"
 REVIEWED = notes.REVIEWED
 
@@ -137,7 +137,8 @@ def _open(api: Api, repo: str, app: str, request: Request, basis: str | None, sk
     if not waiting and (is_draft or (is_reviewed(found, now, basis) and not (basis and _lacks_approval(api, repo, app, pull, found)))):
         return Plan(SKIP, "the pull request is a draft again" if is_draft else "this code is already reviewed")
     command, options = (waiting.command, waiting.options) if waiting else (0, Options())
-    why = skip.reason(pull)
+    # The App's own command is no wish of a person, and a draft is only reviewed on one, or when it is opened.
+    why = "it is a draft" if waiting and pull["draft"] and request.action != "opened" else skip.reason(pull)
     return Plan(SKIPPED if why else RUN, why or ("queued by the App" if waiting else "automatic review"), now, command, options)
 
 
