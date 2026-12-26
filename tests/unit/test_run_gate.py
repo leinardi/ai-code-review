@@ -32,7 +32,7 @@ from typing import Any
 import pytest
 
 from fakes import APP, OWNER, REPO, RULES, FakeGitHub, pull
-from reviewer import approval, cli, notes, settings
+from reviewer import approval, checks, cli, notes, settings
 
 A, B = "a" * 40, "b" * 40
 QUEUED = f"/review\n\n{notes.hide({'kind': notes.QUEUED})}"
@@ -109,6 +109,38 @@ def test_checks_and_approvals_are_touched_only_with_approvals_on(gate: Gate, app
     assert gate.run(fake, event, approve=approve)["run"] == "false"
     assert fake.reviews[0]["state"] == ("DISMISSED" if approve else approval.APPROVED)
     assert len(fake.checks) == (1 if approve else 0)
+
+
+@pytest.mark.parametrize(("event", "is_repaired"), [("edited", True), ("converted_to_draft", True), ("synchronize", False)])
+def test_settings_that_can_be_used_again_leave_no_old_check(gate: Gate, event: str, is_repaired: bool) -> None:
+    """No review starts for these events, so no other job of the run looks at the check."""
+    fake = FakeGitHub(pull(draft=True))
+    broken = settings.Settings(approve=settings.BLOCKED, problems=("approve: x",))
+    checks.block(fake, APP, (A, "main"), broken)
+    assert fake.checks[-1]["output"]["title"] == checks.UNUSABLE
+    what = {"action": event, "pull_request": fake.pulls[7], "changes": {}, "sender": {"login": OWNER, "type": "User"}}
+    if not is_repaired:
+        fake.checks[-1]["output"]["title"] = "Changes requested"
+    found = gate.run(fake, what)
+    assert (found["run"], found["unshared"], fake.comments) == ("false", "", [])
+    last = fake.checks[-1]
+    assert (last["conclusion"] or last["status"], last["output"]["title"]) == (
+        (checks.PENDING, checks.WAITING[1]) if is_repaired else (checks.RED, "Changes requested")
+    )
+
+
+def test_newer_check_is_not_replaced(gate: Gate) -> None:
+    fake = FakeGitHub(pull(draft=True))
+    checks.block(fake, APP, (A, "main"), settings.Settings(approve=settings.BLOCKED, problems=("approve: x",)))
+
+    def publish(path: str) -> None:
+        # The last read before the check is looked at again.
+        if path.startswith("pulls?"):
+            fake.checks[-1]["output"] = {"title": "Changes requested"}
+
+    fake.on_read = publish
+    gate.run(fake, {"action": "edited", "pull_request": fake.pulls[7], "changes": {}, "sender": {"login": OWNER, "type": "User"}})
+    assert (len(fake.checks), fake.checks[-1]["output"]["title"]) == (1, "Changes requested")
 
 
 def test_nobody_is_named_with_approvals_off(gate: Gate) -> None:

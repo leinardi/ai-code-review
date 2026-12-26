@@ -209,7 +209,7 @@ def run_gate() -> int:
     elif name in gate.PULL_EVENTS and known.approve == settings.ON and not unshared:
         # No other job of this run would look at it.
         number = event["pull_request"]["number"]
-        unshared = number if checks.is_held_up(api, who.repo, who.app, number, known.basis) else 0
+        unshared = number if checks.unblock(api, who.repo, who.app, number, known.basis) else 0
     _output(run=decision.run, group=decision.group, fork=bool(decision.target), pr=decision.pr, request=decision.request)
     _output(accept=decision.accepting is not None)
     # claude-code-action has a check of its own, and the App may start only what it queued itself.

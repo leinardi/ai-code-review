@@ -169,26 +169,38 @@ def block(api: Api, app: str, code: tuple[str, str], rules: Settings) -> None:
     report(api, app, code, (RED, UNUSABLE, f"In `{settings.FILE}` on the default branch:\n\n{listed}"))
 
 
-def is_held_up(api: Api, repo: str, app: str, pr: int, basis: str) -> bool:
-    """Whether the check is red only because the settings could not be used, and the last review counts under
-    those of now.
+def unblock(api: Api, repo: str, app: str, pr: int, basis: str) -> bool:
+    """Ends the check that is red only because the settings could not be used, now that they can. True when the
+    last review counts under those of now, and the check needs a new look. If not, there is no review yet.
     """
     pull = api.get(f"pulls/{pr}")
     if pull["state"] != "open":
         # Its branches can be gone: deleting the target branch closes a pull request.
         return False
     now = identity.of(api, pull)
-    run = _own(api, app, (now.head, now.base))
-    if run is None or run["output"]["title"] != UNUSABLE:
+    code = (now.head, now.base)
+    if not _is_unusable(api, app, code):
         return False
     current = ledger.read(notes.load(api, repo, pr, app))
-    return current is not None and current.valid(basis) == now
+    if current is not None and current.valid(basis) == now:
+        return True
+    # Another run can publish at the same time, and its result says more.
+    if not is_shared(api, app, *code) and _is_unusable(api, app, code):
+        report(api, app, code, WAITING)
+    return False
+
+
+def _is_unusable(api: Api, app: str, code: tuple[str, str]) -> bool:
+    run = _own(api, app, code)
+    return run is not None and run["output"]["title"] == UNUSABLE
 
 
 def _take_back(api: Api, app: str, code: tuple[str, str]) -> None:
-    """A green check stands for a review that counts, and nothing is being published any more."""
+    """A green check stands for a review that counts. Nothing is being published any more, and whoever is here
+    has settings that can be used.
+    """
     run = _own(api, app, code)
-    if run is not None and (run["conclusion"] == GREEN or run["output"]["title"] == PUBLISHING[1]):
+    if run is not None and (run["conclusion"] == GREEN or run["output"]["title"] in (PUBLISHING[1], UNUSABLE)):
         report(api, app, code, WAITING)
 
 

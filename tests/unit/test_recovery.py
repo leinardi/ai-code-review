@@ -312,6 +312,13 @@ def test_skipped_run_on_a_closed_pull_request_leaves_the_reaction(runs: Runs) ->
     assert runs.reactions == ["+1"]
 
 
+def test_run_without_a_review_ends_the_check_about_unusable_settings(runs: Runs) -> None:
+    checks.block(runs.github, APP, (A, "main"), settings.Settings(approve=settings.BLOCKED, problems=("approve: x",)))
+    assert runs.check == checks.RED
+    runs.finish(start.Plan(start.SKIP, "the pull request is a draft again"))
+    assert (runs.check, runs.github.checks[-1]["output"]["title"]) == (checks.PENDING, checks.WAITING[1])
+
+
 # An approval can be outdated by the time the round is finished.
 
 
