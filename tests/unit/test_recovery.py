@@ -59,6 +59,7 @@ from reviewer.command import Options
 from reviewer.contract import Account, Answer, Finding
 from reviewer.identity import Identity
 from reviewer.ledger import Ledger
+from reviewer.publish import Context
 from reviewer.start import Request
 
 A, B, C, D = "a" * 40, "b" * 40, "c" * 40, "d" * 40
@@ -142,10 +143,12 @@ class Runs:
         self, plan: start.Plan | None, meta: Meta | None = None, answer: Answer | None = None, *, result: str = "success", target: str = ""
     ) -> bool:
         """A publish job with what its review job has left, however long ago that was."""
-        look = settings.Reader(self.github)
-        request = replace(self.request(plan.command if plan else 0), target=target)
-        context = publish.Context(self.github, REPO, APP, request, look(), look)
+        context = self.context(plan.command if plan else 0, target)
         return publish.publish(context, publish.Job(result, plan, meta, answer, "https://run.test"))
+
+    def context(self, command: int = 0, target: str = "") -> Context:
+        look = settings.Reader(self.github)
+        return Context(self.github, REPO, APP, replace(self.request(command), target=target), look(), look)
 
     def reconcile(self) -> None:
         for name, value in {

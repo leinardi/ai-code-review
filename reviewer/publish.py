@@ -527,7 +527,11 @@ def _data(outcome: str, command: int, reviewed: Identity | None = None) -> dict[
 
 def _failed(context: Context, job: Job, found: list[Note]) -> None:
     command = job.plan.command if job.plan else context.request.command
+    reviewed = job.plan.identity if job.plan else None
     if command in records.served(found):
+        return
+    if reviewed is None and _is_said_by_the_log(context, found):
+        _without_notice(context, found)
         return
     # A run that a comment started belongs to the default branch, so only a repeated one takes the red
     # job of an automatic run off the pull request.
@@ -536,9 +540,17 @@ def _failed(context: Context, job: Job, found: list[Note]) -> None:
     if job.limit_resets is not None:
         until = f" until {datetime.fromtimestamp(job.limit_resets, UTC):%d %B, %H:%M} UTC" if job.limit_resets else ""
         reason = f"The Claude plan has no usage left{until} ([log]({job.run_url})). {again} after that."
-    reviewed = job.plan.identity if job.plan else None
     title = f"Not reviewed: {reviewed.head[:7]}" if reviewed else "Not reviewed"
     _finish(context, found, command, _notify(context, found, Notice(title, reason, FAILED, reviewed), command))
+
+
+def _is_said_by_the_log(context: Context, found: list[Note]) -> bool:
+    """Whether an automatic run that ended before anybody knew what it was about needs no notice: the pull
+    request has a review as it is now, and the red job is there to see. A command still gets its answer.
+    """
+    if context.request.command:
+        return False
+    return _is_reviewed(context, identity.of(context.api, context.api.get(f"pulls/{context.pr}")), found)
 
 
 def _ask_again(context: Context, command: int, found: list[Note]) -> str:
@@ -580,7 +592,7 @@ def _unchanged(context: Context, meta: Meta, reviewed: Identity, found: list[Not
     """Notes that this version needs no review of its own, and shows the last result again."""
     current = ledger.read(found)
     last = current.last(reviewed, context.basis) if current else None
-    is_old = _has_old_notice(found, reviewed)
+    is_old = _has_old_notice(context, found, reviewed)
     if current is None or last is None or last.head != meta.since:
         # Another round came in between, and this comparison is not about its code.
         return reactions.KEEP
@@ -600,7 +612,7 @@ def _without_notice(context: Context, found: list[Note]) -> str:
     any more. Such a run has nothing else to do.
     """
     current = ledger.read(found)
-    if current is None or not _has_old_notice(found, current.reviewed):
+    if current is None or not _has_old_notice(context, found, current.reviewed):
         return reactions.KEEP
     pull = context.api.get(f"pulls/{context.pr}")
     if pull["state"] != "open" or identity.of(context.api, pull) != current.reviewed:
@@ -609,12 +621,15 @@ def _without_notice(context: Context, found: list[Note]) -> str:
     return verdict.REACTIONS.get(current.result, reactions.KEEP)
 
 
-def _has_old_notice(found: list[Note], now: Identity) -> bool:
+def _has_old_notice(context: Context, found: list[Note], now: Identity) -> bool:
     """Whether the summary has a notice about another version. One about this version stays: a review that
     somebody asked for has failed, for example. The same commit against another branch is another version. A
-    notice of v0.8.0 names only the commit.
+    notice of v0.8.0 names only the commit. One that names nothing goes with the next automatic run: a repeated
+    run of a command would take its own answer away.
     """
     versions = [note.data.get("notice") for note in found if note.kind == notes.LEDGER]
+    if True in versions and not context.request.command:
+        return True
     return any(version not in (now.as_dict(), now.head) for version in versions if isinstance(version, (dict, str)))
 
 

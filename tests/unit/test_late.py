@@ -35,7 +35,7 @@ import pytest
 from test_recovery import CLEAN, META, WRONG, A, B, D, Runs
 
 from fakes import BASIS, FORK
-from reviewer import bundle, checks, notes, records, start
+from reviewer import bundle, checks, notes, publish, records, start
 from reviewer.bundle import Meta
 from reviewer.command import Options
 from reviewer.github import GitHubError
@@ -223,6 +223,57 @@ def test_notice_without_a_round_leaves_out_its_text_for_want_of_room(runs: Runs)
     runs.finish(planned(A), Meta(bundle.NOTHING, 0, 1, 0, excluded))
     assert "Nothing to review" in runs.github.summary
     assert len(runs.github.summary) <= 65_536
+
+
+@pytest.mark.parametrize("is_reviewed", [True, False])
+def test_failure_without_a_plan_names_no_commit(make: Callable[[str], Runs], is_reviewed: bool) -> None:
+    """It can have been about D: the pull request has moved before anybody could say so."""
+    runs = make("reviewed")
+    if is_reviewed:
+        newer(runs, "reviewed")
+    before = runs.github.summary
+    assert not runs.finish(None, result="failure")
+    if is_reviewed:
+        assert (runs.github.summary, runs.reactions, runs.check) == (before, ["-1"], checks.RED)
+    else:
+        assert runs.github.summary.startswith("### ⚠️ Not reviewed\n\nThe review failed")
+        assert "#### Last review, of `ddddddd`" in runs.github.summary
+        assert (runs.reactions, runs.check) == ([], checks.RED)
+
+
+def test_failure_without_a_plan_keeps_no_notice_about_another_commit(runs: Runs) -> None:
+    runs.publish(WRONG)
+    runs.push(B)
+    newer(runs, "failed")
+    runs.push(A)
+    runs.finish(None, result="failure")
+    assert runs.github.summary.startswith("### 🔴 Changes needed\n")
+
+
+def test_failed_command_without_a_plan_gets_its_answer(runs: Runs) -> None:
+    runs.publish(CLEAN)
+    command = runs.ask(50)
+    assert not publish.publish(runs.context(command), publish.Job("failure", None, None, None, "https://run.test"))
+    assert runs.github.summary.startswith("### ⚠️ Not reviewed\n\nThe review failed")
+    assert not records.of(runs.notes)[0].is_open
+    # The run is repeated, and finds the command served. Only an automatic one takes the answer away.
+    assert publish.publish(runs.context(command), publish.Job("success", Plan(start.SKIP, ""), None, None, ""))
+    assert runs.github.summary.startswith("### ⚠️ Not reviewed\n")
+    assert runs.finish(Plan(start.SKIP, ""))
+    assert runs.github.summary.startswith("### ✅")
+
+
+def test_push_back_ends_a_notice_that_names_no_commit(runs: Runs) -> None:
+    runs.publish(WRONG)
+    runs.push(B)
+    runs.finish(None, result="failure")
+    assert runs.github.summary.startswith("### ⚠️ Not reviewed\n")
+    runs.push(A)
+    plan = runs.plan()
+    assert (plan.status, plan.identity) == (start.SKIP, None)
+    runs.finish(plan)
+    assert runs.github.summary.startswith("### 🔴 Changes needed\n")
+    assert (runs.reactions, runs.check) == (["-1"], checks.RED)
 
 
 def test_outdated_review_ends_only_its_own_start(runs: Runs) -> None:
