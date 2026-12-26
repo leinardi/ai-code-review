@@ -189,6 +189,8 @@ Run on 2026-12-23, with a fake Claude API in place of the real one.
 | A push after as many rounds as `pause-after`, on 2026-12-26 | the check says "Paused" |
 | The target branch deleted while Claude works, and before `publish`, on 2026-12-26 | every job ends green, nothing is posted, 👀 is gone |
 | The target branch deleted before Claude has started, on 2026-12-26 | the review fails, because `claude-code-action` fetches that branch; 👀 is gone |
+| The target branch deleted right after a push, with the commit of v1.3.1 on 2026-12-26 | every job ends green, and the gate says that nothing is left to take back |
+| `/review` on a draft, then a push and a review that fails, with the commit of v1.3.1 on 2026-12-26 | the answer to the command stays visible, the summary keeps the last review, and the push starts no review |
 | The same head, retargeted to another branch | reviewed again |
 | A draft: opened, pushed to, marked ready | reviewed, skipped, reviewed |
 | A Dependabot pull request | reviewed, also by `claude-code-action`'s own access check |
@@ -247,3 +249,6 @@ With the commit `4445132`, before v1.3.0. The reviews ran on Sonnet.
 | a push that made the accepted bug worse | one new finding, approval dismissed, red check; the old one still accepted |
 | that one accepted too, its receipt deleted, then `/review` | the finding open again, approval dismissed, red check; its conversation stayed resolved |
 | a pull request of Dependabot with a bug | green check, request for changes dismissed, no approval |
+
+With the commit of v1.3.1, on 2026-12-26: `accept` on a request for changes gave the receipt, an
+approval and a green check, and resolved the conversations.
