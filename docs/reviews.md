@@ -59,6 +59,10 @@ conversation (not on the diff, or minor ones of a later round), what was fixed o
 prompt with all open findings for a coding agent, and what was checked. When findings are
 accepted, a note above the table says so and links the receipt, which lists them.
 
+The last line names the reviewed commit, the round and the model, and what the round has used: the
+time Claude took and its tokens, in and out together. Most of these are read from the cache, which
+costs much less than new ones.
+
 A push that only fixes things changes the summary and posts nothing. A new review appears only for
 new findings on the diff, for an approval, and for a request for changes when none is in force. When
 a version was not reviewed, because the change is too large, for example, the summary says so.

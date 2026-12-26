@@ -87,6 +87,10 @@ def test_line_of_a_session() -> None:
     )
 
 
+def test_usage_of_a_session() -> None:
+    assert trace.usage(SESSION) == {"seconds": 45, "tokens": 126_100}
+
+
 def test_fetch_tool_has_its_name() -> None:
     assert f"({fetcher.TOOL} 1)" in trace.line([use(1, fetcher.TOOL, name=SECRET), back(1)])
 
@@ -104,6 +108,7 @@ def test_nothing_of_the_transcript_gets_out(place: str, value: Any) -> None:
         return item
 
     line = trace.line(changed(SESSION))
+    assert len(json.dumps(trace.usage(changed(SESSION)))) < 100
     assert line.startswith("Claude: ")
     assert SECRET not in line
     assert "\n" not in line
@@ -113,6 +118,7 @@ def test_nothing_of_the_transcript_gets_out(place: str, value: Any) -> None:
 @pytest.mark.parametrize("messages", [None, SECRET, 1, {}, [], [SECRET], [None], [[]], [{"type": "assistant", "message": SECRET}]])
 def test_other_transcripts_do_not_fail(messages: Any) -> None:
     assert SECRET not in trace.line(messages)
+    assert set(trace.usage(messages).values()) <= {0}
 
 
 def test_surprise_does_not_fail(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -121,6 +127,7 @@ def test_surprise_does_not_fail(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(trace, "numbers", broken)
     assert trace.line(SESSION) == trace.UNKNOWN
+    assert trace.usage(SESSION) == {}
 
 
 def test_step_prints_the_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

@@ -71,6 +71,15 @@ def test_an_acceptance_is_published_without_a_review() -> None:
     assert "value: ${{ steps.gate.outputs.accept }}" in (ROOT / "gate/action.yaml").read_text(encoding="utf-8")
 
 
+def test_usage_gets_from_the_transcript_to_the_summary() -> None:
+    """A link that is missing fails nothing: the summary just has no numbers."""
+    found = jobs("review.yaml")
+    assert "      usage: ${{ steps.review.outputs.usage }}\n" in found["review"]
+    assert "          usage: ${{ needs.review.outputs.usage }}\n" in found["publish"]
+    assert "    value: ${{ steps.session.outputs.usage }}\n" in (ROOT / "review/action.yaml").read_text(encoding="utf-8")
+    assert "        USAGE: ${{ inputs.usage }}\n" in (ROOT / "publish/action.yaml").read_text(encoding="utf-8")
+
+
 def test_eyes_go_only_when_somebody_cancels_the_run() -> None:
     """A newer review cancels the review job alone. After publish, so that nothing is left to come."""
     found = jobs("review.yaml")["cancelled"]

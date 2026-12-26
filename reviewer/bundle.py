@@ -95,7 +95,8 @@ class Meta:
     is wrong in the settings this round had, and wrong_settings what would be wrong in them after the
     merge. basis stands for those that decide what is left out, see Settings. unseen are the changed files
     whose content nobody can read here, and partial what Claude did not get in full besides the change. rounds
-    is how many there may be before a pause, if this is one.
+    is how many there may be before a pause, if this is one. seconds and tokens are what Claude has used, 0 if
+    nobody knows.
     """
 
     status: str
@@ -119,6 +120,8 @@ class Meta:
     partial: tuple[str, ...] = ()
     basis: str = ""
     rounds: int = 0
+    seconds: int = 0
+    tokens: int = 0
 
     def as_dict(self) -> dict[str, Any]:
         return {**self.__dict__, **{name: list(getattr(self, name)[:MOST_LISTED]) for name in LISTS}}
