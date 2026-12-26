@@ -249,7 +249,7 @@ def test_run_that_ends_after_the_review_is_finished_without_its_answer(runs: Run
     command = runs.ask(50)
     runs.publish_until(is_review, WRONG, command=command)
     assert "https://github.test/thread-1" not in runs.github.summary
-    assert runs.plan().status == start.SKIP
+    assert runs.plan().status == start.NOTHING_TO_DO
     assert runs.publish(None) == 0
     assert (runs.record.is_pending, [entry.id for entry in runs.record.open]) == (False, ["r1.1"])
     assert "[Bug](https://github.test/thread-1)" in runs.github.summary
@@ -315,7 +315,7 @@ def test_skipped_run_on_a_closed_pull_request_leaves_the_reaction(runs: Runs) ->
 def test_run_without_a_review_ends_the_check_about_unusable_settings(runs: Runs) -> None:
     checks.block(runs.github, APP, (A, "main"), settings.Settings(approve=settings.BLOCKED, problems=("approve: x",)))
     assert runs.check == checks.RED
-    runs.finish(start.Plan(start.SKIP, "the pull request is a draft again"))
+    runs.finish(start.Plan(start.NOTHING_TO_DO, "the pull request is a draft again"))
     assert (runs.check, runs.github.checks[-1]["output"]["title"]) == (checks.PENDING, checks.WAITING[1])
 
 
@@ -405,7 +405,7 @@ def test_command_without_a_review_is_served_once(runs: Runs) -> None:
     [record] = records.of(runs.notes)
     assert not record.is_open
     assert record.note.is_hidden
-    assert runs.plan(command).status == start.SKIP
+    assert runs.plan(command).status == start.NOTHING_TO_DO
 
 
 # Which comment is the summary.
@@ -508,7 +508,7 @@ def test_overflow_keeps_the_blockers_and_asks_for_a_full_review(runs: Runs) -> N
     other = replace(runs.record.reviewed, head=B)
     assert runs.record.last(other, BASIS) is runs.record.last(other, None) is None
     # The same version is done.
-    assert runs.plan().status == start.SKIP
+    assert runs.plan().status == start.NOTHING_TO_DO
     runs.push(B)
     assert runs.plan().status == start.RUN
 
@@ -760,11 +760,11 @@ def test_way_back_to_the_reviewed_version_ends_a_notice(runs: Runs) -> None:
     assert runs.github.summary.startswith("### ⚠️ Not reviewed: bbbbbbb\n")
     # Another version that is skipped for another reason keeps it.
     runs.push(C, draft=True)
-    assert runs.plan().status == start.SKIP
+    assert runs.plan().status == start.NOTHING_TO_DO
     runs.publish(None)
     assert runs.github.summary.startswith("### ⚠️ Not reviewed: bbbbbbb\n")
     runs.push(A)
-    assert runs.plan().status == start.SKIP
+    assert runs.plan().status == start.NOTHING_TO_DO
     runs.publish(None)
     assert runs.github.summary.startswith("### 🔴 Changes needed\n")
     assert "Not reviewed" not in runs.github.summary
@@ -778,7 +778,7 @@ def test_way_back_to_the_reviewed_branch_ends_a_notice(runs: Runs) -> None:
     runs.publish(None, meta=Meta(bundle.TOO_LARGE, 5000, 4000, 9))
     assert runs.github.summary.startswith("### ⚠️ Not reviewed: aaaaaaa\n")
     runs.push(A)
-    assert runs.plan().status == start.SKIP
+    assert runs.plan().status == start.NOTHING_TO_DO
     runs.publish(None)
     assert runs.github.summary.startswith("### 🔴 Changes needed\n")
     assert "Not reviewed" not in runs.github.summary
@@ -803,7 +803,7 @@ def test_notice_about_the_reviewed_version_stays(runs: Runs) -> None:
     runs.publish(None, command=runs.ask(50), result="failure")
     assert runs.github.summary.startswith("### ⚠️ Not reviewed: aaaaaaa\n")
     # The run is started again, and finds the version reviewed.
-    assert runs.plan().status == start.SKIP
+    assert runs.plan().status == start.NOTHING_TO_DO
     runs.publish(None)
     assert runs.github.summary.startswith("### ⚠️ Not reviewed: aaaaaaa\n")
 

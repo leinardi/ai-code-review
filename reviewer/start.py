@@ -39,7 +39,8 @@ from reviewer.notes import Note
 from reviewer.skipping import NEVER, Skip
 
 RUN = "run"
-SKIP = "skip"
+# The pull request is closed or a draft again, or its code is reviewed, for example. Its value goes from job to job.
+NOTHING_TO_DO = "skip"
 MOVED = "moved"
 # Nobody wants an automatic review of this pull request: the settings, by its label or title, or it is a draft.
 SKIPPED = "skipped"
@@ -86,7 +87,7 @@ class Plan:
         return cls(data["status"], data["reason"], reviewed, data["command"], Options(**data["options"]), data["is_asked"])
 
 
-CLOSED = Plan(SKIP, "the pull request is not open any more")
+CLOSED = Plan(NOTHING_TO_DO, "the pull request is not open any more")
 
 
 def is_reviewed(found: list[Note], wanted: Identity, basis: str | None = None) -> bool:
@@ -127,7 +128,7 @@ def _open(api: Api, repo: str, app: str, request: Request, basis: str | None, sk
     if request.target:
         return _fork(api, pull, waiting, request.target)
     if identity.is_fork(pull):
-        return Plan(SKIP, "the head is in a fork, which needs its own /review")
+        return Plan(NOTHING_TO_DO, "the head is in a fork, which needs its own /review")
     now = identity.of(api, pull)
     if waiting and not waiting.is_own:
         return Plan(RUN, "/review", now, waiting.command, waiting.options, is_asked=True)
@@ -135,7 +136,7 @@ def _open(api: Api, repo: str, app: str, request: Request, basis: str | None, sk
     # cancelled the review of a newer push, and then has to do it itself.
     is_draft = request.trigger == gate.AUTO and pull["draft"] and request.action != "opened"
     if not waiting and (is_draft or (is_reviewed(found, now, basis) and not (basis and _lacks_approval(api, repo, app, pull, found)))):
-        return Plan(SKIP, "the pull request is a draft again" if is_draft else "this code is already reviewed")
+        return Plan(NOTHING_TO_DO, "the pull request is a draft again" if is_draft else "this code is already reviewed")
     command, options = (waiting.command, waiting.options) if waiting else (0, Options())
     # The App's own command is no wish of a person, and a draft is only reviewed on one, or when it is opened.
     why = "it is a draft" if waiting and pull["draft"] and request.action != "opened" else skip.reason(pull)
@@ -157,7 +158,7 @@ def _lacks_approval(api: Api, repo: str, app: str, pull: dict[str, Any], found: 
 def _fork(api: Api, pull: dict[str, Any], waiting: records.Record | None, target: str) -> Plan:
     """Only the commit that was authorised, with the newest command for it."""
     if waiting is None:
-        return Plan(SKIP, "every command for this commit is served")
+        return Plan(NOTHING_TO_DO, "every command for this commit is served")
     if pull["head"]["sha"] != target:
         return Plan(MOVED, "the fork has a newer commit", None, waiting.command, waiting.options)
     return Plan(RUN, "/review", identity.of(api, pull), waiting.command, waiting.options, is_asked=not waiting.is_own)

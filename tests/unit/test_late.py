@@ -44,7 +44,7 @@ from reviewer.start import Plan
 
 LARGE = Meta(bundle.TOO_LARGE, 5000, 4000, 9, basis=BASIS)
 NOTHING = Meta(bundle.NOTHING, 0, 0, basis=BASIS)
-PAUSED = Meta(bundle.PAUSED, 0, 1, basis=BASIS)
+PAUSED = Meta(bundle.PAUSED, 0, 0, rounds=1, basis=BASIS)
 UNCHANGED = Meta(bundle.UNCHANGED, 0, 0, basis=BASIS, since=D)
 
 
@@ -274,9 +274,9 @@ def test_failed_command_without_a_plan_gets_its_answer(runs: Runs) -> None:
     assert runs.github.summary.startswith("### ⚠️ Not reviewed\n\nThe review failed")
     assert not records.of(runs.notes)[0].is_open
     # The run is repeated, and finds the command served. Only an automatic one takes the answer away.
-    assert publish.publish(runs.context(command), publish.Job("success", Plan(start.SKIP, ""), None, None, ""))
+    assert publish.publish(runs.context(command), publish.Job("success", Plan(start.NOTHING_TO_DO, ""), None, None, ""))
     assert runs.github.summary.startswith("### ⚠️ Not reviewed\n")
-    assert runs.finish(Plan(start.SKIP, ""))
+    assert runs.finish(Plan(start.NOTHING_TO_DO, ""))
     assert runs.github.summary.startswith("### ✅")
 
 
@@ -287,7 +287,7 @@ def test_push_back_ends_a_notice_that_names_no_commit(runs: Runs) -> None:
     assert runs.github.summary.startswith("### ⚠️ Not reviewed\n")
     runs.push(A)
     plan = runs.plan()
-    assert (plan.status, plan.identity) == (start.SKIP, None)
+    assert (plan.status, plan.identity) == (start.NOTHING_TO_DO, None)
     runs.finish(plan)
     assert runs.github.summary.startswith("### 🔴 Changes needed\n")
     assert (runs.reactions, runs.check) == (["-1"], checks.RED)
@@ -316,5 +316,5 @@ def test_reaction_that_cannot_be_looked_up_does_not_keep_the_check_waiting(runs:
         return load(*given)
 
     monkeypatch.setattr(notes, "load", fail)
-    assert runs.finish(Plan(start.SKIP, ""))
+    assert runs.finish(Plan(start.NOTHING_TO_DO, ""))
     assert (runs.check, runs.reactions) == (checks.GREEN, ["+1"])

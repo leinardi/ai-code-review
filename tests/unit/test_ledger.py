@@ -168,7 +168,7 @@ def test_nothing_new_moves_the_ledger_on() -> None:
     assert (known(github).round, known(github).reviewed.head) == (1, B)
     assert len(github.reviews) == len(github.comments) == 1
     assert [item["content"] for item in github.reactions] == ["-1"]
-    assert start.plan(github, REPO, APP, PUSH).status == start.SKIP
+    assert start.plan(github, REPO, APP, PUSH).status == start.NOTHING_TO_DO
     # The comparison was with a version that is not the last one any more.
     github.pulls[7] = pull(head=C)
     publish.publish(
@@ -361,7 +361,7 @@ def test_going_back_to_an_older_version_is_a_new_round(other: dict[str, Any]) ->
         plan = start.plan(github, REPO, APP, PUSH)
         assert plan.status == start.RUN
         publish.publish(context, publish.Job("success", plan, FULL, answer, ""))
-        assert start.plan(github, REPO, APP, PUSH).status == start.SKIP
+        assert start.plan(github, REPO, APP, PUSH).status == start.NOTHING_TO_DO
     assert len(github.reviews) == 2
     assert [entry.id for entry in known(github).open] == ["r3.1"]
     assert [item["content"] for item in github.reactions] == ["-1"]

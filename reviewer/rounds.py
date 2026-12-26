@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import subprocess
 
-from reviewer import diff
+from reviewer import bundle, diff
 from reviewer.diff import Git
 from reviewer.identity import Identity
 from reviewer.ledger import Ledger
@@ -34,7 +34,7 @@ from reviewer.start import Plan
 
 FULL = "full"
 INCREMENTAL = "incremental"
-UNCHANGED = "unchanged"
+UNCHANGED = bundle.UNCHANGED
 
 
 def last_version(git: Git, url: str, token: str, before: Identity | None, reviewed: Identity) -> str | None:

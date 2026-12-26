@@ -209,7 +209,6 @@ class Notice:
 
     title: str
     text: str
-    outcome: str = ""
     version: Identity | None = None
 
 

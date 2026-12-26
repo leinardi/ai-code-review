@@ -326,7 +326,7 @@ def test_retarget_takes_the_approval_away_and_the_way_back_returns_it() -> None:
     assert plan.status == start.RUN
     end(fake, plan, None, Meta(bundle.UNCHANGED, 0, 0, basis=BASIS, since=A))
     assert states(fake) == ["DISMISSED", "APPROVED"]
-    assert begin(fake).status == start.SKIP
+    assert begin(fake).status == start.NOTHING_TO_DO
 
 
 @pytest.mark.parametrize("way", ["retarget", "push"])
@@ -391,7 +391,7 @@ def test_amended_message_keeps_the_verdict_without_a_review() -> None:
     assert states(fake) == ["DISMISSED", "APPROVED"]
     assert fake.reviews[1]["commit"] == B
     assert check(fake, B) == checks.GREEN
-    assert begin(fake).status == start.SKIP
+    assert begin(fake).status == start.NOTHING_TO_DO
     assert fake.reviews[-1]["body"].startswith("LGTM ✅ Nothing new since the last review.\n")
     assert [review["isMinimized"] for review in fake.reviews] == [True, False]
 
@@ -413,7 +413,7 @@ def test_rebase_skipped_without_approvals_does_not_count_as_looked_at() -> None:
     fake.merge_bases[("main", B)] = "n" * 40
     plan = start.plan(fake, REPO, APP, off.request)
     publish.publish(off, publish.Job("success", plan, Meta(bundle.UNCHANGED, 0, 0, basis=BASIS, since=A), None, ""))
-    assert start.plan(fake, REPO, APP, off.request).status == start.SKIP
+    assert start.plan(fake, REPO, APP, off.request).status == start.NOTHING_TO_DO
     current = ledger.read(notes.load(fake, REPO, 7, APP))
     assert current is not None
     assert current.checked == Identity(A, "main", "m" * 40)
@@ -478,7 +478,7 @@ def test_ledger_of_an_older_release_carries_no_approval() -> None:
     fake.write(fake.comments, notes.hide(old))
     assert not checks.settle(fake, REPO, APP, 7, Reader(fake))
     assert begin(fake).status == start.RUN
-    assert start.plan(fake, REPO, APP, context(fake).request).status == start.SKIP
+    assert start.plan(fake, REPO, APP, context(fake).request).status == start.NOTHING_TO_DO
 
 
 def test_edited_ledger_or_a_person_s_review_carries_no_approval() -> None:

@@ -395,10 +395,8 @@ def notice(meta: Meta, version: Identity | None, *, is_command: bool) -> Notice:
         listed = "\n".join(f"- {item}" for item in _codes([path[:LONGEST_PATH] for path in meta.excluded[:MOST_LISTED]]))
         more = f"\n- and {len(meta.excluded) - MOST_LISTED} more" if len(meta.excluded) > MOST_LISTED else ""
         content = "Every changed file is excluded by configuration.\n\n" + _details(f"Excluded ({len(meta.excluded)})", listed + more)
-        return Notice(f"Nothing to review in {head[:7]}", content + wrong, meta.status, version)
+        return Notice(f"Nothing to review in {head[:7]}", content + wrong, version)
     if meta.status == bundle.PAUSED:
-        return Notice(f"Paused: {head[:7]} is not reviewed", f"{paused(meta.limit)}{wrong}", meta.status, version)
+        return Notice(f"Paused: {head[:7]} is not reviewed", f"{paused(meta.rounds)}{wrong}", version)
     again = "Split the pull request." if is_command else "Comment `/review` to have it reviewed anyway."
-    return Notice(
-        f"Not reviewed: {head[:7]}", f"{meta.size} changed lines are more than the limit of {meta.limit}. {again}{wrong}", meta.status, version
-    )
+    return Notice(f"Not reviewed: {head[:7]}", f"{meta.size} changed lines are more than the limit of {meta.limit}. {again}{wrong}", version)

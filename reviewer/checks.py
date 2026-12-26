@@ -42,6 +42,8 @@ RED = "failure"
 # No conclusion: the check is still running, which blocks a merge as well. For whatever is no error.
 PENDING = "in_progress"
 ACCEPTED = "With accepted findings"
+# The titles UNUSABLE and PUBLISHING are how a check run is recognised on GitHub, also one of a released version.
+# So they must not be reworded.
 UNUSABLE = "The settings cannot be used"
 WAITING = (PENDING, "Not reviewed yet", "There is no finished review of this commit. If none is running, comment `/review`.")
 PUBLISHING = (PENDING, "Publishing the review", "If this does not change, publishing has failed. Comment `/review` then.")
