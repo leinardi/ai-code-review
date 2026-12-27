@@ -41,8 +41,8 @@ stated intent (`git log --oneline` for the range): the change is checked against
   events need to report.
 - `ci-result` is the one required check. A gating job missing from its `needs` gates nothing; a
   result other than `success` may pass it only for `conventional-commits`, skipped off pull
-  requests. `pre-commit-all` installs every tool its hooks need, and its `SKIP` lists only hooks a
-  dedicated job runs.
+  requests, and `isolation-test`, skipped on a push. `pre-commit-all` installs every tool its hooks
+  need, and its `SKIP` lists only hooks a dedicated job runs.
 - A release or other writing workflow refuses to run from anything but the default branch.
 - Reason through every trigger a changed workflow has: pull request, push, dispatch, schedule.
 

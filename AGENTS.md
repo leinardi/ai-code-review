@@ -110,8 +110,9 @@ Shared by every `leinardi/*` repository.
   `pre-commit|<OS>|<resolved Python version>|<hash of .pre-commit-config.yaml>`, so CI sets up the
   warm-up's exact `python_version` and installs its pre-commit version. A language cache (Rust, Go,
   Node, buildx) saves on the default branch only; a release writes under its own prefix or scope.
-- **pre-commit** is pinned to the same version in CI, the warm-up and the
-  `gha-pre-commit-reviewdog-actions` jobs (their `pre-commit-version` input).
+- **pre-commit** has to be the same version in CI, the warm-up and the
+  `gha-pre-commit-reviewdog-actions` jobs. Only `pre-commit-all` in `ci.yaml` names it; the other
+  two take the default of the release they pin.
 - **Release:** `release.yaml` is a `workflow_dispatch` with an optional `version` and a `dry_run`,
   and stays a thin caller of a gh-reusable-workflows workflow. svu derives the version from the
   commits only when none is given, and is installed only then, so a version entered by hand
