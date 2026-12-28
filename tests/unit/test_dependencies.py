@@ -106,6 +106,8 @@ def test_pins_that_are_new() -> None:
             f"R4        - uses: actions/cache@{OLD} # v5.0.0",
             f'R5 +        uses: "owner/repo/.github/workflows/a.yaml@{NEW}" # v1',
             f"R6 +        uses: owner/bare@{NEW}",
+            f"R7 +        uses: owner/count@{NEW} # 23 commits after v1.0.298",
+            f"R7 +        uses: owner/major@{NEW} # 4 is the last one for Node 20",
             "R7 +        uses: owner/tag@v1",
             "R8 +        uses: ./local",
         ],
@@ -114,6 +116,9 @@ def test_pins_that_are_new() -> None:
         Pin(change.path, "actions/checkout", "actions/checkout", NEW, "v7.0.1", "v6.0.0"),
         Pin(change.path, "owner/repo", "owner/repo/.github/workflows/a.yaml", NEW, "v1"),
         Pin(change.path, "owner/bare", "owner/bare", NEW, ""),
+        # A count of commits is no version.
+        Pin(change.path, "owner/count", "owner/count", NEW, ""),
+        Pin(change.path, "owner/major", "owner/major", NEW, "4"),
     ]
 
 

@@ -42,7 +42,7 @@ version in the comment is, as in `uses: owner/action@<commit> # v1.2.3`:
 | an exact version, such as `v1.2.3`, is another commit | **blocks**, and cannot be [accepted](commands.md#accepting-findings) |
 | a short version, such as `v4`, is another commit | does not block by itself, because such a tag can move |
 | there is no such tag, or GitHub does not answer | named under "What was checked" |
-| there is no version in a comment | nothing to compare |
+| there is no version in a comment, or only a count, as in `# 23 commits after v1.0.298` | nothing to compare |
 
 It compares at most 60 versions in one review.
 
