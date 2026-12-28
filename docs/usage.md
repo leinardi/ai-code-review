@@ -24,7 +24,8 @@ Claude is not asked, and nothing is used, for
 - a push that changes nothing in the pull request itself, such as a rebase, as long as approvals are
   off;
 - a pull request with nothing but excluded files, unless a finding is still open or it is
-  [an update by Dependabot](dependencies.md#lock-files);
+  [an update by Dependabot](dependencies.md#lock-files); files with `approve: true` have
+  [more exceptions](settings.md#files-that-need-no-review);
 - one that is skipped, paused or too large;
 - `/review accept`.
 
