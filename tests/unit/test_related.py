@@ -441,9 +441,17 @@ def test_space_is_for_everything_together(tmp_path: Path) -> None:
     assert budget.space < 700_000 - 180_000
     outcomes = [ask(server, "o/a", version=f"v{number}.0.0")[0] for number in (2, 3)]
     assert True in outcomes
-    kept = sum(path.lstat().st_blocks * 512 for path in (tmp_path / "data").rglob("*"))
+    kept = sum(path.lstat().st_size for path in (tmp_path / "data").rglob("*") if path.is_file())
     assert kept <= 700_000
     assert list((tmp_path / "work").iterdir()) == []
+
+
+def test_file_counts_before_it_is_on_the_disk(tmp_path: Path) -> None:
+    # ZFS says for some seconds that a new file needs next to nothing. A hole looks the same everywhere.
+    with (tmp_path / "new").open("wb") as file:
+        file.truncate(1_000_000)
+    assert (tmp_path / "new").stat().st_blocks * 512 < 1_000_000
+    assert related._size(tmp_path) >= 1_000_000
 
 
 def test_pack_has_a_limit(tagged: tuple[Source, dict[str, str]], tmp_path: Path) -> None:
