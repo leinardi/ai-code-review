@@ -24,6 +24,7 @@ nav = [
   { "Setup" = "setup.md" },
   { "Guides" = [
     "review-rules.md",
+    "usage.md",
     "recipes/approvals.md",
     "recipes/resolve-threads.md",
     "recipes/related-repositories.md",
@@ -34,6 +35,8 @@ nav = [
   ] },
   { "How it works" = [
     "reviews.md",
+    "findings.md",
+    "dependencies.md",
     "security.md",
   ] },
 ]
