@@ -401,8 +401,11 @@ def _write_omitted(path: Path, staged: staging.Staged) -> None:
 
 
 def _size(folder: Path) -> int:
-    """What a folder needs on the disk."""
-    return sum(path.lstat().st_blocks * 512 for path in folder.rglob("*"))
+    """What a folder needs on the disk. The size of a file counts too: ZFS, for example, gives a new one its
+    blocks only some seconds later.
+    """
+    found = [path.lstat() for path in folder.rglob("*")]
+    return sum(max(item.st_blocks * 512, -(-item.st_size // staging.BLOCK) * staging.BLOCK) for item in found)
 
 
 def about_omitted(source: Source, data: Path) -> str:

@@ -55,8 +55,11 @@ UPDATE = re.compile(
 )
 LINK = re.compile(r"^- \[[A-Z][a-z ]+\]\(https://github\.com/([\w-]+/[\w.-]+)/", re.MULTILINE | re.ASCII)
 CHANGELOG = re.compile(r"^- \[Changelog\]\(https://github\.com/([\w-]+/[\w.-]+)/blob/([^/\s)]+)/([^\s)]+)\)", re.MULTILINE | re.ASCII)
-# A line of a diff, as diff.py writes it.
-PIN = re.compile(r"^([LR])\d+ ([+-])\s*(?:-\s+)?uses:\s*[\"']?([\w-]+/[\w.-]+)((?:/[^@\s\"']*)?)@([0-9a-f]{40})[\"']?(?:\s+#\s*(v?\d\S*))?", re.ASCII)
+# A line of a diff, as diff.py writes it. The number in "# 23 commits after v1.0.0" is no version.
+PIN = re.compile(
+    r"^([LR])\d+ ([+-])\s*(?:-\s+)?uses:\s*[\"']?([\w-]+/[\w.-]+)((?:/[^@\s\"']*)?)@([0-9a-f]{40})[\"']?(?:\s+#\s*(?!\d+ commits?\b)(v?\d\S*))?",
+    re.ASCII,
+)
 # What comes before the number is empty or the name of a package: tokio-1.2.3, @scope/name@1.2.3.
 TAG = re.compile(r"^(.*?)v?(\d+(?:\.\d+)+(?:[-._]?[A-Za-z]\S*|[-+]\S*)?)$")
 VERSION = re.compile(r"^v?(\d+(?:\.\d+)*)(?:[-._]?([A-Za-z][^+]*))?", re.ASCII)
