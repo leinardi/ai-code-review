@@ -5,8 +5,9 @@ blocks nothing. [Approvals](recipes/approvals.md) are opt-in.
 
 ## When a review starts
 
-- A pull request is reviewed when it is opened, on every push, when it is marked ready and when its
-  base branch changes. A draft is reviewed once, when it is opened.
+- A pull request is reviewed when it is opened or reopened, on every push, when it is marked ready and
+  when it gets another target branch. A draft is reviewed once, when it is opened. Code that has its
+  review already gets no second automatic one.
 - Pull requests from forks, and from bots other than Dependabot, are skipped until somebody with write
   access asks for a review with [`/review`](commands.md).
 - A [label, a word in the title or a pause](settings.md#skipping-and-pausing) can hold the automatic
@@ -23,6 +24,41 @@ The reviewer reads the replies to its findings, from people with write access. A
 against the code, so a finding is withdrawn only when it was wrong. One that is right, and that you
 want to merge all the same, can be [accepted](commands.md#accepting-findings).
 
+### An example
+
+[This pull request][example] took three rounds, with [approvals](recipes/approvals.md) on:
+
+| Round | What was reviewed | Result |
+| --- | --- | --- |
+| 1 | the whole pull request, on `/review`, because it was over the size limit | two medium findings, on [a quoted key](https://github.com/leinardi/ai-code-review/pull/36#discussion_r5054466660) and [an uncertain suggestion](https://github.com/leinardi/ai-code-review/pull/36#discussion_r5054466667): changes requested |
+| 2 | a fix for both | both fixed, nothing new: approved |
+| 3 | another change | the old approval is dismissed, the new code reviewed: approved again |
+
+Its [summary][example-summary] shows the end of it: what was fixed, in which commit, and what in the
+code shows that.
+
+### When a round is full again
+
+A later round looks at the whole pull request again when it cannot build on the last one, or when
+somebody asks for it:
+
+- the pull request has another target branch than in the last round;
+- the settings about excluded files have changed, or a file that was left out is not any more;
+- a rebase went over changes in the same place, or GitHub no longer has the old commit;
+- [the reviewer's record](#the-reviewers-record) is missing or was edited, or not every finding of the
+  last round fitted into it;
+- somebody comments `/review full`, or `/review` when nothing is new and no finding is open.
+
+New commits on the same target branch are normally no reason. With approvals, the next round looks at
+what they change, or at everything when they are more than `review.max-changed-lines`. Without
+approvals, they are not looked at.
+
+### A push during a review
+
+The running review is cancelled, and the new version is reviewed instead. When the push starts no
+review, such as one to a draft, the old one can still finish. Its result is then a comment of its own:
+it does not count as a round, and it approves nothing.
+
 ## Findings
 
 New findings are inline comments on the diff. Each one says what the problem is, why it matters and
@@ -31,8 +67,8 @@ how to fix it, with a change to apply with one click where a small one fits, or 
 ![An inline finding, "The last chunk is always dropped", with its problem, its effect and a suggested change](assets/finding-light.png#only-light)
 ![An inline finding, "The last chunk is always dropped", with its problem, its effect and a suggested change, dark style](assets/finding-dark.png#only-dark)
 
-A review keeps at most 50 findings, and those that block come first. When there are even more that
-block, the summary says so, and the merge stays blocked until a full review has fewer.
+[Findings and severity](findings.md) explains the severities, what blocks, and how the reviewer
+decides what is worth a finding.
 
 ## Reactions
 
@@ -90,12 +126,15 @@ still be open.
 
 ## Dependency updates
 
-The reviewer knows what a dependency update brings: it reads the release notes between the two
-versions, looks for where the repository uses what changed, and reports what breaks. A script compares
-each newly pinned GitHub Action with the tag in its comment, and a wrong commit blocks the pull request.
+The reviewer reads the release notes between the two versions and looks for where the repository uses
+what changed. A script compares newly pinned GitHub Actions with their tags. See
+[Dependency updates](dependencies.md).
 
 ## Related repositories
 
 When a change depends on code in another repository, such as a shared library, the reviewer can read
 that one too, also in the version that is pinned, or as it is in an open pull request there. See
 [Related repositories](recipes/related-repositories.md).
+
+[example]: https://github.com/leinardi/ai-code-review/pull/36
+[example-summary]: https://github.com/leinardi/ai-code-review/pull/36#issuecomment-8063376535
