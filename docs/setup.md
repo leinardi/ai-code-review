@@ -202,6 +202,11 @@ Look at the run in the **Actions** tab first. The log of its `gate` job has a li
 - [Resolve the threads](recipes/resolve-threads.md) of findings that were fixed.
 - [Let the reviewer read other repositories](recipes/related-repositories.md), public or private.
 
+## Updating
+
+The commit in the workflow fixes the version of the reviewer until you change it. The
+[releases](https://github.com/leinardi/ai-code-review/releases) say what is new.
+
 To follow new releases, let [Dependabot](https://docs.github.com/en/code-security/dependabot/working-with-dependabot/keeping-your-actions-up-to-date-with-dependabot)
 update the commit in the workflow.
 

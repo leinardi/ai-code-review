@@ -42,7 +42,8 @@ instructions:
 
 A list replaces its default, except for `exclude`. Put a pattern that begins with an asterisk or an
 exclamation mark in quotes, because YAML gives it another meaning. With the first line of the
-[example file][example], an editor that knows JSON schemas completes and checks the file.
+[example file][example], an editor that knows JSON schemas completes and checks the file. Put the commit
+that your workflow pins in place of `<commit>` there.
 
 An entry of `guidance` or `instructions` with `paths` is only for pull requests that change a file
 matching one of them, and that is not excluded.

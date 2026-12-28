@@ -1,5 +1,8 @@
 # Security model
 
+The isolation described here limits what a malicious pull request can do. It does not make Claude's
+judgment immune to one, see [What remains](#what-remains).
+
 What a pull request says is data for this action, never an instruction, and Claude gets no means to
 act on it:
 
@@ -33,7 +36,7 @@ runs Claude cannot post, and the jobs that post cannot reach the Claude token:
 ## What remains
 
 A pull request can still try to talk Claude into a wrong review, so do not take "nothing found", or
-an approval, as proof.
+an approval, as proof. Claude also only reads: it runs no code and no tests, so CI is still needed.
 
 Anyone with write access to a repository can read its secrets; that is how GitHub works.
 
