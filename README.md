@@ -40,13 +40,21 @@ a Claude subscription or, as best effort, by an API key.
 
 ## ✨ Features
 
-- **Works in rounds:** later reviews check what became of each finding and look only at what is new.
+- **Works in rounds:** later reviews check what became of each finding and [look only at what is
+  new][reviews].
 - **Findings you can act on:** each one says what is wrong, why it matters and how to fix it, with a
-  change to apply with one click where a small one fits.
-- **Reads the release notes:** for a dependency update, it looks for where the repository uses what
-  changed, and compares pinned actions with their tags.
+  change to apply with one click where a small one fits. Its [severity][findings]
+  says how much it matters.
+- **Reads the release notes:** for a [dependency update][dependencies], it looks for where the
+  repository uses what changed, and compares pinned actions with their tags.
 - **Isolated from the pull request:** Claude only reads files, and the job that runs it cannot post.
   The [security model][security] has the details and the limits.
+- **Knows your other repositories:** a change can be checked against a [shared library][related], in
+  the version you pin or as it is in an open pull request there. Opt-in.
+- **Can hold back a merge:** it can [approve, request changes][approvals] and report a check that your
+  rules require. Opt-in.
+
+See [a pull request that took three rounds][example].
 
 ## 📦 Installation
 
@@ -72,8 +80,8 @@ workflow, which is also in [examples/ai-review.yaml](examples/ai-review.yaml).
 
 ## 🚀 Usage
 
-Pull requests are reviewed when they are opened and on every push. To ask for a review, also on a
-draft or a fork, somebody with write access comments:
+Pull requests are reviewed when they are opened and on every push, except drafts after the first time,
+forks and most bots. To ask for a review of any of them, somebody with write access comments:
 
 ```text
 /review [full|incremental] [strong|weak] [low|medium|high]
@@ -89,9 +97,8 @@ guidance:
   - AGENTS.md
 ```
 
-The [documentation][docs] covers [how reviews work][reviews], the [commands][commands], every
-[setting][settings] and the [review rules][rules]. Opt-in parts have a recipe each:
-[approvals][approvals], [resolving threads][threads] and [related repositories][related].
+The [documentation][docs] also covers the [commands][commands], every [setting][settings], the
+[review rules][rules], [controlling usage][usage] and, as an opt-in, [resolving threads][threads].
 
 ## 🤝 Contributing
 
@@ -109,6 +116,10 @@ Licensed under the [MIT License](LICENSE).
 [setup]: docs/setup.md
 [api-key]: docs/setup.md#an-api-key-in-place-of-a-plan
 [reviews]: docs/reviews.md
+[example]: https://github.com/leinardi/ai-code-review/pull/36#issuecomment-8063376535
+[findings]: docs/findings.md
+[dependencies]: docs/dependencies.md
+[usage]: docs/usage.md
 [commands]: docs/commands.md
 [settings]: docs/settings.md
 [rules]: docs/review-rules.md

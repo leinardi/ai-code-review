@@ -93,8 +93,8 @@ toggle.name = "Switch to system preference"
 
 # Redirects keep old URLs working after a page moves; anchors work too ("old.md#a" = "new.md#b").
 # docstool plan apply adds entries here for the pages a restructure moves.
-# [project.plugins.redirects.redirect_maps]
-# "old-page.md" = "guide/new-page.md"
+[project.plugins.redirects.redirect_maps]
+"settings.md#entries-with-keys-of-their-own" = "settings.md#rules-and-instructions"
 
 # Setting markdown_extensions replaces Zensical's defaults, so this list is complete on purpose.
 [project.markdown_extensions.abbr]

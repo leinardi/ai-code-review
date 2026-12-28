@@ -1,8 +1,7 @@
 # Settings
 
 The settings are in one file, `.ai-code-review.yaml` in the root of the default branch. The file and
-everything in it are optional. [The example file][example] shows all of it with the defaults. A file
-that changes some of them looks like this:
+everything in it are optional. A file that changes some of them looks like this:
 
 ```yaml
 approve: true
@@ -21,50 +20,55 @@ instructions:
     paths: ["tests/**"]
 ```
 
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| `approve` | `false` | approve or request changes, and report the check; see [Approvals](recipes/approvals.md) |
-| `allowed-bots` | `dependabot[bot]` | bots whose pull requests are reviewed; `[]` for none |
-| `review.effort` | `medium` | `low`, `medium` or `high` |
-| `review.max-changed-lines` | `4000` | a larger change gets a notice instead of a review; `/review` allows five times as much, also one that the App queues itself, but that overrides no label and no pause; a line of more than 1,500 characters counts as one for every 100 |
-| `review.timeout-minutes` | `20` | how long Claude may take, at most 40 |
-| `review.pause-after` | `0` | after this many rounds a push gets a notice instead of a review, and each `/review` one more round; `0` is never |
-| `models.strong` | `opus` | the model that `strong` stands for |
-| `models.weak` | `sonnet` | the model that `weak` stands for |
-| `models.full` | `strong` | which of the two reviews a whole pull request |
-| `models.incremental` | `strong` | which of the two reviews what is new since the last round; `weak` uses less of the plan |
-| `exclude` | [a list](#files-that-are-not-reviewed) | changed files that are not reviewed, as glob patterns; added to the defaults |
-| `guidance` | `.agents/skills/adversarial-review/SKILL.md` | the files with the repository's [review rules](review-rules.md) |
-| `instructions` | none | more instructions for the reviewer, each one as `text`; those that apply to a pull request can have 10,000 characters together, and the first ones win |
-| `skip.labels`, `skip.titles` | none | no automatic review with one of these labels, or words in the title; see [below](#skipping-and-pausing) |
-| `related` | none | the [related repositories](recipes/related-repositories.md) |
-| `allow-private-related` | `false` | let the reviews of a public repository read private related ones |
-
 A list replaces its default, except for `exclude`. Put a pattern that begins with an asterisk or an
 exclamation mark in quotes, because YAML gives it another meaning. With the first line of the
 [example file][example], an editor that knows JSON schemas completes and checks the file. Put the commit
 that your workflow pins in place of `<commit>` there.
 
-An entry of `guidance` or `instructions` with `paths` is only for pull requests that change a file
-matching one of them, and that is not excluded.
+The [whole example file](#the-example-file) is at the end of this page.
 
-## Entries with keys of their own
+## Approvals and bots
 
-An entry of these lists can say more than one thing:
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `approve` | `false` | approve or request changes, and report the check; see [Approvals](recipes/approvals.md) |
+| `allowed-bots` | `dependabot[bot]` | bots whose pull requests are reviewed; `[]` for none |
 
-| List | Key | Default | Meaning |
-| --- | --- | --- | --- |
-| `exclude` | `path` | required | the file or pattern; an entry can also be just that text |
-| `exclude` | `approve` | `false` | a pull request with nothing but such files needs [no review](#files-that-need-no-review) |
-| `guidance` | `file` | required | the file with the rules; an entry can also be just that text |
-| `guidance` | `paths` | every change | only for a change to files that match one of these patterns |
-| `instructions` | `text` | required | the instruction |
-| `instructions` | `paths` | every change | as for `guidance` |
-| `related` | `repo` or `repos` | one is required | one repository, or several with the same reason |
-| `related` | `why` | required | what is there, and when to look |
-| `related` | `clone` | `eager` | `eager` or `on-demand`, see [the list](recipes/related-repositories.md#the-list) |
+## Models and effort
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `models.strong` | `opus` | the model that `strong` stands for |
+| `models.weak` | `sonnet` | the model that `weak` stands for |
+| `models.full` | `strong` | which of the two reviews a whole pull request |
+| `models.incremental` | `strong` | which of the two reviews what is new since the last round; `weak` uses less of the plan |
+| `review.effort` | `medium` | `low`, `medium` or `high` |
+
+[Controlling usage](usage.md) shows what these mean for your plan.
+
+## Limits of a review
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `review.max-changed-lines` | `4000` | a larger change gets a notice instead of a review |
+| `review.timeout-minutes` | `20` | how long Claude may take, at most 40 |
+
+`/review` allows a change five times as large as `review.max-changed-lines`. So does one that the App
+queues itself, but that overrides no label and no pause. For the size, a line of more than 1,500
+characters counts as one for every 100.
 
 ## Files that are not reviewed
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `exclude` | the list below | changed files that are not reviewed; added to the defaults |
+
+An entry is a file or a glob pattern, or has these keys:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `path` | required | the file or pattern |
+| `approve` | `false` | a pull request with nothing but such files needs [no review](#files-that-need-no-review) |
 
 Left out by default are `**/*.generated.*`, `**/*.lock`, `**/*.map`, `**/*.min.css`, `**/*.min.js`,
 `**/*.snap`, `**/.terraform.lock.hcl`, `**/__generated__/**`, `**/dist/**`, `**/go.sum`,
@@ -97,7 +101,29 @@ reviews it, with these files, when
 Such a review has the usual size limit. So a large pull request of this kind is best merged before the
 target branch changes, or updated by a new pull request.
 
+## Rules and instructions
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `guidance` | `.agents/skills/adversarial-review/SKILL.md` | the files with the repository's [review rules](review-rules.md) |
+| `instructions` | none | more instructions for the reviewer; those that apply to a pull request can have 10,000 characters together, and the first ones win |
+
+An entry of `guidance` is a file, or has the keys `file` and `paths`. An entry of `instructions` always
+has keys:
+
+| List | Key | Default | Meaning |
+| --- | --- | --- | --- |
+| `guidance` | `file` | required | the file with the rules |
+| `instructions` | `text` | required | the instruction |
+| both | `paths` | every change | only for a pull request that changes a file matching one of these patterns, and that is not excluded |
+
 ## Skipping and pausing
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `skip.labels` | none | no automatic review with one of these labels |
+| `skip.titles` | none | no automatic review with one of these words in the title |
+| `review.pause-after` | `0` | after this many rounds a push gets a notice instead of a review, and each `/review` one more round; `0` is never |
 
 A pull request with a label from `skip.labels`, or a word from `skip.titles` in its title, gets no
 automatic review. Upper and lower case are the same, and `WIP` matches "[wip] Add x", but not
@@ -109,6 +135,21 @@ and a pause.
 With approvals on, the check of a skipped or paused commit is red, unless exactly this commit has a
 finished review. Files that need no review are approved also during a pause.
 Every round counts for the pause, also one after `/review` or without Claude.
+
+## Related repositories
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `related` | none | the [related repositories](recipes/related-repositories.md) |
+| `allow-private-related` | `false` | let the reviews of a public repository read private related ones |
+
+An entry of `related` has these keys:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `repo` or `repos` | one is required | one repository, or several with the same reason |
+| `why` | required | what is there, and when to look |
+| `clone` | `eager` | `eager` or `on-demand`, see [the list](recipes/related-repositories.md#the-list) |
 
 ## When a change to the settings counts
 
@@ -156,6 +197,15 @@ The workflow itself has one input and four secrets. [The setup](setup.md) fills 
 | `claude-code-oauth-token` | secret | the token of `claude setup-token` |
 | `anthropic-api-key` | optional secret | an [API key](setup.md#an-api-key-in-place-of-a-plan) in place of that token, as best effort |
 | `related-token` | optional secret | a read-only token for [private related repositories](recipes/related-repositories.md#private-repositories) |
+
+## The example file
+
+This is [`examples/ai-code-review.yaml`][example], with every default. GitHub does not show it here,
+only the documentation site does, so open the file itself there:
+
+```yaml
+--8<-- "examples/ai-code-review.yaml"
+```
 
 [example]: https://github.com/leinardi/ai-code-review/blob/main/examples/ai-code-review.yaml
 [workflow]: https://github.com/leinardi/ai-code-review/blob/main/examples/ai-review.yaml
