@@ -19,6 +19,29 @@ act on it:
 - An answer that contains one of the job's tokens, or anything that looks like a credential, is
   discarded.
 
+## Where your code goes
+
+The review runs in your own GitHub Actions, on a runner of GitHub. This project has no server, and
+nothing is sent to its author.
+
+Claude Code runs on that runner, and what Claude reads goes to Anthropic, under your own plan or API
+key. Claude opens what it needs. It can open:
+
+- the whole repository, as it is on the default branch and with the pull request applied;
+- the title, the description, the author and the commit messages of the pull request;
+- the earlier findings, and the replies of people with write access;
+- your review rules, the release notes of updated dependencies, and the
+  [related repositories](recipes/related-repositories.md) that you list.
+
+**`exclude` does not hide a file from Claude.** It only says what is not reviewed. A file that Anthropic
+must not see does not belong in a repository that uses this action.
+
+The result is posted on the pull request, so in a public repository everybody can read it. The
+transcript of the session is deleted at the end of the job, and the log has only numbers from it.
+
+How long Anthropic keeps this, and what it may use it for, is in its
+[data usage policies](https://code.claude.com/docs/en/data-usage).
+
 ## Who holds what
 
 The work is split into jobs, so that no job holds both the App's key and the Claude token. The job that

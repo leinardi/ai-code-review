@@ -78,7 +78,7 @@ The App reacts to the pull request itself:
 | --- | --- |
 | 👀 | it is at work |
 | 👍 | nothing found |
-| 😕 | remarks only |
+| 😕 | nothing that blocks: remarks, or accepted findings |
 | 👎 | changes needed |
 
 When a run ends without a review of the newest version, because that is skipped or too large, for
@@ -108,8 +108,9 @@ one stays visible while it has an unresolved conversation about a finding that i
 
 ### What was checked
 
-The summary says briefly what the review examined, what it looked for without finding it, and what it
-could not judge, so that "no findings" says more. This does not change the result.
+The summary says briefly what the review examined and what it could not judge. When there are no
+findings, it also names what it looked for, so that "no findings" says more. This does not change
+the result.
 
 Nothing of the change is left out silently. A very long line is reviewed in pieces. When a changed file
 has content that cannot be read here, such as an archive, the summary names it, and a result without

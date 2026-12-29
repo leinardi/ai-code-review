@@ -18,6 +18,32 @@ and nits are only in the summary, so that they start no new conversations.
 The category says what kind of problem it is: correctness, security, contract, regression, tests,
 performance, maintainability or documentation. It does not change the result.
 
+## What the result means
+
+The summary begins with one of these:
+
+| Result | Meaning | What to do |
+| --- | --- | --- |
+| ✅ Ready to merge | no open findings | merge when you are happy with it |
+| ✅ Ready to merge, with remarks | there are open findings, but none that blocks | read them, and fix what you find worth it; you can merge as it is |
+| 🔴 or 🟠 Changes needed | something has to change first; red when a critical or high finding is open | fix it and push, or [reply](#how-the-reviewer-works) when a finding is wrong |
+| ✅ Ready to merge, with accepted findings, or with an accepted request for changes | the owner has [accepted](commands.md#accepting-findings) what was open | nothing |
+| ✅ No findings in what could be reviewed | a changed file has [content that cannot be read here](reviews.md#what-was-checked) | look at that file yourself |
+
+Remarks are low findings and nits, and medium ones in
+[code that was reviewed before](#code-that-was-reviewed-before). With [approvals](recipes/approvals.md)
+on, a result with remarks is approved and its check is green, like one without.
+
+⚠️ stands for a version without a review of its own. The result of the last review, if there is one,
+is below it:
+
+| Notice | Meaning | What to do |
+| --- | --- | --- |
+| Not reviewed | the review failed, or the change is too large | the text below says which; see [When nothing happens](setup.md#when-nothing-happens) |
+| Paused | the pull request had as many rounds as [`review.pause-after`](settings.md#skipping-and-pausing) allows | comment `/review` for one more |
+| Nothing to review | every changed file is [left out](settings.md#files-that-are-not-reviewed) | nothing, or look at the files yourself |
+| Outdated review | the pull request changed during the review; this is a comment of its own | wait for the next review; on a fork or a draft, comment `/review` |
+
 ## What blocks
 
 A finding that blocks makes the result "Changes needed". By default that is only what the comment

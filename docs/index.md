@@ -14,111 +14,101 @@ home:
 
 <div class="rdt-showcase" markdown>
 
-![The summary of a review, "Changes needed", with a table of two open findings](assets/summary-light.png#only-light)
-![The summary of a review, "Changes needed", with a table of two open findings, dark style](assets/summary-dark.png#only-dark)
+![The summary of a review, "Changes needed", with a table of two open
+findings](assets/summary-light.png){ .only-light }
+![The summary of a review, "Changes needed", with a table of two open
+findings, dark style](assets/summary-dark.png){ .only-dark }
 
 </div>
 
-## Features
+## Findings you can act on right away
+
+Each one says what is wrong, why it matters and how to fix it. For a small fix, you apply the change
+with one click.
+
+![An inline finding, "The last chunk is always dropped", with its problem, its
+effect and a suggested change](assets/finding-light.png){ .only-light width="576" }
+![An inline finding, "The last chunk is always dropped", with its problem, its
+effect and a suggested change, dark style](assets/finding-dark.png){ .only-dark width="576" }
+
+## It checks that the fix is really a fix
+
+You push, and it tells you what became of each finding. One real pull request, with
+[approvals](recipes/approvals.md) switched on:
+
+1. **The first review** finds two problems in the whole change. Changes requested.
+2. **The author pushes a fix.** Both findings are checked against the new code and marked as fixed.
+   Approved.
+3. **Another change arrives.** The old approval is taken back and the new code is reviewed. Approved
+   again.
+
+[See the whole conversation](https://github.com/leinardi/ai-code-review/pull/36)
+
+## Claude reads your code and can change nothing
+
+- **It runs in your own GitHub Actions.** There is no server of ours in between.
+- **Your code goes only to Anthropic,** under your own plan or key.
+- **Claude can read and search files.** It has no shell, no web access and nothing that writes.
+- **The job that runs Claude cannot post,** and the jobs that post never see your Claude token.
+
+[See the security model](security.md)
+
+## Runs on the Claude plan you already have
+
+There is no extra subscription. Each summary tells you how long Claude took and how many tokens it
+used, and you can [set how much a review may use](usage.md). An
+[API key](setup.md#an-api-key-in-place-of-a-plan) works too, as best effort.
+
+<div class="rdt-install" markdown>
+
+```yaml
+jobs:
+  review:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: leinardi/ai-code-review/.github/workflows/review.yaml@<commit>
+    with:
+      app-client-id: ${{ vars.REVIEW_APP_CLIENT_ID }}
+    secrets:
+      app-private-key: ${{ secrets.REVIEW_APP_PRIVATE_KEY }}
+      claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+```
+
+</div>
+
+[The setup](setup.md) has the whole workflow and walks you through the GitHub App of your own that it
+needs.
+
+## Switch on more when you need it
+
+A review starts as a comment that blocks nothing. It can do more:
 
 <div class="grid cards" markdown>
-
-- :lucide-refresh-cw:{ .lg }
-
-    **Works in rounds**
-
-    The first review covers the whole pull request. Later ones check what became of each finding and
-    look only at what is new.
-
-    [How reviews work](reviews.md)
-
-- :lucide-message-square-code:{ .lg }
-
-    **Findings you can act on**
-
-    Each one says what the problem is, why it matters and how to fix it, with a change to apply with
-    one click where it fits.
-
-    [Findings and severity](findings.md)
 
 - :lucide-package-search:{ .lg }
 
     **Reads the release notes**
 
-    For a dependency update, it looks for where the repository uses what changed, and compares pinned
-    actions with their tags.
+    For a dependency update, it looks for where your repository uses what changed. This one is
+    always on.
 
     [Dependency updates](dependencies.md)
-
-- :lucide-shield-check:{ .lg }
-
-    **Isolated from the pull request**
-
-    Claude only reads files: no shell, no web access, nothing that writes. The job that runs it cannot
-    post.
-
-    [Security model](security.md)
-
-- :lucide-library:{ .lg }
-
-    **Knows your other repositories**
-
-    Opt-in: a change can be checked against a shared library, in the version you pin or as it is in
-    an open pull request there.
-
-    [Related repositories](recipes/related-repositories.md)
 
 - :lucide-git-merge:{ .lg }
 
     **Can hold back a merge**
 
-    Opt-in: it can approve, request changes and report a check that your rules require, so that
-    findings are dealt with before the merge.
+    Let it approve, request changes and report a check that your rules require.
 
     [Approvals](recipes/approvals.md)
 
+- :lucide-library:{ .lg }
+
+    **Knows your other repositories**
+
+    Check a change against a shared library, in the version you pin or in an open pull request there.
+
+    [Related repositories](recipes/related-repositories.md)
+
 </div>
-
-By default, a review is a comment that approves and blocks nothing. Another opt-in part
-[resolves the threads](recipes/resolve-threads.md) of findings that are fixed.
-
-## See it on a pull request
-
-- [Three rounds](reviews.md#an-example): two findings, changes requested, both fixed, approved.
-- [An update of two GitHub Actions][actions]: pins compared with their tags, release notes read.
-
-## Install
-
-<!-- Content tabs indent their fenced blocks, which markdownlint reads as indented code. -->
-<!-- markdownlint-disable MD046 -->
-
-=== "Workflow"
-
-    ```yaml
-    jobs:
-      review:
-        permissions:
-          contents: read
-          pull-requests: read
-        uses: leinardi/ai-code-review/.github/workflows/review.yaml@<commit>
-        with:
-          app-client-id: ${{ vars.REVIEW_APP_CLIENT_ID }}
-        secrets:
-          app-private-key: ${{ secrets.REVIEW_APP_PRIVATE_KEY }}
-          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-    ```
-
-=== "On a pull request"
-
-    ```text
-    /review
-    /review full strong high
-    ```
-
-<!-- markdownlint-enable MD046 -->
-
-The workflow above is an excerpt: [the setup](setup.md) has the whole file, the GitHub App and the
-token of your Claude subscription that it needs. An [API key](setup.md#an-api-key-in-place-of-a-plan)
-works too, as best effort.
-
-[actions]: https://github.com/leinardi/ai-code-review/pull/52
