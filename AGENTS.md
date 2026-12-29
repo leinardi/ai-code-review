@@ -86,9 +86,10 @@ Makefile.
 - A new gating CI job is added to `ci-result`'s `needs`. A hook that needs a system tool gets that
   tool installed in `pre-commit-all`; a hook that a dedicated job runs instead is listed in
   `pre-commit-all`'s `SKIP`, with the job named in a comment.
-- `README.md` and the published pages of `docs/` are the user-facing contract: keep them in step with
-  what the repository does. The README stays short and links to the pages. Its tagline, feature
-  titles and first code block are those of `docs/index.md`.
+- `README.md` and the published pages of `docs/` are the user-facing contract: keep them in step
+  with what the repository does. The README stays short and links to the pages. Its tagline and
+  first code block are those of `docs/index.md`, and so are the titles of features that have a card
+  there.
 - `docs/setup.md` and its heading "When nothing happens", and `docs/recipes/approvals.md`, keep their
   names: released versions and the callers' files link to them. A published page links to a file
   outside `docs/` by its GitHub address.

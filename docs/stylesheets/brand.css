@@ -21,10 +21,3 @@
   --md-accent-bg-color: #0b0c0f;
   --md-typeset-a-color: #78aeed;
 }
-
-/* Six feature cards: two rows of three, where home.css would leave a gap in a row of four. */
-@media screen and (min-width: 60em) {
-  .md-typeset .rdt-home .rdt-showcase ~ .grid.cards {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}

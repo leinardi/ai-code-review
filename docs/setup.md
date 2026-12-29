@@ -5,7 +5,8 @@ would approve, but it approves and blocks nothing.
 
 You need
 
-- admin access to the repository, called `OWNER/REPO` below,
+- admin access to a repository that can use GitHub's own runners, called `OWNER/REPO` below: the jobs
+  run on `ubuntu-latest`,
 - a Claude subscription, and [Claude Code](https://code.claude.com/docs/en/setup) on your computer,
   or an [API key](#an-api-key-in-place-of-a-plan),
 - the [GitHub CLI](https://cli.github.com/), signed in.
@@ -79,6 +80,9 @@ your plan. The second command asks for it:
 claude setup-token
 gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo OWNER/REPO
 ```
+
+When the token has expired, reviews fail and the summary says "Not reviewed". Run both commands
+again: the new token replaces the old one.
 
 These are Actions secrets, and they are enough for Dependabot's pull requests too. Anyone with write
 access to the repository can get at its secrets, and the App's key works on every repository where the
@@ -163,7 +167,7 @@ This is what you should see, in this order:
 3. The App adds the reaction 👀 to the pull request itself, not to your comment.
 4. When Claude is done, usually after some minutes, the App posts its summary as a comment. If there
    are findings on the diff, a review with inline comments comes with it.
-5. The reaction changes to 👍 (nothing found), 😕 (remarks only) or 👎 (changes needed).
+5. The reaction changes to 👍 (nothing found), 😕 (nothing that blocks) or 👎 (changes needed).
 
 From now on, every push that brings something new gets another round, and the summary is updated.
 
@@ -189,7 +193,7 @@ Look at the run in the **Actions** tab first. The log of its `gate` job has a li
 | "Nothing was accepted. The summary has changed since you could read it, …" | Look at the summary again and repeat the command. The first acceptance on a pull request that a version before v1.3.0 has reviewed always ends like this |
 | "Nothing was accepted. This run was started again, …" | A command counts only once. Comment again |
 | "Nothing was accepted. …" with another reason | The review is not finished, not about the newest commit or the settings of now, or it does not show everything. See [accepting findings](recipes/approvals.md#accepting-findings) |
-| "Not reviewed" in the summary, and the `review` job failed | `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` is missing, wrong or expired, the workflow passes on both, the plan has no usage left, the account of the API key has no credit left or has reached its spend limit, or the run was started with debug logging, which is refused. The summary links to the log |
+| "Not reviewed" in the summary, and the `review` job failed | `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` is missing, wrong or expired, the workflow passes on both, the plan has no usage left, the account of the API key has no credit left or has reached its spend limit, the run was started with debug logging, which is refused, Claude took longer than `review.timeout-minutes`, or its answer had something in it that looks like a password or key, and was thrown away. The summary links to the log. When none of these fits, comment `/review` to try again |
 | "Not reviewed" with a number of lines | The change is over the size limit. `/review` allows five times as much |
 | "Nothing to review" | Every changed file is [left out](settings.md#files-that-are-not-reviewed), such as a lock file |
 
@@ -209,5 +213,40 @@ The commit in the workflow fixes the version of the reviewer until you change it
 
 To follow new releases, let [Dependabot](https://docs.github.com/en/code-security/dependabot/working-with-dependabot/keeping-your-actions-up-to-date-with-dependabot)
 update the commit in the workflow.
+
+## Removing it
+
+To switch it off for a while, disable the workflow, and enable it again later:
+
+```bash
+gh workflow disable ai-review.yaml --repo OWNER/REPO
+gh workflow enable ai-review.yaml --repo OWNER/REPO
+```
+
+To remove it for good:
+
+1. **If you use [approvals](recipes/approvals.md), start with the ruleset.** Take the check
+   `ai-code-review (<branch>)` out of the required ones. Without the reviewer nobody reports it, and
+   every merge would wait for it. Do this before you disable the workflow, too.
+2. Delete `.github/workflows/ai-review.yaml` and, if you have it, `.ai-code-review.yaml` on the default
+   branch.
+3. Delete the credentials. Leave out the lines for what you never stored:
+
+   ```bash
+   gh secret delete REVIEW_APP_PRIVATE_KEY --repo OWNER/REPO
+   gh secret delete CLAUDE_CODE_OAUTH_TOKEN --repo OWNER/REPO
+   gh secret delete ANTHROPIC_API_KEY --repo OWNER/REPO
+   gh secret delete REVIEW_RELATED_TOKEN --repo OWNER/REPO
+   gh variable delete REVIEW_APP_CLIENT_ID --repo OWNER/REPO
+   ```
+
+4. In a public repository, delete the policy "Allow pull_request_target for the reviewer" in
+   **Settings**, under **Actions**, **Policies**.
+5. Uninstall the App under <https://github.com/settings/installations>, or in the settings of your
+   organization. If no other repository uses it, delete the App too.
+6. Delete an API key in the Claude Console, and a token for related repositories in your GitHub
+   settings.
+
+If the App still requests changes on an open pull request, dismiss that review there.
 
 [workflow]: https://github.com/leinardi/ai-code-review/blob/main/examples/ai-review.yaml

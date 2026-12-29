@@ -34,11 +34,12 @@ its owner says so with one line, also on their own pull request:
 /review accept <reason>
 ```
 
-This accepts **everything that is open** in the last review: its findings, remarks included, and
-its request for changes. To accept only one finding, fix the others first. The App answers with a
+This accepts **everything that is open** in the last review: its findings, remarks included, and its
+request for changes. To accept only one finding, fix the others first. The App answers with a
 receipt that has the reason and the findings, and the summary says "Ready to merge, with accepted
-findings". With [approvals](recipes/approvals.md) on, the check turns green and the App approves,
-except on pull requests of bots and from forks, which get only the check. Claude is not asked.
+findings", or "with an accepted request for changes" when that was all there was. With
+[approvals](recipes/approvals.md) on, the check turns green and the App approves, except on pull
+requests of bots and from forks, which get only the check. Claude is not asked.
 
 - **It lasts for this pull request.** Claude is told not to report the problem again, unless later
   code makes it worse or a different one. New findings block as usual.

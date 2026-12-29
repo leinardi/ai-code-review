@@ -9,6 +9,23 @@ and how to use less.
 The last line of the summary says how long Claude took and how many tokens the round used, in and
 out together. Most of these are read from the cache, which costs much less than new ones.
 
+With a Claude plan, a review uses up a part of the plan's limits. With an API key, you pay for its
+tokens at [Anthropic's prices](https://claude.com/pricing).
+
+These are reviews of this project, with the default model and effort:
+
+| Changed lines | Claude's time | Tokens |
+| --- | --- | --- |
+| [9](https://github.com/leinardi/ai-code-review/pull/64) | 11 s | 69k |
+| [4](https://github.com/leinardi/ai-code-review/pull/68) | 13 s | 85k |
+| [31](https://github.com/leinardi/ai-code-review/pull/67) | 37 s | 437k |
+| [263](https://github.com/leinardi/ai-code-review/pull/66) | 39 s | 197k |
+
+The size of the change is not everything: what Claude has to look up around it counts too.
+
+Each run also uses GitHub Actions minutes. They are free in public repositories; in private ones they
+count towards [your GitHub plan](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
+
 | What | How to change it |
 | --- | --- |
 | the model | `models.full` and `models.incremental`: `strong` or `weak` |

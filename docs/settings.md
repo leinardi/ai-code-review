@@ -82,6 +82,9 @@ of the default branch counts, so a pull request cannot hide its own files. Up to
 left out of one pull request, and the others are reviewed. The limits and rules for mistakes are those
 of the settings.
 
+Claude can still open these files, for example to see which version a lock file has. To know what
+leaves your repository, see [Where your code goes](security.md#where-your-code-goes).
+
 The summary lists what was left out. A pull request with nothing else gets "Nothing to review", which
 is no approval.
 
@@ -188,7 +191,8 @@ When GitHub does not give the file, nothing is approved either, and the job fail
 
 ## The workflow's input and secrets
 
-The workflow itself has one input and four secrets. [The setup](setup.md) fills in the first three:
+The workflow itself has one input to set and four secrets. [The setup](setup.md) fills in the first
+three:
 
 | Name | Kind | What it is |
 | --- | --- | --- |
