@@ -12,14 +12,15 @@
       "default": false
     },
     "allowed-bots": {
-      "description": "Bots whose pull requests are reviewed. An empty list for none.",
+      "description": "Bots whose pull requests and pushes are reviewed. An empty list for none.",
       "type": "array",
       "items": {
         "type": "string",
         "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,98}(\\[bot\\])?$"
       },
       "default": [
-        "dependabot[bot]"
+        "dependabot[bot]",
+        "herdquay-bot[bot]"
       ]
     },
     "review": {

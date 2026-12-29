@@ -8,8 +8,9 @@ blocks nothing. [Approvals](recipes/approvals.md) are opt-in.
 - A pull request is reviewed when it is opened or reopened, on every push, when it is marked ready and
   when it gets another target branch. A draft is reviewed once, when it is opened. Code that has its
   review already gets no second automatic one.
-- Pull requests from forks, and from bots other than Dependabot, are skipped until somebody with write
-  access asks for a review with [`/review`](commands.md).
+- Pull requests from forks, and pull requests and pushes from bots that are not in
+  [`allowed-bots`](settings.md#approvals-and-bots), are skipped until somebody with write access asks
+  for a review with [`/review`](commands.md). Dependabot is in that list by default.
 - A [label, a word in the title or a pause](settings.md#skipping-and-pausing) can hold the automatic
   reviews back.
 

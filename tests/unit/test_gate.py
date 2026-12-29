@@ -29,6 +29,7 @@ import pytest
 from fakes import APP, FORK, OWNER, REPO, FakeGitHub, pull
 from reviewer import gate, notes, records
 from reviewer.command import Options
+from reviewer.settings import Settings
 
 SETTINGS = gate.Settings(REPO, APP, gate.bot_names("dependabot[bot]"))
 PERSON = {"login": OWNER, "type": "User"}
@@ -97,6 +98,16 @@ def test_closed_pull_request() -> None:
 )
 def test_accounts(author: dict[str, str], sender: dict[str, str], runs: bool) -> None:
     assert automatic("opened", pull(user=author), sender).run is runs
+
+
+@pytest.mark.parametrize("login", ["dependabot[bot]", "herdquay-bot[bot]"])
+def test_bots_that_are_allowed_by_default(login: str) -> None:
+    bot = {"login": login, "type": "Bot"}
+    defaults = gate.Settings(REPO, APP, gate.bot_names(",".join(Settings().allowed_bots)))
+    # Its own pull request, and its push to one of a person.
+    for author in (bot, PERSON):
+        event = {"action": "synchronize", "pull_request": pull(user=author), "sender": bot}
+        assert gate.decide(FakeGitHub(), defaults, "pull_request_target", event).run
 
 
 def test_no_bots_and_own_app_never() -> None:

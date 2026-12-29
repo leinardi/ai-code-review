@@ -4,9 +4,9 @@ For a dependency update, the reviewer gets the release notes between the two ver
 where the repository uses what changed, and reports what breaks. A breaking change that the repository
 does not use is no finding.
 
-Dependabot's pull requests are reviewed by default. Other bots have to be in `allowed-bots` in the
-[settings](settings.md), or somebody comments [`/review`](commands.md). Whatever the result, a pull
-request of a bot never gets an approval.
+Dependabot's pull requests are reviewed by default. A bot that is not in `allowed-bots` in the
+[settings](settings.md) has to be added there, or somebody comments [`/review`](commands.md). Whatever
+the result, a pull request of a bot never gets an approval.
 
 Updates by other bots, such as Renovate, or by people get release notes only for pinned actions,
 unless their commit messages have the form of Dependabot's.

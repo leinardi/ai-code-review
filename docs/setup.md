@@ -181,7 +181,7 @@ Look at the run in the **Actions** tab first. The log of its `gate` job has a li
 | `gate` fails at "Create the App token" | The next step names the likely cause. The variable or the secret is missing or wrong, the App is not installed on this repository, or it lacks a permission. One that was added later has to be accepted on the installation, under <https://github.com/settings/installations> for a personal account |
 | "No review: … an account without write access" | Only people with write access start a review, with a pull request, a push or `/review` |
 | "No review: … a pull request from a fork needs /review" | Somebody with write access has to comment `/review`, for each new commit |
-| "No review: … a bot that is not in allowed-bots" | Only Dependabot is allowed by default, see `allowed-bots` in the [settings](settings.md). `/review` works too |
+| "No review: … a bot that is not in allowed-bots" | Add the bot to `allowed-bots` in the [settings](settings.md), a list that replaces the default. `/review` works too |
 | "No review: … a draft is reviewed when it is opened, …" | Mark it ready, or comment `/review` |
 | "`/review` was not understood" | The comment has more than the command in it, or an unknown option |
 | "`/review` was not understood: accept needs a reason" | `/review accept` takes a reason of at most 300 characters, on the same line |

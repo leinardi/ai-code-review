@@ -30,8 +30,8 @@ It serves both public and private repositories, so two things matter from the st
 - A new push cancels the review in progress. Only a completed review records its commit as reviewed,
   so the next run also covers what the cancelled one missed.
 - Pull requests and review requests from bots are skipped by default, the action's own included, so
-  it cannot loop. The setting `allowed-bots` lists the exceptions. It defaults to `dependabot[bot]`,
-  and an empty list allows none.
+  it cannot loop. The setting `allowed-bots` lists the exceptions. It defaults to `dependabot[bot]`
+  and `herdquay-bot[bot]`, the App the owner's coding agent works as, and an empty list allows none.
 
 ### Scope and models
 

@@ -125,7 +125,7 @@ class Settings:
     """
 
     approve: str = OFF
-    allowed_bots: tuple[str, ...] = ("dependabot[bot]",)
+    allowed_bots: tuple[str, ...] = ("dependabot[bot]", "herdquay-bot[bot]")
     effort: str = "medium"
     max_changed_lines: int = 4000
     timeout_minutes: int = 20

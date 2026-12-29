@@ -32,7 +32,7 @@ The [whole example file](#the-example-file) is at the end of this page.
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `approve` | `false` | approve or request changes, and report the check; see [Approvals](recipes/approvals.md) |
-| `allowed-bots` | `dependabot[bot]` | bots whose pull requests are reviewed; `[]` for none |
+| `allowed-bots` | `dependabot[bot]`, `herdquay-bot[bot]` | bots whose pull requests and pushes are reviewed; `[]` for none |
 
 ## Models and effort
 

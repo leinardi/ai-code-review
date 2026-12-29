@@ -10,6 +10,7 @@ approve: false
 
 allowed-bots:
   - "dependabot[bot]"
+  - "herdquay-bot[bot]"
 
 review:
   effort: medium
