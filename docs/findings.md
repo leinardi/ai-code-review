@@ -27,7 +27,7 @@ The summary begins with one of these:
 | ✅ Ready to merge | no open findings | merge when you are happy with it |
 | ✅ Ready to merge, with remarks | there are open findings, but none that blocks | read them, and fix what you find worth it; you can merge as it is |
 | 🔴 or 🟠 Changes needed | something has to change first; red when a critical or high finding is open | fix it and push, or [reply](#how-the-reviewer-works) when a finding is wrong |
-| ✅ Ready to merge, with accepted findings | the owner has [accepted](commands.md#accepting-findings) what was open | nothing |
+| ✅ Ready to merge, with accepted findings, or with an accepted request for changes | the owner has [accepted](commands.md#accepting-findings) what was open | nothing |
 | ✅ No findings in what could be reviewed | a changed file has [content that cannot be read here](reviews.md#what-was-checked) | look at that file yourself |
 
 Remarks are low findings and nits, and medium ones in

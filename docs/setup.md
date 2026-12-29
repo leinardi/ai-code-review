@@ -227,7 +227,9 @@ To remove it for good:
 
 1. **If you use [approvals](recipes/approvals.md), start with the ruleset.** Take the check
    `ai-code-review (<branch>)` out of the required ones. Without the reviewer nobody reports it, and
-   every merge would wait for it. Do this before you disable the workflow, too.
+   every merge would wait for it. If the ruleset also requires approvals that only the App gave, set
+   their number to 0 and switch off the approval of the most recent push: you cannot approve your own
+   pull requests. Do all this before you disable the workflow, too.
 2. Delete `.github/workflows/ai-review.yaml` and, if you have it, `.ai-code-review.yaml` on the default
    branch.
 3. Delete the credentials. Leave out the lines for what you never stored:
